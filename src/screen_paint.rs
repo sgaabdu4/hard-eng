@@ -58,6 +58,8 @@ struct Chrome {
     /// The status of each answer for a document since the last navigation, with the frame that asked.
     answers: Vec<(String, u64)>,
     session: Option<String>,
+    /// How much slower each page runs.
+    rate: f64,
     _folder: TempFolder,
 }
 
@@ -118,41 +120,52 @@ impl Chrome {
                 }
             }
         });
-        let mut chrome = Self {
+        let chrome = Self {
             child,
             input,
             told,
             last: 0,
             answers: Vec::new(),
             session: None,
+            rate: 1.0,
             _folder: folder,
         };
-        let targets = chrome.ask("Target.getTargets", &json!({}))?;
-        let targets = targets["targetInfos"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let page = targets.iter().find(|one| one["type"] == "page");
-        let target = page
-            .and_then(|one| one["targetId"].as_str())
-            .map(str::to_owned);
-        let target = target.ok_or("the browser has no page")?;
-        let attached = chrome.ask(
+        Ok(chrome)
+    }
+
+    /// A page of its own for one load, so no paint of an earlier load is read as the paint of this one, also where only
+    /// the hash of the address differs.
+    fn open(&mut self) -> Result<String, String> {
+        self.session = None;
+        let made = self.ask("Target.createTarget", &json!({"url": "about:blank"}))?;
+        let target = made["targetId"].as_str().ok_or("the browser has no page")?;
+        let target = target.to_owned();
+        let attached = self.ask(
             "Target.attachToTarget",
             &json!({"targetId": target, "flatten": true}),
         )?;
         let session = attached["sessionId"]
             .as_str()
             .ok_or("the page took no order")?;
-        chrome.session = Some(session.to_owned());
+        self.session = Some(session.to_owned());
         let size =
             json!({"width": PHONE, "height": HEIGHT, "deviceScaleFactor": 1, "mobile": true});
-        chrome.ask("Emulation.setDeviceMetricsOverride", &size)?;
-        chrome.ask("Network.enable", &json!({}))?;
-        chrome.ask("Network.setCacheDisabled", &json!({"cacheDisabled": true}))?;
-        chrome.ask("Network.setBypassServiceWorker", &json!({"bypass": true}))?;
-        chrome.ask("Page.enable", &json!({}))?;
-        Ok(chrome)
+        self.ask("Emulation.setDeviceMetricsOverride", &size)?;
+        self.ask("Network.enable", &json!({}))?;
+        self.ask("Network.setCacheDisabled", &json!({"cacheDisabled": true}))?;
+        self.ask("Network.setBypassServiceWorker", &json!({"bypass": true}))?;
+        self.ask("Page.enable", &json!({}))?;
+        self.ask(
+            "Emulation.setCPUThrottlingRate",
+            &json!({"rate": self.rate}),
+        )?;
+        Ok(target)
+    }
+
+    /// Also ends what the page still waits for.
+    fn close(&mut self, target: &str) {
+        self.session = None;
+        let _ = self.ask("Target.closeTarget", &json!({"targetId": target}));
     }
 
     fn ask(&mut self, method: &str, given: &Value) -> Result<Value, String> {
@@ -227,16 +240,17 @@ impl Chrome {
         Ok(answer["result"]["value"].clone())
     }
 
-    /// Slows the processor of the page to the speed of `TARGET`, and gives the rate.
-    fn slow_down(&mut self) -> Result<f64, String> {
+    /// Finds how much slower each page must run for the speed of `TARGET`.
+    fn slow_down(&mut self) -> Result<(), String> {
+        let target = self.open()?;
         let mut times = Vec::new();
         for _ in 0..BENCH_RUNS {
             times.push(self.evaluate(BENCH)?.as_f64().unwrap_or_default());
         }
         times.sort_unstable_by(f64::total_cmp);
-        let rate = rate(times[BENCH_RUNS / 2]);
-        self.ask("Emulation.setCPUThrottlingRate", &json!({"rate": rate}))?;
-        Ok(rate)
+        self.rate = rate(times[BENCH_RUNS / 2]);
+        self.close(&target);
+        Ok(())
     }
 
     /// Whether the latest answer for the document of this frame was an error.
@@ -247,6 +261,13 @@ impl Chrome {
 
     /// The milliseconds from the start of the load to the first content.
     fn first(&mut self, address: &str) -> Result<Load, String> {
+        let target = self.open()?;
+        let load = self.load(address);
+        self.close(&target);
+        load
+    }
+
+    fn load(&mut self, address: &str) -> Result<Load, String> {
         self.answers.clear();
         // A page that has not answered in the wait shows nothing, and the next pages still have their loads.
         let asked = json!({"url": address});
