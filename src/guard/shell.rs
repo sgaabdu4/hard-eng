@@ -934,7 +934,7 @@ impl Reader<'_> {
         }
         let is_front = |word: &&Word| ["builtin", "command"].contains(&&*word.text);
         let first = call.words.iter().find(|word| !is_front(word));
-        if first.is_some_and(|first| first.text == "cd") {
+        if first.is_some_and(|first| ["cd", "pushd"].contains(&&*first.text)) {
             call.until = holds_until(node);
             call.goes_on = goes_on_from(node);
         }

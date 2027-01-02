@@ -152,11 +152,12 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             guard::refusal_in(command, &place, Some(&event.cwd), &mut thrown)
                 .or_else(|| {
                     // Only a command that names Git can push, so other commands are not read twice. Quotes and
-                    // backslashes can split a name, so they are taken out first.
+                    // backslashes can split a name, so they are taken out first; a disk can read any capitals.
                     let plain: String = command
                         .chars()
                         .filter(|letter| !matches!(letter, '"' | '\'' | '\\'))
-                        .collect();
+                        .collect::<String>()
+                        .to_ascii_lowercase();
                     if !plain.contains("git") && !plain.contains("push") {
                         return None;
                     }

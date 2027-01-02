@@ -424,7 +424,7 @@ fn delivers(command: &str, programs: &[Vec<String>]) -> bool {
         let sends_nothing = |word: &String| matches!(&**word, "--help" | "-h" | "--delete" | "-d");
         name(words) == "git" && words.iter().any(sends_nothing)
     };
-    command.contains("push")
+    command.to_ascii_lowercase().contains("push")
         && !programs.is_empty()
         && !programs.iter().any(is_other)
         && guard::pushed_from(command, Path::new("")).is_none_or(|folders| !folders.is_empty())

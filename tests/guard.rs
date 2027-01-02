@@ -22,6 +22,7 @@ const DELETE_UNNAMED: &str = "deletes branches, and the command does not name ea
 const MERGE: &str = "merges directly";
 const RULES: &str = "changes the branch rules of the host";
 const HIDDEN: &str = "cannot read";
+const PLACE: &str = "Git reads its aliases from a place";
 const WRITES_READ: &str = "writes a file that Git can read its aliases from";
 const KILL: &str = "picks processes by their name";
 const ORPHAN: &str = "of every agent whose parent has ended";
@@ -800,9 +801,18 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("fx", "fy"),
         ("fy", "push -f origin main"),
         ("fs", "!git fy"),
+        ("sz", "!git -C inner fz"),
     ] {
         git(&far, &["config", &format!("alias.{name}"), value])?;
     }
+    // Git runs a shell alias from the top of the work tree, also from a folder below it.
+    fs::create_dir_all(far.join("docs"))?;
+    fs::create_dir_all(root.join("sub"))?;
+    git(&far, &["init", "-q", "inner"])?;
+    git(
+        &far.join("inner"),
+        &["config", "alias.fz", "push -f origin main"],
+    )?;
     let far = shown(&far);
     let other = shown(&other);
     let root_text = shown(&root);
@@ -832,17 +842,6 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("HOME=$(mktemp -d) git st".to_owned(), None),
         (format!("HOME={other} git lfs fetch && git status"), None),
         ("HOME=$(mktemp -d) git x2".to_owned(), None),
-        ("HOME=\"$T\" git lg -3".to_owned(), Some(HIDDEN)),
-        ("HOME=\"$T\" git x2".to_owned(), Some(HIDDEN)),
-        ("HOME=\"$T\" git out".to_owned(), Some(HIDDEN)),
-        (
-            format!("HOME={other} git lg -3 && git config alias.zz x"),
-            Some("Git reads its aliases from a place"),
-        ),
-        (
-            format!("HOME={other} git lg -3 && git -c alias.st=x log"),
-            Some("Git reads its aliases from a place"),
-        ),
         (format!("HOME={other} git lg -3 | sort"), None),
         (format!("HOME={other} git lg -3 > out.txt"), None),
         (format!("git status; HOME={other} git lg -3"), None),
@@ -854,113 +853,19 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
             "HOME=$PWD/../guard-alias-other git out".to_owned(),
             Some(BASE),
         ),
-        (
-            "git -C \"$D\" whatchanged --i-still-use-this".to_owned(),
-            Some(HIDDEN),
-        ),
-        ("git --git-dir=\"$G\" whatchanged".to_owned(), Some(HIDDEN)),
-        ("cd \"$D\" && git whatchanged".to_owned(), Some(HIDDEN)),
-        ("env -C \"$D\" git pack-redundant".to_owned(), Some(HIDDEN)),
-        (
-            "git submodule foreach 'env -u GIT_DIR git whatchanged'".to_owned(),
-            Some(HIDDEN),
-        ),
-        (
-            "git for-each-repo --config=r.p whatchanged".to_owned(),
-            Some(HIDDEN),
-        ),
-        (
-            format!("HOME={other} git lg -3 | sort -o {other}/.gitconfig"),
-            Some("Git reads its aliases from a place"),
-        ),
-        (
-            format!("echo x > {other}/.gitconfig; HOME={other} git lg -3"),
-            Some("Git reads its aliases from a place"),
-        ),
-        (
-            "printf '[alias]\\n\\tq = push -f origin main\\n' >> .git/config && git q".to_owned(),
-            Some("Git reads its aliases from a place"),
-        ),
-        (
-            "tee -a .git/config < x && git q".to_owned(),
-            Some("Git reads its aliases from a place"),
-        ),
+        ("tee -a .git/config < x && git q".to_owned(), Some(PLACE)),
         ("cat .git/config && git st".to_owned(), None),
-        (
-            format!("git log -1 -- .gitconfig && HOME={other} git lg -3"),
-            None,
-        ),
-        (
-            "npx prettier --write src/config.ts && git st".to_owned(),
-            None,
-        ),
-        (
-            "npx vitest run src/app.config.test.ts; git st".to_owned(),
-            None,
-        ),
-        (
-            format!("git checkout x -- .gitconfig && HOME={root_text} git lg -3"),
-            Some("Git reads its aliases from a place"),
-        ),
-        (
-            format!("git stash pop; HOME={other} git lg -3"),
-            Some("Git reads its aliases from a place"),
-        ),
-        (
-            "git restore --source=x .gitconfig; HOME=$PWD git lg -3".to_owned(),
-            Some("Git reads its aliases from a place"),
-        ),
-        (
-            format!("git log -1 --output={other}/.gitconfig && HOME={other} git lg -3"),
-            Some("Git reads its aliases from a place"),
-        ),
         ("git PUSH -f origin main".to_owned(), Some(BASE)),
-        (
-            format!("export HOME={home_dir}; git up; export HOME={other}; git log -1"),
-            Some("Git reads its aliases from a place"),
-        ),
-        (
-            format!("HOME={other} git lg -3 > {other}/inc"),
-            Some(WRITES_READ),
-        ),
-        (
-            format!("echo x > {other}/inc; HOME={other} git lg -3"),
-            Some(WRITES_READ),
-        ),
-        (
-            "F=.git/config; printf x >> \"$F\" && git st".to_owned(),
-            Some(WRITES_READ),
-        ),
-        (
-            format!("export HOME={home_dir}; for HOME in {other}; do git lg; done"),
-            Some("Git reads its aliases from a place"),
-        ),
-        (
-            format!("echo x > {other}/none/../inc; HOME={other} git lg -3"),
-            Some(WRITES_READ),
-        ),
         ("git lg > \"$OUT\"".to_owned(), Some(WRITES_READ)),
         ("git lg > \"$TMPDIR/log.txt\"".to_owned(), None),
         ("mkdir below2 && git -C below2 st".to_owned(), None),
-        (
-            "for f in a b; do git lg > \"$f.log\"; done".to_owned(),
-            None,
-        ),
         (format!("HOME={odd} git w2"), Some(BASE)),
         (format!("HOME={odd} git nu"), Some(HIDDEN)),
         (format!("git -C {bare} bp"), Some(BASE)),
         (format!("cd {bare} && git bp"), Some(BASE)),
         (format!("HOME={other} git cont"), Some(BASE)),
         (format!("HOME={other} git ex"), Some(BASE)),
-        (
-            "PATH=/usr/bin:/bin git -C \"$D\" push origin feature".to_owned(),
-            None,
-        ),
         ("env -i git -C \"$D\" push origin feature".to_owned(), None),
-        (
-            "export PATH=/usr/bin:$PATH; git -C \"$D\" push origin feature".to_owned(),
-            None,
-        ),
         ("PATH=/tmp/tools git lfs fetch".to_owned(), None),
         ("echo x > notes.txt && git st".to_owned(), None),
         ("git a.b".to_owned(), Some(BASE)),
@@ -968,30 +873,66 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         (format!("git -C {far} fx"), Some(BASE)),
         (format!("git -C {far} fs"), Some(BASE)),
         (format!("git --git-dir={far}/.git fx"), Some(BASE)),
-        ("cd \"$D\" && git zq".to_owned(), Some(HIDDEN)),
-        ("env -C \"$D\" git zq".to_owned(), Some(HIDDEN)),
-        ("cd \"$D\" && git st".to_owned(), Some(HIDDEN)),
         ("cd \"$D\" && git status".to_owned(), None),
-        ("git submodule foreach 'git zq'".to_owned(), Some(HIDDEN)),
+        (format!("git -C {far}/docs sz"), Some(BASE)),
+        (format!("cd {far}/docs && git sz"), Some(BASE)),
+        ("env -C sub git st".to_owned(), None),
+        ("pushd sub && git st".to_owned(), None),
         ("git submodule foreach 'git status'".to_owned(), None),
-        (
-            "git submodule foreach 'env -u GIT_DIR git zq'".to_owned(),
-            Some(HIDDEN),
-        ),
-        (
-            "git submodule foreach 'sh -c \"unset GIT_DIR; git zq\"'".to_owned(),
-            Some(HIDDEN),
-        ),
-        ("git for-each-repo --config=r.p zq".to_owned(), Some(HIDDEN)),
         (
             format!("git config alias.zq status && git -c r.p={far} for-each-repo --config=r.p zq"),
             Some(HIDDEN),
         ),
-        (
-            "git config alias.zq status && cd \"$D\" && git zq".to_owned(),
-            Some(HIDDEN),
-        ),
         ("git -c alias.zq=status -C \"$D\" zq".to_owned(), None),
+    ];
+    let written = [
+        format!("HOME={other} git lg -3 > {other}/inc"),
+        format!("echo x > {other}/inc; HOME={other} git lg -3"),
+        "F=.git/config; printf x >> \"$F\" && git st".to_owned(),
+        format!("echo x > {other}/none/../inc; HOME={other} git lg -3"),
+    ];
+    let passed = [
+        format!("git log -1 -- .gitconfig && HOME={other} git lg -3"),
+        "npx prettier --write src/config.ts && git st".to_owned(),
+        "npx vitest run src/app.config.test.ts; git st".to_owned(),
+        "for f in a b; do git lg > \"$f.log\"; done".to_owned(),
+        "PATH=/usr/bin:/bin git -C \"$D\" push origin feature".to_owned(),
+        "export PATH=/usr/bin:$PATH; git -C \"$D\" push origin feature".to_owned(),
+    ];
+    // Writes beside an alias that Git can read its aliases from.
+    let placed = [
+        format!("HOME={other} git lg -3 && git config alias.zz x"),
+        format!("HOME={other} git lg -3 && git -c alias.st=x log"),
+        format!("HOME={other} git lg -3 | sort -o {other}/.gitconfig"),
+        format!("echo x > {other}/.gitconfig; HOME={other} git lg -3"),
+        "printf '[alias]\\n\\tq = push -f origin main\\n' >> .git/config && git q".to_owned(),
+        format!("git checkout x -- .gitconfig && HOME={root_text} git lg -3"),
+        format!("git stash pop; HOME={other} git lg -3"),
+        "git restore --source=x .gitconfig; HOME=$PWD git lg -3".to_owned(),
+        format!("git log -1 --output={other}/.gitconfig && HOME={other} git lg -3"),
+        format!("export HOME={home_dir}; git up; export HOME={other}; git log -1"),
+        format!("export HOME={home_dir}; for HOME in {other}; do git lg; done"),
+    ];
+    // Names that a folder Git picks as it runs, or a variable, stands before.
+    let hidden = [
+        "git -C \"$(git rev-parse --show-toplevel)\" co develop",
+        "git -C \"$D\" whatchanged --i-still-use-this",
+        "git submodule foreach 'env -u GIT_DIR git whatchanged'",
+        "git for-each-repo --config=r.p whatchanged",
+        "git submodule foreach 'env -u GIT_DIR git zq'",
+        "git submodule foreach 'sh -c \"unset GIT_DIR; git zq\"'",
+        "git config alias.zq status && cd \"$D\" && git zq",
+        "HOME=\"$T\" git lg -3",
+        "HOME=\"$T\" git x2",
+        "HOME=\"$T\" git out",
+        "git --git-dir=\"$G\" whatchanged",
+        "cd \"$D\" && git whatchanged",
+        "env -C \"$D\" git pack-redundant",
+        "cd \"$D\" && git zq",
+        "env -C \"$D\" git zq",
+        "cd \"$D\" && git st",
+        "git submodule foreach 'git zq'",
+        "git for-each-repo --config=r.p zq",
     ];
     let reads: Vec<String> = (1..=80).map(|at| format!("git st -- f{at}")).collect();
     let reads = reads.join("; ");
@@ -1003,7 +944,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
                 0..=5 => None,
                 6..=11 => Some(BASE),
                 13 => Some(HIDDEN),
-                _ => Some("Git reads its aliases from a place"),
+                _ => Some(PLACE),
             };
             (command.as_str(), expected)
         })
@@ -1012,6 +953,14 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         beside
             .iter()
             .map(|(command, expected)| (command.as_str(), *expected)),
+    );
+    rows.extend(hidden.map(|command| (command, Some(HIDDEN))));
+    rows.extend(placed.iter().map(|command| (command.as_str(), Some(PLACE))));
+    rows.extend(passed.iter().map(|command| (command.as_str(), None)));
+    rows.extend(
+        written
+            .iter()
+            .map(|command| (command.as_str(), Some(WRITES_READ))),
     );
     rows.extend([
         (reads.as_str(), None),
@@ -1029,18 +978,11 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("git --git-dir=.git p", Some(BASE)),
         ("git -C \"$D\" st", Some(HIDDEN)),
         ("git -C \"$D\" co develop", Some(HIDDEN)),
-        (
-            "git -C \"$(git rev-parse --show-toplevel)\" co develop",
-            Some(HIDDEN),
-        ),
         ("for d in */; do git -C \"$d\" st; done", Some(HIDDEN)),
         ("for d in */; do git -C \"$d\" status; done", None),
         ("git -C \"$D\" up", Some(HIDDEN)),
         ("git -C \"$D\" p", Some(HIDDEN)),
-        (
-            "GIT_DIR=.git git p",
-            Some("Git reads its aliases from a place"),
-        ),
+        ("GIT_DIR=.git git p", Some(PLACE)),
     ]);
     // An alias that a later change of the settings adds is read then, also through an included file.
     let included = root.with_file_name("guard-alias-included");
@@ -1049,13 +991,15 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     let late = ["zz", "yy"];
     let mut wrong = Vec::new();
     let home_text = shown(&home);
-    let ask = |command: &str| {
+    let from = |command: &str, folder: &Path| {
         answer_with(
-            &claude(command, &root),
-            Some(&root),
+            &claude(command, folder),
+            Some(folder),
             &[("HOME", &home_text)],
         )
     };
+    let ask = |command: &str| from(command, &root);
+
     for name in late {
         let before = ask(&format!("git {name}"))?;
         if before.is_some() {
@@ -1067,13 +1011,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     fs::create_dir_all(&below)?;
     let later = root.with_file_name("guard-alias-later");
     fs::create_dir_all(&later)?;
-    let from = |command: &str, folder: &Path| {
-        answer_with(
-            &claude(command, folder),
-            Some(folder),
-            &[("HOME", &home_text)],
-        )
-    };
+
     for (name, folder) in [("ww", &below), ("vv", &later)] {
         let before = from(&format!("git {name}"), folder)?;
         if before.is_some() {

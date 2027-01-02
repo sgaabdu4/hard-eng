@@ -273,6 +273,13 @@ pub(super) fn alias_texts(
     if aliases.iter().any(|alias| alias.contains(RUN_TIME)) {
         return Err(Refusal::Hidden("the command of the Git alias"));
     }
+    // Git runs a shell alias from the top of the work tree where it runs.
+    let is_shell = |alias: &String| alias.trim_start().starts_with('!');
+    if aliases.iter().any(is_shell)
+        && let Some(top) = work_top(&options, folder)
+    {
+        shell_place = format!("cd {} && ", crate::git::shell_word(&top));
+    }
     // Settings moved in front of git count for each git that the alias starts too.
     place.push_str(&carried);
     let texts: Vec<String> = aliases
@@ -281,6 +288,26 @@ pub(super) fn alias_texts(
         .collect();
     expanded.ran(&texts)?;
     Ok(texts)
+}
+
+/// The top of the work tree of the folder that a git call with these options runs in, when plain words name it and
+/// no other repository is named.
+fn work_top(options: &[Argument], folder: Option<&Path>) -> Option<PathBuf> {
+    let mut here = folder?.to_owned();
+    for option in options {
+        match option {
+            Argument::Value(name, value) if &**name == "-C" && value.is_known() => {
+                here.push(&value.text);
+            }
+            Argument::Value(name, _) if matches!(&**name, "-C" | "--git-dir" | "--work-tree") => {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    here.ancestors()
+        .find(|above| above.join(".git").exists())
+        .map(Path::to_owned)
 }
 
 /// The aliases that the `git config` calls among `calls` set, by their name in small letters.
@@ -320,7 +347,7 @@ fn expansion(alias: &str, (carried, at): (&str, &str), rest: &[Word], moved: &st
     let rest: String = quoted.collect();
     match alias.trim_start().strip_prefix('!') {
         Some(shell) if moved.is_empty() => format!("{at}{shell}{rest}"),
-        Some(shell) => format!("{at}export {moved}; {shell}{rest}"),
+        Some(shell) => format!("export {moved}; {at}{shell}{rest}"),
         None => format!("{moved}git{carried} {alias}{rest}"),
     }
 }
