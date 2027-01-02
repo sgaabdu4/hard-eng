@@ -1410,6 +1410,13 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
     commit_all(&root, "Readme\n")?;
     let ran = world.gate_in(&root, &["lint"], &main)?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
+    // Main's column kept with a changed program is still refused: its code line binds it.
+    fs::write(root.join("src/more.rs"), "fn more() {}\n")?;
+    commit_all(&root, "More\n\nNotes: Walker")?;
+    let ran = world.gate_in(&root, &["lint"], &main)?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(ran.err.contains("not measured on this code"), "{}", ran.err);
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
     // A request that brings another column with a judged commit that is not here is still refused.
     fs::write(&column, gone.replace("deadbeef1", "deadbeef2"))?;
     let ran = world.gate_in(&root, &["lint"], &main)?;
