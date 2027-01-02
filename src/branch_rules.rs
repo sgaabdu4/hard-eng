@@ -8,6 +8,7 @@ use crate::jobs;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
@@ -177,7 +178,7 @@ struct Branch {
     plan: Option<String>,
     notes: Vec<String>,
     bypassed: Vec<String>,
-    /// A review is asked, and only the owner could give it.
+    /// A review is asked, and one account alone can write.
     no_reviewer: bool,
     writers_unread: Option<String>,
 }
@@ -336,23 +337,26 @@ impl Branch {
         reviews.is_some_and(|reviews| reviews.required_approving_review_count > 0)
     }
 
-    /// Nobody can approve their own request, so an owner who writes alone can get no review.
-    fn reviewers(&mut self, host: &Host, repo: &str) {
+    /// Nobody can approve their own request, so an account that writes alone can get no review.
+    fn reviewers(&mut self, host: &Host, repo: &str, alone: &Alone) {
         if self.held.review_sets.is_empty() && !self.classic_asks_review() {
             return;
         }
-        let owner = repo.split('/').next().unwrap_or_default();
-        match found::<Vec<Login>>(host, &writers_path(repo)) {
-            Ok(writers) => {
-                let only = only_writer(writers);
-                self.no_reviewer = only.is_some_and(|one| one.eq_ignore_ascii_case(owner));
-            }
-            Err(Unread::Plan(why) | Unread::Why(why)) => self.writers_unread = Some(why),
+        let read = alone.get_or_init(|| match found::<Vec<Login>>(host, &writers_path(repo)) {
+            Ok(writers) => Ok(only_writer(writers).is_some()),
+            Err(Unread::Plan(why) | Unread::Why(why)) => Err(why),
+        });
+        match read {
+            Ok(alone) => self.no_reviewer = *alone,
+            Err(why) => self.writers_unread = Some(why.clone()),
         }
     }
 }
 
-fn read(host: &Host, repo: &str, name: &str) -> Branch {
+/// If one account alone can write, read one time for all branches.
+type Alone = OnceCell<Result<bool, String>>;
+
+fn read(host: &Host, repo: &str, name: &str, alone: &Alone) -> Branch {
     let mut branch = Branch::default();
     if let Err(unread) = branch.rulesets(host, repo, name) {
         branch.lacks(unread);
@@ -360,7 +364,7 @@ fn read(host: &Host, repo: &str, name: &str) -> Branch {
     if let Err(unread) = branch.classic(host, repo, name) {
         branch.lacks(unread);
     }
-    branch.reviewers(host, repo);
+    branch.reviewers(host, repo, alone);
     branch
 }
 
@@ -410,7 +414,7 @@ fn judge(report: &mut Report, name: &str, branch: &Branch, wanted: &[&str]) -> M
         report.fault(
             "review-nobody-can-give",
             &shown,
-            "an approving review is asked, and only the owner can write. Next step: set required approvals to 0, and keep the required checks",
+            "an approving review is asked, and only one account can write, which cannot approve its own request. Next step: set required approvals to 0, and keep the required checks",
         );
         missing.review = true;
     }
@@ -792,8 +796,9 @@ fn run(config: &Config, host: &Host) -> Result<Report, String> {
         by_hand: Vec::new(),
     };
     let mut source = None;
+    let alone = Alone::new();
     for (name, checks) in wanted {
-        let branch = read(host, repo, name);
+        let branch = read(host, repo, name, &alone);
         let before = report.passed;
         report.passed = true;
         let missing = judge(&mut report, name, &branch, &checks);

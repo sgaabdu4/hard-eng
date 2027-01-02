@@ -4,7 +4,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 - **Refused before CI:** on a machine with no run of the whole project, check refuses an old findings file that does not count a request which owes, that raises a first count, or that stays as it was while the program moves, and then asks for hard-eng pin.
 - **The failed row:** a criteria file that does not hold names the row that failed, not a row that passed.
-- **Reviews nobody can give:** branch-rules refuses a review that only the author could give and a protection that administrators go around, and prints the repair.
+- **Reviews nobody can give:** branch-rules refuses a required review where the one account that can write could only approve itself, and a protection that administrators go around, and prints the repair.
 - **bunx beside bun:** tools install writes bunx beside bun, so a CI step that calls bunx works.
 
 ## New in 0.1.47
