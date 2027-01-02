@@ -78,7 +78,7 @@
     },
     {
       "id": "board-replies",
-      "text": "A reply of the board add-on leaves a comment that came in after the last check. The runner of the add-on, which counts each method whose name starts with test once, runs 229 tests before and 243 after.",
+      "text": "A reply of the board add-on leaves a comment that came in after the last check. The runner of the add-on, which counts each method whose name starts with test once, runs 229 tests before and 244 after.",
       "proof": {
         "kind": "test",
         "file": "tests/setup.rs",

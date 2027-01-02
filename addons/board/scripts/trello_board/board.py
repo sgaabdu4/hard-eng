@@ -428,10 +428,8 @@ def fetch_names(client: Client, board: str, kind: str, name: str) -> dict[str, s
     return {text(row.get("id")): text(row.get(name)) for row in rows}
 
 
-def paged(
-    client: Client, path: str, params: dict[str, str], dated: list[str] | None = None
-) -> list[Obj]:
-    """Every page, newest first; `dated` takes the Date of the first page's answer."""
+def paged(client: Client, path: str, params: dict[str, str]) -> list[Obj]:
+    """Every page, newest first."""
     found: list[Obj] = []
     before = ""
     while True:
@@ -439,8 +437,6 @@ def paged(
         if before:
             query["before"] = before
         page = objs(client.request("GET", path, query))
-        if dated is not None and not before:
-            dated.append(client.answered)
         found += page
         if len(page) < PAGE:
             return found
@@ -450,13 +446,11 @@ def paged(
         before = last
 
 
-def board_actions(
-    client: Client, board: str, since: str, dated: list[str] | None = None
-) -> list[Obj]:
+def board_actions(client: Client, board: str, since: str) -> list[Obj]:
     params = {"filter": "all"}
     if since:
         params["since"] = stamp(parse_time(since) - SINCE_OVERLAP)
-    return paged(client, f"/boards/{board}/actions", params, dated)
+    return paged(client, f"/boards/{board}/actions", params)
 
 
 def edited_comments(client: Client, cards: list[Obj], since: str) -> list[Obj]:
@@ -671,8 +665,7 @@ def fetch(
     labels = fetch_names(client, board, "labels", "name")
     since = text(saved.get("checkedAt"))
     asked = client.answered
-    dated: list[str] = []
-    listed = board_actions(client, board, since, dated)
+    listed = board_actions(client, board, since)
     actions = [*listed, *edited_comments(client, cards, since)]
     # Only what one answer showed: later pages and card reads can hold edits made after a
     # comment that none of them lists.
@@ -701,10 +694,6 @@ def fetch(
         people,
         reads_now(),
     )
-    newest = max(said, default=None)
-    answered = server_time(dated[0])
-    if newest and answered:
-        newest = min(newest, answered)
     return Snapshot(
         cards,
         lists,
@@ -713,5 +702,5 @@ def fetch(
         {card: events for card, events in threads.items() if not cards or card in open_ids},
         merge_moves(saved.get("moves"), fresh),
         server_time(asked),
-        newest,
+        max(said, default=None),
     )

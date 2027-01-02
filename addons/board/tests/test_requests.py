@@ -251,6 +251,24 @@ class Requests(Case):
         self.reply_after_a_new_comment(-0.02)
         self.assertEqual(excerpts(self.report()["requests"]), ["Also fix Save"])
 
+    def test_a_comment_read_in_the_second_of_the_answer_is_not_listed_again(self) -> None:
+        fake = self.project.fake
+        real = self.project.mods.api.transport
+
+        def dated(request: urllib.request.Request) -> object:
+            reply = real(request)
+            reply.headers["date"] = "Tue, 15 Jan 2030 12:00:00 GMT"
+            return reply
+
+        self.patch.setattr(self.project.mods.api, "transport", dated)
+        # A Date header has whole seconds, so this comment reads as later than its own answer.
+        fake.actions = [comment("old", 1, "m-sam", "Make the title blue", -0.0001)]
+        self.assertEqual(excerpts(self.report()["requests"]), ["Make the title blue"])
+        result = self.project.write("comment", "1", self.write_note("The title is blue."))
+        self.assertEqual(result.code, 0, result.text)
+        self.state.end_lease(self.project.state, self.project.run_id)
+        self.assertEqual(excerpts(self.report()["requests"]), [])
+
     def test_a_comment_newer_than_an_edit_seen_in_the_check_is_not_hidden(self) -> None:
         fake = self.project.fake
         fake.cards = [make_card(1, "#1 Card", "l-doing", dateLastActivity=ago(-0.01))]
