@@ -9,7 +9,7 @@ rule:
         kind: binary_expression
         field: right
         all:
-          - not: {has: {field: left, regex: &mode '(^|\.)(NODE_ENV|MODE|BABEL_ENV)$|\[["''](NODE_ENV|MODE|BABEL_ENV)["'']\]$'}}
+          - not: {has: {field: left, regex: &mode '^(?:\(\s*|<[\w$.\[\]]+>\s*)*(?:(?:[\w$]+(?:\?\.|\.))*(?:NODE_ENV|MODE|BABEL_ENV)|[\w$.?]*\[\s*["''](?:NODE_ENV|MODE|BABEL_ENV)["'']\s*\])(?:\s*!|\s+as\s+[\w$.<>\[\]|]+|\s*\)|(?:\?\.|\.)trim(?:Start|End)?\(\))*$'}}
           - not: {inside: {kind: pair, has: {field: key, regex: '^["'']?environment["'']?$'}}}
     - inside: {kind: object_assignment_pattern, field: right, not: {has: {field: left, regex: *mode}}}
     - inside: {kind: assignment_pattern, field: right, not: {has: {field: left, regex: *mode}}}
@@ -43,6 +43,10 @@ rule:
 ---
 bad:
   - source: |-
+      const a = (process.env.SITE as string) || "production";
+      const c = import.meta.env.SITE?.trim() || "production";
+    lines: [1, 2]
+  - source: |-
       export function site(name?: string) {
         if (!name && import.meta.env.MODE !== "test") return "production";
         return name;
@@ -73,6 +77,14 @@ good:
       return value;
     }
 near:
+  - |-
+    const a = (process.env.NODE_ENV as string) || "production";
+    const b = process.env.NODE_ENV! ?? "production";
+    const c = import.meta.env.MODE?.trim() || "production";
+    const d = (import.meta.env["MODE"]) ?? "production";
+    export function mode() {
+      if (!(process.env.NODE_ENV as string)?.trim()) return "production";
+    }
   - |-
     const { NODE_ENV = "production" } = process.env;
     export function mode(MODE = "production") {

@@ -5,7 +5,7 @@ rule:
   regex: ^["'](production|prod)["']$
   any:
     - follows: {regex: '^\?\?$'}
-      not: {follows: {stopBy: end, regex: &mode '(^|\.)(NODE_ENV|MODE|BABEL_ENV)$|\[\s*["''](NODE_ENV|MODE|BABEL_ENV)["'']\s*\]$'}}
+      not: {follows: {stopBy: end, regex: &mode '^(?:\(\s*)*(?:(?:[\w$]+(?:\?\.|\.))*(?:NODE_ENV|MODE|BABEL_ENV)|[\w$.?]*\[\s*["''](?:NODE_ENV|MODE|BABEL_ENV)["'']\s*\])(?:\s*!|\s+as\s+[\w$.<>?]+|\s*\)|(?:\?\.|\.)trim(?:Left|Right)?\(\))*$'}}
       inside:
         kind: if_null_expression
         all:
@@ -46,6 +46,9 @@ rule:
 ---
 bad:
   - source: |-
+      final a = Platform.environment['SITE']?.trim() ?? 'production';
+    lines: [1]
+  - source: |-
       String site(String? name) {
         if (name == null && MODE != 'test') return 'production';
         return name;
@@ -64,6 +67,9 @@ good:
   - |-
     const fromBuild = String.fromEnvironment('SITE', defaultValue: 'local');
 near:
+  - |-
+    final a = Platform.environment['MODE']?.trim() ?? 'production';
+    final b = (MODE) ?? 'production';
   - |-
     const mode = String.fromEnvironment('MODE', defaultValue: 'production');
     String pick(String? MODE) {

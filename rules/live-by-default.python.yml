@@ -9,12 +9,12 @@ rule:
         kind: boolean_operator
         field: right
         all:
-          - not: {has: {field: left, regex: '(^|\.)(NODE_ENV|MODE|BABEL_ENV)$|[\[(]\s*["''](NODE_ENV|MODE|BABEL_ENV)["'']\s*[\])]$'}}
+          - not: {has: {field: left, regex: '^(?:\(\s*)*(?:(?:\w+\.)*(?:NODE_ENV|MODE|BABEL_ENV)|[\w.]*(?:\[|\.get\(|getenv\()\s*(?:key\s*=\s*)?["''](?:NODE_ENV|MODE|BABEL_ENV)["''](?:\s*,[^()]*)?\s*[\])])(?:\s*\)|\.strip\(\))*$'}}
           - not: {inside: {kind: pair, has: {field: key, regex: '^["'']environment["'']$'}}}
           - not: {inside: {kind: keyword_argument, has: {field: name, regex: '^environment$'}}}
     - any:
         - follows: {regex: '^,$'}
-          not: {follows: &key {kind: string, regex: '^["''](NODE_ENV|MODE|BABEL_ENV)["'']$', stopBy: end}}
+          not: {follows: &key {stopBy: end, any: [{kind: string, regex: '^["''](NODE_ENV|MODE|BABEL_ENV)["'']$'}, {kind: keyword_argument, regex: '^key\s*=\s*["''](NODE_ENV|MODE|BABEL_ENV)["'']$'}]}}
           inside: &read
             kind: argument_list
             inside:
@@ -28,6 +28,10 @@ rule:
 ---
 bad:
   - source: |-
+      site = os.getenv(key="SITE", default="production")
+      site = os.environ.get("SITE", "").strip() or "production"
+    lines: [1, 2]
+  - source: |-
       SITE = os.getenv(f"{MODE}_SITE", "production")
     lines: [1]
   - source: |-
@@ -40,6 +44,10 @@ good:
   - |-
     site = os.environ["SITE"]
 near:
+  - |-
+    mode = os.getenv(key="NODE_ENV", default="production")
+    mode = os.environ.get("NODE_ENV", "").strip() or "production"
+    mode = (os.environ["MODE"]) or "production"
   - |-
     mode = os.environ.get("NODE_ENV", "production")
     mode = os.getenv("MODE", default="production")
