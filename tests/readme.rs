@@ -328,11 +328,16 @@ fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
             crates.push(name);
         }
     }
-    let own = README
-        .split_once("Only ")
-        .and_then(|(_, after)| after.split_once(" are your own."))
-        .ok_or("the README does not say which tools are your own")?
-        .0;
+    let mut faults = Vec::new();
+    let stacks = part("Stacks and tools", &mut faults);
+    let own = stacks
+        .lines()
+        .find_map(|line| line.split_once(" are your own."))
+        .and_then(|(before, _)| before.rsplit_once("Only "))
+        .map_or("", |(_, own)| own);
+    if own.is_empty() {
+        faults.push("## Stacks and tools does not say: Only <tools> are your own.".to_owned());
+    }
     let is_own = |name: &str| {
         name == "own code"
             || name
@@ -353,10 +358,7 @@ fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
         .iter()
         .filter_map(|cells| cells.get(2).copied())
         .collect();
-    let mut faults = Vec::new();
-    let stacks = part("Stacks and tools", &mut faults)
-        .lines()
-        .filter(|line| line.starts_with("| **"));
+    let stacks = stacks.lines().filter(|line| line.starts_with("| **"));
     cells.extend(stacks.flat_map(|line| line.trim_matches('|').split('|').skip(1)));
     let unknown: Vec<&str> = cells
         .into_iter()
