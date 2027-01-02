@@ -1,8 +1,25 @@
-use crate::{git, jobs};
-use std::path::Path;
+use crate::forms;
+use crate::git::{self, GitError};
+use crate::jobs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 /// How far back along the first parents of the base a change may go and still count as an undo.
-const WINDOW: &str = "--max-count=20";
+const WINDOW: usize = 20;
+
+/// A commit and its first parents, the nearest first, each with its tree.
+type Trail = Vec<(String, String)>;
+
+/// A commit never changes, so its trail is kept under the folder and its id.
+static TRAILS: Mutex<Vec<(PathBuf, String, Trail)>> = Mutex::new(Vec::new());
+
+fn read_trail(root: &Path, commit: &str) -> Option<Trail> {
+    let trails = TRAILS.lock().unwrap_or_else(PoisonError::into_inner);
+    let found = trails
+        .iter()
+        .find(|(folder, id, _)| folder == root && id == commit);
+    found.map(|(.., trail)| trail.clone())
+}
 
 /// A change whose files are those of a recent commit of the base branch: it undoes the commits after that one.
 pub(crate) struct Undone {
@@ -13,30 +30,73 @@ pub(crate) struct Undone {
 /// The commit of the base branch whose files the tree holds byte for byte, when it is one of the last along first parents.
 /// Only the rules on lost tests ask it: every other job still judges the change against the base.
 pub(crate) fn of(root: &Path, base: &str, tree: &str) -> Option<Undone> {
+    let trail = read_trail(root, base).or_else(|| listed(root, base))?;
+    let mut commits = Vec::new();
+    for (commit, of) in trail {
+        if of == tree {
+            return (!commits.is_empty()).then_some(Undone {
+                to: commit,
+                commits,
+            });
+        }
+        commits.push(commit);
+    }
+    None
+}
+
+/// The trail of `base`, for a run that has not read it.
+fn listed(root: &Path, base: &str) -> Option<Vec<(String, String)>> {
+    let window = format!("--max-count={}", WINDOW);
     let args = [
         "rev-list",
         "--first-parent",
-        WINDOW,
+        &window,
         "--no-commit-header",
         "--format=%H %T",
         base,
         "--",
     ];
     let out = git::git(root, &args, None).ok()?;
+    let lines = String::from_utf8(out).ok()?;
+    let pairs = lines.lines().filter_map(|line| line.split_once(' '));
+    Some(
+        pairs
+            .map(|(id, tree)| (id.to_owned(), tree.to_owned()))
+            .collect(),
+    )
+}
+
+/// The texts of `paths` at `commit`, from the start of Git that also reads the trail of `commit`.
+pub(crate) fn texts_with_trail(
+    root: &Path,
+    commit: &str,
+    paths: &[&str],
+) -> Result<Vec<Vec<u8>>, GitError> {
+    let names: Vec<String> = (0..WINDOW).map(|back| format!("{commit}~{back}")).collect();
+    let (texts, told) = git::bytes_and(root, commit, paths, &names)?;
+    let mut rest = told.as_slice();
     let mut commits = Vec::new();
-    for line in String::from_utf8(out).ok()?.lines() {
-        let Some((commit, of)) = line.split_once(' ') else {
-            continue;
+    while let Some(id) = rest.split(|byte| *byte == b' ').next() {
+        let Some((id, body)) = std::str::from_utf8(id)
+            .ok()
+            .and_then(|id| Some((id, git::next_object(&mut rest, id, "commit")?)))
+        else {
+            break;
         };
-        if of == tree {
-            return (!commits.is_empty()).then(|| Undone {
-                to: commit.to_owned(),
-                commits,
-            });
-        }
-        commits.push(commit.to_owned());
+        let tree = body.strip_prefix(b"tree ").and_then(|body| {
+            let end = body.iter().position(|byte| *byte == b'\n')?;
+            std::str::from_utf8(body.get(..end)?).ok()
+        });
+        let Some(tree) = tree else {
+            break;
+        };
+        commits.push((id.to_owned(), tree.to_owned()));
     }
-    None
+    if !commits.is_empty() && forms::is_object_id(commit) {
+        let mut trails = TRAILS.lock().unwrap_or_else(PoisonError::into_inner);
+        trails.push((root.to_owned(), commit.to_owned(), commits));
+    }
+    Ok(texts)
 }
 
 /// The undo line that one of the jobs that write it kept in its evidence, so that a stored result tells it too.

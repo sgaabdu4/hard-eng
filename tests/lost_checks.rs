@@ -295,10 +295,8 @@ fn a_dart_test_file_can_go_when_an_untouched_file_of_its_name_has_the_same_test_
     Ok(())
 }
 
-#[test]
-fn a_test_edit_that_loses_no_check_looks_for_no_revert() -> Result<(), Box<dyn Error>> {
-    let repo = ready("lost-check-no-walk")?;
-    repo.edit(TEST, |text| text.replace("(1234)", "(1235)"))?;
+/// Runs `check` with a git on the `PATH` that writes down each start, and gives what it said and the starts.
+fn counted_check(repo: &Repo) -> Result<(String, String), Box<dyn Error>> {
     let counting = repo.root.with_file_name("counting");
     let log = counting.join("started");
     fs::create_dir_all(&counting)?;
@@ -313,10 +311,34 @@ fn a_test_edit_that_loses_no_check_looks_for_no_revert() -> Result<(), Box<dyn E
     let path = format!("{}:{path}", hard_eng::git::path_text(&counting)?);
     let out = repo.run_with_env("check", &[("PATH", path.as_str())])?;
     let all = text(&out.stderr) + &text(&out.stdout);
+    Ok((all, fs::read_to_string(&log)?))
+}
+
+#[test]
+fn a_test_edit_that_loses_no_check_looks_for_no_revert() -> Result<(), Box<dyn Error>> {
+    let repo = ready("lost-check-no-walk")?;
+    repo.edit(TEST, |text| text.replace("(1234)", "(1235)"))?;
+    let (all, started) = counted_check(&repo)?;
     assert!(!all.contains(" lost-check: "), "{all}");
-    let started = fs::read_to_string(&log)?;
     assert!(started.contains("write-tree"), "{started}");
     assert!(!started.contains("rev-list --first-parent"), "{started}");
+    Ok(())
+}
+
+/// The first parents of the base come from the start of Git that reads the old texts of the tests.
+#[test]
+fn a_lost_check_looks_for_a_revert_with_no_start_of_git_of_its_own() -> Result<(), Box<dyn Error>> {
+    let repo = ready("lost-check-walk")?;
+    repo.edit(TEST, |text| {
+        text.replace(
+            "  expect(formatCents(total)).toBe(\"1.25\");\n",
+            "  formatCents(total);\n",
+        )
+    })?;
+    let (all, started) = counted_check(&repo)?;
+    assert!(all.contains(" lost-check: "), "{all}");
+    assert!(!started.contains("rev-list --first-parent"), "{started}");
+    assert!(started.lines().count() <= 29, "{started}");
     Ok(())
 }
 

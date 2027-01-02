@@ -4201,13 +4201,26 @@ fn without_returns(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
 
 /// The bytes of each file at `rev`, in the same order, from one start of Git.
 pub(crate) fn bytes_at(root: &Path, rev: &str, paths: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
+    Ok(bytes_and(root, rev, paths, &[])?.0)
+}
+
+/// Also gives what Git tells of `more` objects after the files, from the same start.
+pub(crate) fn bytes_and(
+    root: &Path,
+    rev: &str,
+    paths: &[&str],
+    more: &[String],
+) -> Result<(Vec<Vec<u8>>, Vec<u8>), GitError> {
     // Git takes one name for each line and drops a carriage return at its end, so such a name goes alone.
     let is_alone = |path: &str| path.contains('\n') || path.ends_with('\r');
-    let names: String = paths
+    let mut names: String = paths
         .iter()
         .filter(|path| !is_alone(path))
         .map(|path| format!("{rev}:./{path}\n"))
         .collect();
+    if !names.is_empty() {
+        names.extend(more.iter().map(|name| format!("{name}\n")));
+    }
     let args = ["cat-file", "--batch"];
     let told = if names.is_empty() {
         Vec::new()
@@ -4227,7 +4240,8 @@ pub(crate) fn bytes_at(root: &Path, rev: &str, paths: &[&str]) -> Result<Vec<Vec
                 .map(<[u8]>::to_owned)
                 .ok_or_else(|| GitError(format!("git cat-file gave no blob for {rev}:{path}")))
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok((texts, rest.to_vec()))
 }
 
 /// The regular files under `root` at `rev`, in the plain path form from `root`, each with its blob.

@@ -8,6 +8,7 @@ use crate::fallow::plain;
 use crate::git::{self, Change, GitError};
 use crate::gone_parts::{Gone, Parts, holds};
 use crate::tool_output::is_generated;
+use crate::undone;
 use crate::{added_places, foreign, work};
 use serde_json::Value;
 use std::cell::{OnceCell, RefCell};
@@ -140,7 +141,7 @@ pub(crate) fn findings(
         });
     }
     let now = |file: &str| git::project_text(root, file).unwrap_or_default();
-    let olds = old_texts(root, base, &tests)?;
+    let olds = old_texts(root, base, &tests, undone::texts_with_trail)?;
     let texts: Vec<Texts> = tests
         .iter()
         .filter_map(|file| {
@@ -166,7 +167,7 @@ pub(crate) fn findings(
     let was = || {
         was.get_or_init(|| {
             let code: Vec<&str> = paths(changes).filter(|file| is_product(file)).collect();
-            old_texts(root, base, &code).unwrap_or_else(|error| {
+            old_texts(root, base, &code, git::bytes_at).unwrap_or_else(|error| {
                 drop(failed.set(error));
                 BTreeMap::new()
             })
@@ -246,11 +247,15 @@ fn paths(changes: &[Change]) -> impl Iterator<Item = &str> {
     changes.iter().map(|change| change.path.as_str())
 }
 
+/// Reads the texts of files at a commit.
+type Texted = fn(&Path, &str, &[&str]) -> Result<Vec<Vec<u8>>, GitError>;
+
 /// The texts of the files that the base has. One that is no UTF-8 is left out.
 fn old_texts(
     root: &Path,
     base: &str,
     files: &[&str],
+    read: Texted,
 ) -> Result<BTreeMap<String, String>, GitError> {
     if files.is_empty() {
         return Ok(BTreeMap::new());
@@ -261,7 +266,7 @@ fn old_texts(
         .copied()
         .filter(|file| held.contains_key(*file))
         .collect();
-    let bytes = git::bytes_at(root, base, &files)?;
+    let bytes = read(root, base, &files)?;
     let texts = files
         .iter()
         .zip(bytes)
