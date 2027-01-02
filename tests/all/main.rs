@@ -108,6 +108,8 @@ mod forms;
 mod gate;
 #[path = "../gate_push.rs"]
 mod gate_push;
+#[path = "../gate_spread.rs"]
+mod gate_spread;
 #[path = "../git.rs"]
 mod git;
 #[path = "../git_between.rs"]

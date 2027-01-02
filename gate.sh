@@ -568,7 +568,7 @@ listed_files() {
 # even part is cut into pieces, and its tests go to the pieces in turn.
 names_of_part() {
     printf '%s\n' "$names" | awk -v parts="$2" '
-        NR == FNR { seconds[$2] = $1; next }
+        NR == FNR { seconds[$2] = $1 ? $1 : 1; next }
         { file = $1; sub(/::.*/, "", file); if (!count[file]++) all += file in seconds ? seconds[file] : 3 }
         END {
             for (file in count) {
