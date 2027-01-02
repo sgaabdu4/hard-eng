@@ -17,6 +17,8 @@ use std::process::ExitCode;
 const RIGHTS: &str = "read the rules of the branches and the collaborators who can write (metadata: read, and administration: read for classic protection and for bypass lists); to judge the required checks: actions: read, checks: read, commit statuses: read, pull requests: read, contents: read";
 const ADMIN: &str = "the token needs the right Administration: read";
 const SOURCE: &str = "release source";
+/// The checks that Hard Eng itself asks for, so it never asks to take them away.
+const OWN_CHECKS: [&str; 3] = [jobs::CHECK_HOST, jobs::VERIFY_HOST, SOURCE];
 /// The app id of GitHub Actions on github.com, which gives the checks of a workflow.
 const ACTIONS: i64 = 15368;
 /// The id of the repository role admin in a bypass list.
@@ -582,14 +584,14 @@ fn judge_seen(report: &mut Report, shown: &str, branch: &Branch, wanted: &[&str]
             ));
         }
     }
-    if seen.usable < contexts::LEAST_HEADS || !branch.unread.is_empty() {
+    if !branch.unread.is_empty() {
         return;
     }
-    for check in required.iter().filter(|check| !seen.all.contains(**check)) {
+    for check in &seen.lost {
         report.fault(
             "check-never-made",
             shown,
-            &format!("the check {check:?} is required, and none of the last {} requests into {shown} that ran checks got it, so each merge waits for it forever. This happens when a job is renamed or removed or a workflow is gone, and only a person can change the rules. Next step: take it out of the required checks, or give the job its old name", seen.usable),
+            &format!("the check {check:?} is required, none of the newest {} requests into {shown} that ran checks got it, and no job of a workflow on {shown} makes it, so each merge waits for it. A job was renamed or removed, or the check was never set up, and only a person can change the rules. Next step: if no request will get it, take it out of the required checks, or give the job its old name", contexts::LEAST_HEADS),
         );
     }
 }
@@ -947,6 +949,26 @@ fn run(config: &Config, host: &Host) -> Result<Report, String> {
                 })
                 .ok(),
         };
+        let mut seen = seen;
+        if let Some(seen) = &mut seen
+            && seen.usable >= contexts::LEAST_HEADS
+        {
+            let required = branch
+                .held
+                .checks
+                .iter()
+                .map(|(context, _)| context.as_str());
+            let gone = required
+                .filter(|check| !OWN_CHECKS.contains(check) && !seen.recent.contains(*check));
+            match contexts::jobless(host, repo, name, gone) {
+                Ok(lost) => seen.lost = lost,
+                Err(why) => report.lines.push(format!(
+                    "note: {}: it is not known if a job still makes each required check, because {}",
+                    shown(name),
+                    why.trim_end_matches('.')
+                )),
+            }
+        }
         if let Some(seen) = &seen {
             checks.extend(seen.asked.iter().map(String::as_str));
             checks.sort_unstable();

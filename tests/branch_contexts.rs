@@ -14,6 +14,8 @@ const REPO: &str = "acme/app";
 const ACTIONS: u64 = 15368;
 const CI: &str = ".github/workflows/ci.yml";
 const SITE: &str = ".github/workflows/site.yml";
+const WORKFLOWS: &str = "/contents/.github/workflows";
+const JOBS: &str = "on: [pull_request]\njobs:\n  check:\n  verify:\n";
 const PLAN: &str = "Upgrade to GitHub Pro or make this repository public to enable this feature.";
 const NAME: &str = "site quality";
 
@@ -45,6 +47,7 @@ struct World {
     enforcement: &'static str,
     heads: Vec<Head>,
     site: &'static str,
+    ci: &'static str,
     /// The names that another service gave each head as a commit status.
     statuses: Vec<&'static str>,
     /// The names that another app gave each head as a check run.
@@ -62,6 +65,7 @@ fn standard() -> World {
         enforcement: "active",
         heads: vec![head(&["check", "verify", NAME]); 3],
         site: "on: pull_request\n",
+        ci: JOBS,
         statuses: Vec::new(),
         apps: Vec::new(),
         cut: 100,
@@ -170,6 +174,9 @@ fn answer(world: &World, target: &str) -> Reply {
     {
         return check_runs(world, head_of(commit), target);
     }
+    if rest == WORKFLOWS {
+        return Reply::json(&json!([{"path": CI}, {"path": SITE}]));
+    }
     if let Some(file) = rest.strip_prefix("/contents/") {
         // Only the tip of the judged branch has the workflows of today.
         let text = if query != "ref=main" {
@@ -177,7 +184,7 @@ fn answer(world: &World, target: &str) -> Reply {
         } else if file == SITE {
             world.site
         } else {
-            "on: [pull_request]\n"
+            world.ci
         };
         return Reply::bytes(text.as_bytes().to_vec());
     }
@@ -599,5 +606,60 @@ fn a_workflow_that_cannot_be_read_is_a_note_for_its_names_only() -> Tested {
         "{}",
         answer.out
     );
+    Ok(())
+}
+
+#[test]
+fn a_required_check_of_hard_eng_is_never_told_to_go() -> Tested {
+    let world = World {
+        heads: vec![head(&["check"]); 3],
+        ci: "on: [pull_request]\n",
+        ..standard()
+    };
+    let host = host("contexts-own", world)?;
+    // Taking verify away would only bring check-not-required back.
+    host.ask()?.passes();
+    Ok(())
+}
+
+#[test]
+fn a_new_required_check_whose_job_is_on_the_tip_is_no_fault() -> Tested {
+    let world = World {
+        required: vec![
+            "check",
+            "verify",
+            "unit (linux)",
+            "build one",
+            "deploy / site",
+        ],
+        ci: "on: [pull_request]\njobs:\n  unit:\n  b:\n    name: build ${{ matrix.n }}\n  deploy:\n    uses: ./x.yml\n",
+        ..plain()
+    };
+    let host = host("contexts-new", world)?;
+    host.ask()?.passes();
+
+    host.set(|world| world.ci = "on:\n  schedule: [{cron: '0 1 * * *'}]\njobs:\n  unit:\n")?;
+    host.ask()?
+        .fails("check-never-made: main: the check \"unit (linux)\"");
+    Ok(())
+}
+
+#[test]
+fn a_required_check_that_left_the_newest_requests_and_the_tip_is_a_fault() -> Tested {
+    let mut world = World {
+        required: vec!["check", "verify", "old name"],
+        heads: vec![head(&["check", "verify"]); 6],
+        ..standard()
+    };
+    for head in &mut world.heads[3..] {
+        head.checks.push(("old name", "completed", CI));
+    }
+    let host = host("contexts-vanished", world)?;
+    host.ask()?
+        .fails("check-never-made: main: the check \"old name\"");
+
+    host.set(|world| world.heads[2].checks.push(("old name", "completed", CI)))?;
+    let answer = host.ask()?;
+    assert!(!answer.has("check-never-made: "), "{}", answer.out);
     Ok(())
 }

@@ -15,8 +15,10 @@ pub(super) struct Seen {
     pub filtered: BTreeMap<String, String>,
     /// The names that are on every request and never judged anything.
     pub silent: BTreeSet<String>,
-    /// Each name that a check run of any app or a commit status gave a head.
-    pub all: BTreeSet<String>,
+    /// The names of any app or commit status on the newest heads.
+    pub recent: BTreeSet<String>,
+    /// The required checks that nothing will make again.
+    pub lost: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -34,14 +36,16 @@ pub(super) fn seen(host: &Host, repo: &str, branch: &str) -> Result<Seen, String
 
 fn read(host: &Host, repo: &str, branch: &str) -> Result<Seen, HostError> {
     let mut names: BTreeMap<String, Name> = BTreeMap::new();
-    let mut all = BTreeSet::new();
+    let mut recent = BTreeSet::new();
     let mut usable = Vec::new();
     let mut empty = 0;
     for head in host.merged_heads(repo, branch)? {
         let checks = host.check_runs(repo, &head)?;
-        all.extend(checks.iter().map(|check| check.name.clone()));
         let states = host.states(repo, &head)?;
-        all.extend(states.into_iter().map(|state| state.context));
+        if usable.len() < LEAST_HEADS {
+            recent.extend(checks.iter().map(|check| check.name.clone()));
+            recent.extend(states.into_iter().map(|state| state.context));
+        }
         let runs = host.all_runs(repo, &head)?;
         let suites: BTreeMap<u64, &str> = runs
             .iter()
@@ -73,7 +77,8 @@ fn read(host: &Host, repo: &str, branch: &str) -> Result<Seen, HostError> {
         asked: BTreeSet::new(),
         filtered: BTreeMap::new(),
         silent: BTreeSet::new(),
-        all,
+        recent,
+        lost: BTreeSet::new(),
     };
     let mut workflows: BTreeMap<String, Option<String>> = BTreeMap::new();
     for (text, name) in names {
@@ -134,15 +139,85 @@ fn unread(path: &str, why: &str) -> String {
     format!("unread workflow {}: {why}", path.escape_default())
 }
 
+/// The events whose runs put their checks on the head of a request.
+const ON_A_HEAD: [&str; 3] = [REQUEST, "pull_request_target", "push"];
+
+/// The required checks that no job of a workflow at the tip of `branch` makes.
+pub(super) fn jobless<'a>(
+    host: &Host,
+    repo: &str,
+    branch: &str,
+    checks: impl Iterator<Item = &'a str>,
+) -> Result<BTreeSet<String>, String> {
+    let mut left: BTreeSet<String> = checks.map(str::to_owned).collect();
+    if left.is_empty() {
+        return Ok(left);
+    }
+    let files = host.workflow_files(repo, branch).map_err(|error| error.0)?;
+    for path in files {
+        let file = host
+            .file_text_at(repo, &path, branch)
+            .map_err(|error| error.0)?;
+        let Some(Ok(workflow)) = file.as_deref().map(yaml) else {
+            return Err(format!("unread workflow {}", path.escape_default()));
+        };
+        if !starts_on(&workflow, &ON_A_HEAD) {
+            continue;
+        }
+        let jobs = workflow.get("jobs").and_then(Value::as_mapping);
+        for (id, job) in jobs.into_iter().flatten() {
+            let label = job.get("name").and_then(Value::as_str).or(id.as_str());
+            if let Some(label) = label {
+                left.retain(|check| !job_makes(label, check));
+            }
+        }
+    }
+    Ok(left)
+}
+
+fn on_of(workflow: &Value) -> Option<&Value> {
+    workflow
+        .get("on")
+        .or_else(|| workflow.as_mapping()?.get(Value::Bool(true)))
+}
+
+fn starts_on(workflow: &Value, wanted: &[&str]) -> bool {
+    let named = |event: &Value| event.as_str().is_some_and(|event| wanted.contains(&event));
+    match on_of(workflow) {
+        Some(Value::Sequence(events)) => events.iter().any(named),
+        Some(Value::Mapping(events)) => events.keys().any(named),
+        Some(event) => named(event),
+        None => false,
+    }
+}
+
+/// A matrix adds ` (values)` to the name of a job and a called workflow ` / job`. Where the name
+/// holds an expression, only the text around it is fixed.
+fn job_makes(label: &str, check: &str) -> bool {
+    let mut parts = label.split("${{");
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = check.strip_prefix(first) else {
+        return false;
+    };
+    let mut plain = true;
+    for part in parts {
+        plain = false;
+        let fixed = part.split_once("}}").map_or("", |(_, fixed)| fixed);
+        match rest.split_once(fixed) {
+            Some((_, after)) => rest = after,
+            None => return false,
+        }
+    }
+    !plain || rest.is_empty() || rest.starts_with(" (") || rest.starts_with(" / ")
+}
+
 /// Why the workflow does not start on every request, `None` when it does.
 fn some_requests(path: &str, file: Option<&str>) -> Option<String> {
     let unread = || Some(format!("unread workflow {}", path.escape_default()));
     let Some(Ok(workflow)) = file.map(yaml) else {
         return unread();
     };
-    let on = workflow
-        .get("on")
-        .or_else(|| workflow.as_mapping()?.get(Value::Bool(true)));
+    let on = on_of(&workflow);
     let is_request = |event: &Value| event.as_str() == Some(REQUEST);
     match on {
         Some(event) if is_request(event) => None,

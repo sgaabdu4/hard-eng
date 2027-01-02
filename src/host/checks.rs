@@ -59,6 +59,11 @@ struct Closed {
     head: PullSide,
 }
 
+#[derive(Debug, Deserialize)]
+struct Entry {
+    path: String,
+}
+
 /// How many merged requests are judged.
 const HEADS: usize = 10;
 
@@ -91,6 +96,26 @@ impl Host {
         Err(HostError(format!(
             "GET {list}: the host names more than {LIST_PAGES} pages, so the answer is not read in full."
         )))
+    }
+
+    /// The workflow files that `reference` holds.
+    pub fn workflow_files(&self, repo: &str, reference: &str) -> Result<Vec<String>, HostError> {
+        let reference = url_path(reference);
+        let path = format!("/repos/{repo}/contents/.github/workflows?ref={reference}");
+        let (status, body, _) = self.reply(&path)?;
+        let told = |why: String| HostError(format!("GET {path}: {why}."));
+        match status {
+            404 => Ok(Vec::new()),
+            200 => {
+                let entries: Vec<Entry> =
+                    serde_json::from_slice(&body).map_err(|error| told(error.to_string()))?;
+                let files = entries.into_iter().map(|entry| entry.path);
+                Ok(files
+                    .filter(|file| file.ends_with(".yml") || file.ends_with(".yaml"))
+                    .collect())
+            }
+            status => Err(told(format!("the host answered {status}"))),
+        }
     }
 
     /// The runs of every event for one commit.
