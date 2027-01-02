@@ -59,7 +59,10 @@ pub(crate) const HOOK_FILES: [&str; 3] = [hooks::CLAUDE, hooks::CODEX, hooks::AN
 /// `pinned` is the project folder when the project holds a lock file.
 pub(crate) fn text_of(name: &str, existing: Option<&str>, pinned: Option<&Path>) -> Option<String> {
     let from_top = pinned.map(pin::from_top).transpose().ok()?;
-    made(name, existing, from_top.as_deref()).ok().flatten()
+    let is_styled = !pinned.is_some_and(|root| is_left_for_folder(root, STARTERS[0].0));
+    made(name, existing, from_top.as_deref(), is_styled)
+        .ok()
+        .flatten()
 }
 
 /// Install never writes through a link, so a link at the folder of the style or of the Codex rules leaves that file
@@ -124,6 +127,7 @@ fn made(
     name: &str,
     text: Option<&str>,
     from_top: Option<&str>,
+    is_styled: bool,
 ) -> Result<Option<String>, InstallError> {
     Ok(Some(match name {
         "AGENTS.md" => place(name, &marked_block(), text)?,
@@ -132,7 +136,7 @@ fn made(
         codex_rules::FILE => codex_rules::text(),
         _ => match starter(name) {
             Some(start) => text.unwrap_or(start).to_owned(),
-            None => hooks::place(name, text, from_top)?,
+            None => hooks::place(name, text, from_top, is_styled)?,
         },
     }))
 }
@@ -311,6 +315,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         .collect();
     let open = (!lines.is_empty()).then(|| lines.join(".\n"));
     let from_top = pinned.is_some().then(|| pin::from_top(root)).transpose()?;
+    let is_styled = !is_left_for_folder(root, STARTERS[0].0);
     let mut files = Vec::new();
     for name in FILES {
         let path = root.join(name);
@@ -323,8 +328,9 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         }
         let old = read(&path, name)?;
         let text = old.as_ref().map(|old| old.text.as_str());
-        let new = made(name, text, from_top.as_deref()).map_err(|error| {
-            let is_refused = |text: &str| made(name, Some(text), from_top.as_deref()).is_err();
+        let made = |text: Option<&str>| made(name, text, from_top.as_deref(), is_styled);
+        let new = made(text).map_err(|error| {
+            let is_refused = |text: &str| made(Some(text)).is_err();
             match text {
                 Some(text) if ["AGENTS.md", "AGENTS.override.md"].contains(&name) => {
                     changed_by::told(root, name, text, &is_refused, error)

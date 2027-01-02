@@ -140,6 +140,7 @@ pub(super) fn place(
     name: &str,
     existing: Option<&str>,
     from_top: Option<&str>,
+    is_styled: bool,
 ) -> Result<String, InstallError> {
     let command = command_of(name, from_top);
     let text = existing.filter(|text| !text.is_empty()).unwrap_or("{}\n");
@@ -187,7 +188,7 @@ pub(super) fn place(
             json!({ "commit": "", "pr": "", "sessionUrl": false }),
         );
     }
-    if name == CLAUDE && value.get("outputStyle").is_none() {
+    if name == CLAUDE && is_styled && value.get("outputStyle").is_none() {
         object.append("outputStyle", json!("Plain STE"));
     }
     for &(event, read) in after_tool(name) {

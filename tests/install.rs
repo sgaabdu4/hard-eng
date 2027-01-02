@@ -546,6 +546,26 @@ fn install_changes_no_file_but_the_two_rule_files_and_the_hook_files() -> Tested
 }
 
 #[test]
+fn a_reply_style_that_is_left_out_is_not_selected() -> Tested {
+    for is_link in [true, false] {
+        let root = scratch::scratch(&format!("install-style-left-{is_link}"))?;
+        if is_link {
+            support::write(&root, "shared/keep.md", "kept\n")?;
+            fs::create_dir_all(root.join(".claude"))?;
+            symlink("../shared", root.join(".claude/output-styles"))?;
+        } else {
+            support::write(&root, ".claude/output-styles", "own\n")?;
+        }
+        installed(&root)?;
+        let settings = read(&root, ".claude/settings.json")?;
+        assert!(!settings.contains("outputStyle"), "{settings}");
+        let second = installed(&root)?;
+        assert!(second.contains("unchanged"), "{second}");
+    }
+    Ok(())
+}
+
+#[test]
 fn an_existing_override_gets_the_one_line_block_and_keeps_its_lines() -> Tested {
     let root = scratch::scratch("install-override")?;
     let own = "# Local override\n- own rule\n";
