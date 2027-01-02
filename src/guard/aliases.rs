@@ -576,11 +576,11 @@ fn reads_only(command: &str) -> bool {
 
 /// Whether one git call with an alias is the only program of the command that can change a file before Git reads its
 /// settings: beside it stand only `git config`, moves of the folder, `export`, `echo`, `mktemp` and readers that start
-/// no program, with no text that runs. A `carrier` whose last words start the git call stands in its place.
+/// no program, with no text that runs. A `carrier` that starts the git call stands in its place.
 pub(super) fn alone(
     command: &str,
     reading: &super::shell::Reading,
-    carrier: Option<(&Call, usize)>,
+    carrier: Option<&Call>,
 ) -> bool {
     // A read and write redirect writes a file too, a work tree moves where Git reads, and xargs adds words at run time.
     if ["<>", "GIT_WORK_TREE", "xargs"]
@@ -602,28 +602,23 @@ pub(super) fn alone(
     let moved = command.contains("PATH") || command.contains("env");
     let mut gits = 0;
     let all = reading.calls.iter().all(|call| {
-        if let Some((carrier, tail)) = carrier.filter(|(carrier, _)| std::ptr::eq(*carrier, call)) {
+        if carrier.is_some_and(|carrier| std::ptr::eq(carrier, call)) {
             gits += 1;
-            // The git call ends the carrier's words, and the words before it start or write nothing else.
-            let before = carrier.words.len().checked_sub(tail);
-            let before = before
-                .and_then(|at| carrier.words.get(..at))
-                .unwrap_or_default();
+            // The carrier starts the git call once, in this folder, and starts or writes nothing else; no variable
+            // can give Git settings.
+            let inner = call.words.get(1..call.words.len().saturating_sub(1));
             let writes = |word: &Word| {
                 let text = &*word.text;
-                [";", "+", "-delete"].contains(&text)
+                [";", "+", "-delete", "-execdir"].contains(&text)
                     || ["-fprint", "-fls", "-ok"]
                         .iter()
                         .any(|flag| text.starts_with(flag))
-                    || word.source.contains(['*', '?', '[', '{'])
             };
-            return carrier.words.len() > tail
-                && !before.iter().any(writes)
-                && carrier
-                    .words
-                    .iter()
-                    .chain(&carrier.assignments)
-                    .all(runs_nothing);
+            return !["GIT_", "HOME", "XDG_"]
+                .iter()
+                .any(|name| command.contains(name))
+                && !inner.unwrap_or_default().iter().any(writes)
+                && call.words.iter().chain(&call.assignments).all(runs_nothing);
         }
         let mut call = call.clone();
         let mut texts = Vec::new();

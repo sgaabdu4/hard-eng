@@ -246,17 +246,15 @@ pub(crate) fn refusal_in(
                     base,
                     around.as_ref(),
                     &mut inner,
-                    (&set, &aliased, &beside, &|| beside.others_read()),
+                    (&set, &aliased, &beside, &|_| beside.others_read()),
                 );
-                // A call that the words of another program start stands alone when that program is the only other
-                // one and starts nothing else.
-                let tail = carried.iter().map(|call| call.words.len()).max();
-                let tail = tail.filter(|_| one_tail(&carried));
-                let carried_alone = OnceCell::new();
-                let carried_alone = || {
-                    *carried_alone.get_or_init(|| {
-                        tail.is_some_and(|tail| aliases::alone(&text, &reading, Some((call, tail))))
-                    })
+                // A name that the words of another program start is refused when it is an alias; another name, that a
+                // part of the command could make one, only beside more than that program.
+                let (one, carried_alone) = (one_tail(&carried), OnceCell::new());
+                let carried_alone = |defined: bool| {
+                    !defined
+                        && *carried_alone
+                            .get_or_init(|| one && aliases::alone(&text, &reading, Some(call)))
                 };
                 let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
                 for carried in carried {
@@ -496,7 +494,6 @@ fn starts_elsewhere(call: &Call) -> bool {
     )
 }
 
-/// The commands that the text on the input of a program in another language starts.
 /// Whether the calls that a program's words start are one git call, with the shorter guesses that its own last
 /// words make.
 fn one_tail(carried: &[Call]) -> bool {
@@ -510,6 +507,7 @@ fn one_tail(carried: &[Call]) -> bool {
     })
 }
 
+/// The commands that the text on the input of a program in another language starts.
 fn started_by(call: &Call) -> Vec<String> {
     let mut call = call.clone();
     unwrap(&mut call, &mut Vec::new());
@@ -521,12 +519,12 @@ fn started_by(call: &Call) -> Vec<String> {
 }
 
 /// The aliases a command sets, those already expanded, what stands beside the call, and whether its other programs
-/// only read.
+/// only read, given whether its name is an alias.
 type Judged<'a> = (
     &'a [(String, Word)],
     &'a installed::Expanded,
     &'a aliases::Beside,
-    &'a dyn Fn() -> bool,
+    &'a dyn Fn(bool) -> bool,
 );
 
 fn judge(
@@ -588,7 +586,7 @@ fn judge(
             let folder = around.and_then(request::Surroundings::folder);
             // A call without an alias gives no text of one.
             match uses_alias.then(|| git::alias_texts(words, folder, set, (aliased, &home))) {
-                Some(Ok(_)) if !others_read() => {
+                Some(Ok(aliased)) if !others_read(!aliased.is_empty()) => {
                     return Some(Refusal::Named(ALONE.to_owned()));
                 }
                 Some(Ok(aliased)) => texts.extend(aliased),
