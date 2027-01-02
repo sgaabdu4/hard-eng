@@ -175,11 +175,17 @@ fn write_shows_each_picture_of_a_test_before_and_after_and_no_other_picture() ->
 
 /// A PNG of `width` by `height` points, white but for a black block at `[left, top, right, bottom]`.
 fn picture(width: u32, height: u32, block: [u32; 4]) -> Result<Vec<u8>, Box<dyn Error>> {
-    let [left, top, right, bottom] = block;
+    picture_of(width, height, &[block])
+}
+
+/// The same with each of several blocks.
+fn picture_of(width: u32, height: u32, blocks: &[[u32; 4]]) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut points = Vec::new();
     for y in 0..height {
         for x in 0..width {
-            let is_block = (left..right).contains(&x) && (top..bottom).contains(&y);
+            let is_block = blocks.iter().any(|[left, top, right, bottom]| {
+                (*left..*right).contains(&x) && (*top..*bottom).contains(&y)
+            });
             points.extend(if is_block { [0, 0, 0, 255] } else { [255; 4] });
         }
     }
@@ -259,6 +265,55 @@ fn write_marks_what_changed_with_a_red_box_and_only_counts_a_small_change() -> T
     let inside = |file: &str| colour(file, 360, 240);
     assert_eq!(inside(&files[0].0)?, [255; 4]);
     assert_eq!(inside(&files[1].0)?, [0, 0, 0, 255]);
+    Ok(())
+}
+
+#[test]
+fn write_measures_scattered_changes_by_their_points_and_boxes_the_five_largest() -> Tested {
+    let root = project("request-scattered", "Home", &[])?;
+    git(&root, &["checkout", "-q", "main"])?;
+    for name in ["goldens/dots", "goldens/places"] {
+        let file = root.join(format!("test/{name}.png"));
+        std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        std::fs::write(file, picture(800, 600, [0; 4])?)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "the first pictures"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(&root, &["checkout", "-q", "-b", "next"])?;
+    let spots = [
+        [96, 96],
+        [384, 96],
+        [672, 96],
+        [96, 384],
+        [384, 384],
+        [672, 384],
+    ];
+    // Six dots far apart, three thousandths of the picture in squares, and far less in points.
+    let dots = spots.map(|[x, y]| [x, y, x + 4, y + 4]);
+    std::fs::write(
+        root.join("test/goldens/dots.png"),
+        picture_of(800, 600, &dots)?,
+    )?;
+    let mut places = spots.map(|[x, y]| [x, y, x + 64, y + 64]);
+    places[5] = [672, 384, 688, 400];
+    std::fs::write(
+        root.join("test/goldens/places.png"),
+        picture_of(800, 600, &places)?,
+    )?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "Dots and places"])?;
+
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let list = "A red box marks what changed:\n\n1. test/goldens/places.png\n\nScreens with only a small change, not shown: 1\n";
+    assert!(ran.out.ends_with(list), "{}", ran.out);
+    let red = [230, 0, 0, 255];
+    for (file, words) in attached(&ran.err) {
+        assert_eq!(colour(&file, 92, 128)?, red, "{words}: a large place");
+        assert_eq!(colour(&file, 668, 392)?, [255; 4], "{words}: the sixth");
+        assert_eq!(colour(&file, 250, 92)?, [255; 4], "{words}: one frame");
+    }
     Ok(())
 }
 

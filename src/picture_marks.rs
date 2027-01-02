@@ -7,9 +7,9 @@ const MOST_BYTES: usize = 64_000_000;
 const STEP: u16 = 24;
 /// The side of the squares in which changed points are grouped.
 const CELL: usize = 16;
-/// A screen is shown when its boxes cover at least this part of the picture, in thousandths: more than a word or a shade.
+/// A screen is shown when its changed places cover at least this part of the picture, in thousandths: more than a word or a shade.
 const SHOWN_FROM: usize = 4;
-/// More boxes than this become one.
+/// The largest places that get a box.
 const MOST_BOXES: usize = 5;
 const RED: [u8; 4] = [230, 0, 0, 255];
 const BORDER: usize = 3;
@@ -30,7 +30,7 @@ pub(crate) type Area = [usize; 4];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Changed {
     pub boxes: Vec<Area>,
-    /// The thousandths of the larger picture that the boxes cover.
+    /// The thousandths of the larger picture that the changed places cover, each as the rectangle of its changed points.
     pub share: usize,
 }
 
@@ -99,7 +99,8 @@ pub(crate) fn changed(old: &Picture, new: &Picture) -> Changed {
         };
     }
     let (columns, rows) = (width.div_ceil(CELL), height.div_ceil(CELL));
-    let mut cells = vec![false; columns * rows];
+    // Per square the rectangle of its changed points.
+    let mut cells: Vec<Option<Area>> = vec![None; columns * rows];
     for y in 0..height {
         for x in 0..width {
             let differs = match (point(old, x, y), point(new, x, y)) {
@@ -115,13 +116,20 @@ pub(crate) fn changed(old: &Picture, new: &Picture) -> Changed {
                 _ => true,
             };
             if differs {
-                cells[(y / CELL) * columns + x / CELL] = true;
+                let cell = &mut cells[(y / CELL) * columns + x / CELL];
+                let spot = [x, y, x + 1, y + 1];
+                *cell = Some(cell.map_or(spot, |area| around(&[area, spot])));
             }
         }
     }
-    let mut boxes = groups(&cells, columns, rows)
+    let mut places = groups(&cells, columns, rows);
+    let size = |[left, top, right, bottom]: Area| (right - left) * (bottom - top);
+    let covered: usize = places.iter().map(|(_, points)| size(*points)).sum();
+    places.sort_by_key(|(_, points)| std::cmp::Reverse(size(*points)));
+    let boxes = places
         .into_iter()
-        .map(|[left, top, right, bottom]| {
+        .take(MOST_BOXES)
+        .map(|([left, top, right, bottom], _)| {
             [
                 left * CELL,
                 top * CELL,
@@ -129,11 +137,7 @@ pub(crate) fn changed(old: &Picture, new: &Picture) -> Changed {
                 (bottom * CELL).min(height),
             ]
         })
-        .collect::<Vec<Area>>();
-    if boxes.len() > MOST_BOXES {
-        boxes = vec![around(&boxes)];
-    }
-    let covered: usize = boxes.iter().map(|[l, t, r, b]| (r - l) * (b - t)).sum();
+        .collect();
     Changed {
         share: covered * 1000 / (width * height).max(1),
         boxes,
@@ -147,19 +151,24 @@ fn point(picture: &Picture, x: usize, y: usize) -> Option<&[u8]> {
         .flatten()
 }
 
-/// The squares that touch, also by a corner or across one free square, as boxes of squares.
-fn groups(cells: &[bool], columns: usize, rows: usize) -> Vec<Area> {
+/// The squares that touch, also by a corner or across one free square, each group as a box of squares and the rectangle of
+/// its changed points.
+fn groups(cells: &[Option<Area>], columns: usize, rows: usize) -> Vec<(Area, Area)> {
     let mut seen = vec![false; cells.len()];
     let mut boxes = Vec::new();
     for start in 0..cells.len() {
-        if !cells[start] || seen[start] {
+        if cells[start].is_none() || seen[start] {
             continue;
         }
         seen[start] = true;
         let mut todo = vec![start];
         let mut area = [columns, rows, 0, 0];
+        let mut points = [usize::MAX, usize::MAX, 0, 0];
         while let Some(at) = todo.pop() {
             let (x, y) = (at % columns, at / columns);
+            if let Some(own) = cells[at] {
+                points = around(&[points, own]);
+            }
             area = [
                 area[0].min(x),
                 area[1].min(y),
@@ -169,14 +178,14 @@ fn groups(cells: &[bool], columns: usize, rows: usize) -> Vec<Area> {
             for near_y in y.saturating_sub(2)..(y + 3).min(rows) {
                 for near_x in x.saturating_sub(2)..(x + 3).min(columns) {
                     let near = near_y * columns + near_x;
-                    if cells[near] && !seen[near] {
+                    if cells[near].is_some() && !seen[near] {
                         seen[near] = true;
                         todo.push(near);
                     }
                 }
             }
         }
-        boxes.push(area);
+        boxes.push((area, points));
     }
     boxes
 }
