@@ -265,6 +265,7 @@ fn a_mark_for_every_file_leaves_no_file_out_and_a_mark_on_a_folder_or_a_name_doe
         (top, "* linguist-generated", own, true),
         (top, "*.ts linguist-generated", own, true),
         (top, "**/*.ts linguist-vendored", own, true),
+        (top, "[!h]*.ts linguist-generated", own, true),
         (
             top,
             "packages/app-one/lib/generated/** linguist-generated",
