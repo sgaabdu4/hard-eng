@@ -125,6 +125,7 @@
 0 blocked_tell
 0 branch_rules
 0 bun_forms
+0 bunx
 0 clean_store
 0 cli
 0 dart_cover
