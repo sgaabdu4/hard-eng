@@ -127,7 +127,45 @@ fn the_readme_names_each_tool_that_the_program_brings() -> Tested {
     Ok(())
 }
 
-const CARGO: &str = include_str!("../Cargo.toml");
+fn cargo() -> Result<toml::Table, Box<dyn Error>> {
+    Ok(include_str!("../Cargo.toml").parse::<toml::Table>()?)
+}
+
+/// The names of the packages of every dependency table, also of a target.
+fn crates() -> Result<Vec<String>, Box<dyn Error>> {
+    let cargo = cargo()?;
+    let targets = cargo.get("target").and_then(toml::Value::as_table);
+    let tables = std::iter::once(&cargo).chain(
+        targets
+            .into_iter()
+            .flat_map(|all| all.values().filter_map(toml::Value::as_table)),
+    );
+    let mut names = Vec::new();
+    for table in tables {
+        for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            if let Some(found) = table.get(kind).and_then(toml::Value::as_table) {
+                names.extend(found.keys().cloned());
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// The grammars that ast-grep is built with.
+fn grammars() -> Result<usize, Box<dyn Error>> {
+    let cargo = cargo()?;
+    let features = cargo
+        .get("dependencies")
+        .and_then(|found| found.get("ast-grep-language"))
+        .and_then(|found| found.get("features"))
+        .and_then(toml::Value::as_array)
+        .ok_or("Cargo.toml gives ast-grep-language no features")?;
+    Ok(features
+        .iter()
+        .filter_map(toml::Value::as_str)
+        .filter(|name| name.starts_with("tree-sitter-"))
+        .count())
+}
 
 /// Each addition pays for itself with a cut elsewhere.
 #[test]
@@ -227,7 +265,7 @@ fn the_numbers_of_the_readme_follow_the_code() -> Tested {
         .count();
     let told_parts = told(" parts of the work", &mut faults);
     same("parts of the work", told_parts, parts, &mut faults);
-    let languages = CARGO.matches("\"tree-sitter-").count();
+    let languages = grammars()?;
     let told_languages = told(" languages, not on text", &mut faults);
     same("languages", told_languages, languages, &mut faults);
     // The rules that an agent reads at its start, told in the words of the page and in the last figure at the top.
@@ -319,15 +357,7 @@ fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
     let tools = lock["tools"].as_object().ok_or("no tools")?;
     let plain = |text: &str| text.to_lowercase().replace(' ', "-");
     // The packages that the program holds, as ast-grep.
-    let mut crates = Vec::new();
-    let mut in_packages = false;
-    for line in CARGO.lines() {
-        if line.starts_with('[') {
-            in_packages = line.ends_with("dependencies]");
-        } else if let Some((name, _)) = line.split_once(" = ").filter(|_| in_packages) {
-            crates.push(name);
-        }
-    }
+    let crates = crates()?;
     let mut faults = Vec::new();
     let stacks = part("Stacks and tools", &mut faults);
     let own = stacks
@@ -506,58 +536,114 @@ fn is_wide(drawing: &str) -> bool {
 /// Bold words of a drawing that name no command.
 const NOT_COMMANDS: [&str; 4] = ["build", "github", "hard eng", "hard-eng"];
 
+/// The ids that a drawing draws: a whole word right before `[`, `(` or `{`, or after `subgraph`, outside quoted labels.
+fn drawn(drawing: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for piece in drawing.split('"').step_by(2) {
+        let mut word = String::new();
+        let mut last = String::new();
+        for sign in piece.chars().chain([' ']) {
+            if sign.is_ascii_alphanumeric() || sign == '_' {
+                word.push(sign);
+                continue;
+            }
+            if !word.is_empty() {
+                if ['[', '(', '{'].contains(&sign) || last == "subgraph" {
+                    ids.push(word.clone());
+                }
+                last = std::mem::take(&mut word);
+            }
+        }
+    }
+    ids
+}
+
+/// What is wrong in one drawing: a bold word that is no command, a class that is not defined, a class line that names an
+/// id that is drawn nowhere, or a wide drawing with no room for GitHub's zoom buttons.
+fn drawing_faults(drawing: &str, commands: &[String]) -> Vec<String> {
+    let mut faults = Vec::new();
+    for bold in drawing
+        .split("<b>")
+        .skip(1)
+        .filter_map(|after| after.split_once("</b>"))
+    {
+        for word in bold.0.split(", ").map(str::to_lowercase) {
+            if !NOT_COMMANDS.contains(&word.as_str()) && !commands.contains(&word) {
+                faults.push(format!("a drawing names {word}, which is no command"));
+            }
+        }
+    }
+    let defined: Vec<&str> = drawing
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("classDef "))
+        .filter_map(|rest| rest.split(' ').next())
+        .collect();
+    let drawn = drawn(drawing);
+    for line in drawing
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("class "))
+    {
+        let Some((ids, class)) = line.split_once(' ') else {
+            faults.push(format!("the class line {line} names no class"));
+            continue;
+        };
+        if !defined.contains(&class) {
+            faults.push(format!("the class {class} is not defined"));
+        }
+        for id in ids
+            .split(',')
+            .filter(|id| !drawn.iter().any(|one| one == id))
+        {
+            faults.push(format!("the class line names {id}, which is drawn nowhere"));
+        }
+    }
+    if is_wide(drawing)
+        && !(drawn.iter().any(|one| one == "room") && drawing.contains("class room room"))
+    {
+        faults.push(format!(
+            "a wide drawing keeps no room for the buttons: {drawing}"
+        ));
+    }
+    faults
+}
+
 #[test]
 fn each_drawing_names_real_commands_and_keeps_room_for_the_buttons() -> Tested {
     let commands = commands()?;
     let drawings = drawings();
     assert!(!drawings.is_empty());
-    let mut faults = Vec::new();
-    for drawing in drawings {
-        for bold in drawing
-            .split("<b>")
-            .skip(1)
-            .filter_map(|after| after.split_once("</b>"))
-        {
-            for word in bold.0.split(", ").map(str::to_lowercase) {
-                if !NOT_COMMANDS.contains(&word.as_str()) && !commands.contains(&word) {
-                    faults.push(format!("a drawing names {word}, which is no command"));
-                }
-            }
-        }
-        let defined: Vec<&str> = drawing
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("classDef "))
-            .filter_map(|rest| rest.split(' ').next())
-            .collect();
-        for line in drawing
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("class "))
-        {
-            let Some((ids, class)) = line.split_once(' ') else {
-                faults.push(format!("the class line {line} names no class"));
-                continue;
-            };
-            if !defined.contains(&class) {
-                faults.push(format!("the class {class} is not defined"));
-            }
-            for id in ids.split(',') {
-                let shown = ["[", "(", "{"]
-                    .iter()
-                    .any(|open| drawing.contains(&format!("{id}{open}")));
-                if !shown && !drawing.contains(&format!("subgraph {id}")) {
-                    faults.push(format!("the class line names {id}, which is drawn nowhere"));
-                }
-            }
-        }
-        // GitHub's zoom buttons cover the right end of a wide drawing.
-        if is_wide(&drawing)
-            && !(drawing.contains("~~~ room[") && drawing.contains("class room room"))
-        {
-            faults.push(format!(
-                "a wide drawing keeps no room for the buttons: {drawing}"
-            ));
-        }
-    }
+    let faults: Vec<String> = drawings
+        .iter()
+        .flat_map(|drawing| drawing_faults(drawing, &commands))
+        .collect();
     assert!(faults.is_empty(), "{faults:#?}");
     Ok(())
+}
+
+#[test]
+fn a_class_line_of_an_id_that_only_ends_another_id_is_a_fault() {
+    let commands = vec!["check".to_owned()];
+    let drawing = "flowchart LR\n  A[\"<b>check</b>\"] ~~~ room[\"buttons\"]\n  classDef m fill:none\n  classDef room fill:none\n  class room room\n  class A m\n";
+    assert_eq!(drawing_faults(drawing, &commands), Vec::<String>::new());
+    for planted in ["  class M,om m\n", "  class m m\n"] {
+        let faults = drawing_faults(&format!("{drawing}{planted}"), &commands);
+        let first = planted
+            .trim()
+            .trim_start_matches("class ")
+            .split([',', ' '])
+            .next()
+            .unwrap_or_default();
+        assert!(
+            faults
+                .iter()
+                .any(|fault| fault.contains(&format!("names {first},"))),
+            "{planted}: {faults:?}"
+        );
+    }
+    let bare = drawing.replace(" ~~~ room[\"buttons\"]", "");
+    assert!(
+        drawing_faults(&bare, &commands)
+            .iter()
+            .any(|fault| fault.contains("no room"))
+    );
 }
