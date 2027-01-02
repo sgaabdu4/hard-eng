@@ -280,6 +280,35 @@ fn only_a_process_that_names_a_killed_run_and_its_session_is_ended() -> Tested {
     Ok(())
 }
 
+/// #2180: a process that the tests start and leave in the group of their tool is ended when the tool ends, and named.
+#[test]
+fn a_process_that_the_tests_leave_in_their_group_is_ended_after_the_run() -> Tested {
+    let repo = ready("clean-group")?;
+    let temp = repo.xdg.with_file_name("tmp");
+    fs::create_dir(&temp)?;
+    let starts = r#"
+test("starts a helper", () => {
+  const helper = Bun.spawn(["bash", "-c", "sleep 603 >/dev/null 2>&1 & echo -n $! > $TMPDIR/helper"], { stdout: "ignore", stderr: "ignore" });
+  return helper.exited.then(() => undefined);
+});
+"#;
+    repo.append("packages/shared/src/money.test.ts", starts)?;
+    let out = repo.run_with_env("verify", &[("TMPDIR", hard_eng::git::path_text(&temp)?)])?;
+    let helper = fs::read_to_string(temp.join("helper"))?.parse()?;
+    let after = runs(helper);
+    if after {
+        kill(Pid::from_raw(helper), Signal::SIGKILL)?;
+    }
+    let said = text(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(!after, "the helper of the tests still runs after verify");
+    assert!(
+        said.contains("left processes of its own running; they were ended."),
+        "{said}"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_process_of_a_run_that_ended_by_itself_stays() -> Tested {
     let repo = ready("clean-ended")?;

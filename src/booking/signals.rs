@@ -13,6 +13,7 @@ use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -326,6 +327,8 @@ pub(crate) struct Tool {
     has_ended: bool,
     group: i32,
     bound: Option<Bound>,
+    /// The program, to name it when it leaves processes behind.
+    name: String,
 }
 
 pub(crate) struct Bound {
@@ -343,6 +346,11 @@ impl Tool {
             return Err(io::ErrorKind::Interrupted.into());
         }
         Shared::go_on()?;
+        let name = Path::new(command.get_program())
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
         let mut wrapped = CommandWrap::from(crate::clean_run::marked(command));
         #[cfg(target_os = "linux")]
         wrapped.wrap(process_wrap::std::PropagateThreadDeath::new(
@@ -356,6 +364,7 @@ impl Tool {
             has_ended: false,
             group,
             bound: None,
+            name,
         })
     }
 
@@ -439,14 +448,23 @@ impl Tool {
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(100));
         };
-        let mut state = active();
-        if state.groups.get(&self.group).is_some_and(Option::is_some) {
-            drop(state);
+        if active()
+            .groups
+            .get(&self.group)
+            .is_some_and(Option::is_some)
+        {
             return Err(interrupted());
         }
-        state.groups.remove(&self.group);
-        drop(state);
+        // The group stays known while its rest is ended, so a stop signal still reaches it.
+        let left = end_left(self.group);
+        active().groups.remove(&self.group);
         self.has_ended = true;
+        if left {
+            eprintln!(
+                "hard-eng: {} ended and left processes of its own running; they were ended.",
+                self.name
+            );
+        }
         Ok(status)
     }
 
@@ -479,6 +497,10 @@ impl std::fmt::Display for OutOfBounds {
 impl std::error::Error for OutOfBounds {}
 
 const LOOK: Duration = Duration::from_secs(1);
+/// The time that the rest of a group has to end by itself after its first process, such as a writer of a report.
+const SETTLE: Duration = Duration::from_millis(250);
+/// The time that the rest of a group has after each signal.
+const GRACE_LEFT: Duration = Duration::from_secs(1);
 /// The time that a group has to clean up after a signal.
 const GRACE: Duration = Duration::from_secs(10);
 
@@ -516,6 +538,36 @@ impl<R: Fn(u32) -> Option<Reached>> First for Running<'_, R> {
             let _ = killpg(Pid::from_raw(self.tool.group), Signal::SIGKILL);
         }
     }
+}
+
+/// After the time to end by itself, what the group still runs gets the signal to clean up, and then the one that it
+/// cannot catch. One call to the system tells that nothing is left, which is the usual case. While a process of the
+/// group lives, no new process can take the number of the group.
+fn end_left(group: i32) -> bool {
+    let id = Pid::from_raw(group);
+    let lives = || killpg(id, None).is_ok();
+    if !lives() {
+        return false;
+    }
+    let mut signal = None;
+    for (wait, next) in [
+        (SETTLE, Some(Signal::SIGTERM)),
+        (GRACE_LEFT, Some(Signal::SIGKILL)),
+        (GRACE_LEFT, None),
+    ] {
+        if let Some(number) = signal {
+            let _ = killpg(id, number);
+        }
+        let until = Instant::now() + wait;
+        while lives() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !lives() {
+            return signal.is_some();
+        }
+        signal = next;
+    }
+    true
 }
 
 /// Waits until no process of the group runs or its grace time is over.
