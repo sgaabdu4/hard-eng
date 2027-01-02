@@ -138,6 +138,8 @@ mod language_old;
 mod languages;
 #[path = "../lint_rules.rs"]
 mod lint_rules;
+#[path = "../live_by_default.rs"]
+mod live_by_default;
 #[path = "../live_data.rs"]
 mod live_data;
 #[path = "../local_backend.rs"]
@@ -310,6 +312,8 @@ mod self_start;
 mod separate_packages;
 #[path = "../service.rs"]
 mod service;
+#[path = "../settings_alias.rs"]
+mod settings_alias;
 #[path = "../settled.rs"]
 mod settled;
 #[path = "../setup.rs"]
@@ -360,3 +364,5 @@ mod web_guide;
 mod whole;
 #[path = "../work_counts.rs"]
 mod work_counts;
+#[path = "../worker_first.rs"]
+mod worker_first;

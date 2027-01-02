@@ -1178,3 +1178,160 @@ fn the_headers_of_the_dart_generators_mark_a_written_file_and_a_like_sentence_do
         );
     }
 }
+
+#[test]
+fn a_missing_site_name_that_falls_back_to_production_is_reported_in_code_and_not_in_tests()
+-> Result<(), String> {
+    let rule = "live-by-default";
+    for (file, bad, good) in [
+        (
+            "src/lib/config.ts",
+            "export function site(value?: string) {\n  if (!value || value === \"production\") return \"production\";\n  return value;\n}\n",
+            "export function site(value?: string) {\n  if (!value) return \"local\";\n  return value;\n}\n",
+        ),
+        (
+            "scripts/site.mjs",
+            "export const site = name?.trim() || \"production\";\n",
+            "export const mode = process.env.NODE_ENV || \"production\";\n",
+        ),
+        (
+            "app/settings.py",
+            "SITE = os.environ.get(\"SITE\", \"production\")\n",
+            "SITE = os.environ.get(\"SITE\", \"local\")\n",
+        ),
+        (
+            "lib/site.dart",
+            "const site = String.fromEnvironment('SITE', defaultValue: 'production');\n",
+            "const site = String.fromEnvironment('SITE', defaultValue: 'local');\n",
+        ),
+    ] {
+        let line = if file.ends_with(".ts") { 2 } else { 1 };
+        assert_eq!(reported(rule, file, bad)?, [line], "{bad}");
+        assert_eq!(reported(rule, file, good)?, [0u32; 0], "{good}");
+    }
+    let test = "export const site = name || \"production\";\n";
+    assert_eq!(reported(rule, "tests/site.test.ts", test)?, [0u32; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_build_mode_that_falls_back_to_production_passes_in_every_form() -> Result<(), String> {
+    let rule = "live-by-default";
+    for (file, mode, site) in [
+        (
+            "src/a.ts",
+            "const { NODE_ENV = \"production\" } = process.env;\n",
+            "const { SITE = \"production\" } = process.env;\n",
+        ),
+        (
+            "src/a.ts",
+            "export function mode() {\n  if (!process.env.NODE_ENV) return \"production\";\n  return process.env.NODE_ENV;\n}\n",
+            "export function site() {\n  if (!process.env.SITE) return \"production\";\n  return process.env.SITE;\n}\n",
+        ),
+        (
+            "src/a.js",
+            "const { MODE = \"production\" } = import.meta.env;\n",
+            "const { SITE = \"production\" } = import.meta.env;\n",
+        ),
+        (
+            "app/a.py",
+            "MODE = os.environ.get(\"NODE_ENV\", \"production\")\n",
+            "SITE = os.environ.get(\"SITE\", \"production\")\n",
+        ),
+        (
+            "app/a.py",
+            "MODE = os.getenv(\"BABEL_ENV\", \"production\")\n",
+            "SITE = os.getenv(\"SITE\", \"production\")\n",
+        ),
+        (
+            "lib/a.dart",
+            "const mode = String.fromEnvironment('MODE', defaultValue: 'production');\n",
+            "const site = String.fromEnvironment('SITE', defaultValue: 'production');\n",
+        ),
+    ] {
+        assert_eq!(reported(rule, file, mode)?, [0u32; 0], "{mode}");
+        assert!(!reported(rule, file, site)?.is_empty(), "{site}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_missing_site_beside_a_build_mode_check_stops_in_every_language() -> Result<(), String> {
+    let rule = "live-by-default";
+    for (file, source, line) in [
+        (
+            "src/a.ts",
+            "export function site(name?: string) {\n  if (!name && import.meta.env.MODE !== \"test\") return \"production\";\n  return name;\n}\n",
+            2,
+        ),
+        (
+            "src/a.js",
+            "export function site(name) {\n  if (!name && import.meta.env.MODE !== \"test\") return \"production\";\n  return name;\n}\n",
+            2,
+        ),
+        (
+            "lib/a.dart",
+            "String site(String? name) {\n  if (name == null && MODE != 'test') return 'production';\n  return name;\n}\n",
+            2,
+        ),
+        (
+            "app/a.py",
+            "SITE = os.getenv(f\"{MODE}_SITE\", \"production\")\n",
+            1,
+        ),
+    ] {
+        assert_eq!(reported(rule, file, source)?, [line], "{source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_wrapped_build_mode_that_is_the_missing_value_passes() -> Result<(), String> {
+    let rule = "live-by-default";
+    for (file, mode) in [
+        (
+            "src/a.ts",
+            "const a = (process.env.NODE_ENV as string) || \"production\";\n",
+        ),
+        (
+            "src/a.ts",
+            "const a = process.env.NODE_ENV! ?? \"production\";\n",
+        ),
+        (
+            "src/a.ts",
+            "const a = import.meta.env.MODE?.trim() || \"production\";\n",
+        ),
+        (
+            "src/a.ts",
+            "const a = (import.meta.env[\"MODE\"]) ?? \"production\";\n",
+        ),
+        (
+            "src/a.ts",
+            "export function mode() {\n  if (!(process.env.NODE_ENV as string)?.trim()) return \"production\";\n}\n",
+        ),
+        (
+            "src/a.js",
+            "const a = (process.env.BABEL_ENV).trim() || \"production\";\n",
+        ),
+        (
+            "lib/a.dart",
+            "final a = Platform.environment['MODE']?.trim() ?? 'production';\n",
+        ),
+        (
+            "app/a.py",
+            "MODE = os.getenv(key=\"NODE_ENV\", default=\"production\")\n",
+        ),
+        (
+            "app/a.py",
+            "MODE = os.environ.get(\"NODE_ENV\", \"\").strip() or \"production\"\n",
+        ),
+    ] {
+        assert_eq!(reported(rule, file, mode)?, [0u32; 0], "{mode}");
+        let site = mode
+            .replace("NODE_ENV", "SITE")
+            .replace("BABEL_ENV", "SITE")
+            .replace("MODE", "SITE");
+        assert!(!reported(rule, file, &site)?.is_empty(), "{site}");
+    }
+    Ok(())
+}

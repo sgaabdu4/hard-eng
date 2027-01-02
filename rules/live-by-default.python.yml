@@ -1,0 +1,63 @@
+id: live-by-default
+language: Python
+rule:
+  kind: string
+  regex: ^[uU]?["'](production|prod)["']$
+  any:
+    - follows: {regex: '^or$'}
+      inside:
+        kind: boolean_operator
+        field: right
+        all:
+          - not: {has: {field: left, regex: '^(?:\(\s*)*(?:(?:\w+\.)*(?:NODE_ENV|MODE|BABEL_ENV)|[\w.]*(?:\[|\.get\(|getenv\()\s*(?:key\s*=\s*)?["''](?:NODE_ENV|MODE|BABEL_ENV)["''](?:\s*,[^()]*)?\s*[\])])(?:\s*\)|\.strip\(\))*$'}}
+          - not: {inside: {kind: pair, has: {field: key, regex: '^["'']environment["'']$'}}}
+          - not: {inside: {kind: keyword_argument, has: {field: name, regex: '^environment$'}}}
+    - any:
+        - follows: {regex: '^,$'}
+          not: {follows: &key {stopBy: end, any: [{kind: string, regex: '^["''](NODE_ENV|MODE|BABEL_ENV)["'']$'}, {kind: keyword_argument, regex: '^key\s*=\s*["''](NODE_ENV|MODE|BABEL_ENV)["'']$'}]}}
+          inside: &read
+            kind: argument_list
+            inside:
+              kind: call
+              has: {field: function, regex: '^os\s*\.\s*(environ\s*\.\s*get|getenv)$'}
+        - inside:
+            kind: keyword_argument
+            has: {field: name, regex: '^default$'}
+            not: {follows: *key}
+            inside: *read
+---
+bad:
+  - source: |-
+      site = os.getenv(key="SITE", default="production")
+      site = os.environ.get("SITE", "").strip() or "production"
+    lines: [1, 2]
+  - source: |-
+      SITE = os.getenv(f"{MODE}_SITE", "production")
+    lines: [1]
+  - source: |-
+      site = name or "production"
+      site = os.environ.get("SITE", "production")
+      site = os.getenv("SITE", 'prod')
+      site = os.getenv("SITE", default="production")
+    lines: [1, 2, 3, 4]
+good:
+  - |-
+    site = os.environ["SITE"]
+near:
+  - |-
+    mode = os.getenv(key="NODE_ENV", default="production")
+    mode = os.environ.get("NODE_ENV", "").strip() or "production"
+    mode = (os.environ["MODE"]) or "production"
+  - |-
+    mode = os.environ.get("NODE_ENV", "production")
+    mode = os.getenv("MODE", default="production")
+  - |-
+    mode = os.environ.get("NODE_ENV") or "production"
+    sentry_sdk.init(environment=site or "production")
+    labels = {"environment": site or "production"}
+    state = status or "live"
+    site = other.get("SITE", "production")
+  - |-
+    def is_live(node):
+        """Say whether site or 'production' is named."""
+        return "production" in words(node)

@@ -2,6 +2,7 @@
 //! No message holds a value of a setting, only its name.
 mod compare;
 mod deploys;
+pub(crate) use deploys::is_apart;
 mod text;
 mod tracker;
 mod values;

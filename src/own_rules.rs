@@ -18,10 +18,12 @@ use crate::rules::{self, Context, Engine, PartialFile, Reading};
 use crate::schema_step;
 use crate::self_start;
 use crate::server_lists;
+use crate::settings_alias;
 use crate::small_faults::python_lock;
 use crate::style::{self, Design};
 use crate::ui_places::{self, Beyond, LOADING, Places};
 use crate::work::{self, CheckError, Job, has_modules_folder, identity, io};
+use crate::worker_first;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -558,6 +560,8 @@ pub(crate) struct Judged {
     deploys: Weighed,
     self_starts: self_start::Weighed,
     servers: server_lists::Weighed,
+    workers: worker_first::Weighed,
+    aliases: settings_alias::Weighed,
     settings: environments::Weighed,
     queries: query_columns::Weighed,
     pinned: Vec<(String, String)>,
@@ -713,6 +717,8 @@ impl Judged {
         notes.extend(self.deploys.notes());
         notes.extend(self.self_starts.notes());
         notes.extend(self.servers.notes());
+        notes.extend(self.workers.notes());
+        notes.extend(self.aliases.notes());
         notes.extend(self.settings.notes());
         notes.extend(self.queries.notes());
         let told = self.pinned.iter();
@@ -911,6 +917,8 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let before_deploys = Before::of(run.root, run.base, run.changes, &run.texts);
     let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts)?;
     let servers = server_lists::weigh(run.root, run.base, run.changes)?;
+    let workers = worker_first::weigh(run.root, run.base, run.changes, run.base_files)?;
+    let aliases = settings_alias::weigh(run.root, run.base, run.changes)?;
     let documents = documents(&run, &mut judged)?;
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
     schema_step::judge(run.root, run.base, run.changes, &mut judged)?;
@@ -1010,6 +1018,22 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.block(&found.file, found.line, found.rule);
     }
     judged.servers = servers;
+    judged.old += workers.old;
+    for found in &workers.new {
+        judged.block(&found.file, found.line, worker_first::RULE);
+    }
+    for file in &workers.broken {
+        judged.skip(file, worker_first::BROKEN);
+    }
+    judged.workers = workers;
+    judged.old += aliases.old;
+    for found in &aliases.new {
+        judged.block(&found.file, found.line, settings_alias::RULE);
+    }
+    for file in &aliases.broken {
+        judged.skip(file, settings_alias::BROKEN);
+    }
+    judged.aliases = aliases;
     local_backend::judge(
         run.root,
         run.changes,

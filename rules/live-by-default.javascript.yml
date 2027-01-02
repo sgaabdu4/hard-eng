@@ -1,0 +1,73 @@
+id: live-by-default
+language: JavaScript
+rule:
+  kind: string
+  regex: ^["'](production|prod)["']$
+  any:
+    - follows: {regex: '^(\|\||\?\?)$'}
+      inside:
+        kind: binary_expression
+        field: right
+        all:
+          - not: {has: {field: left, regex: &mode '^(?:\(\s*|<[\w$.\[\]]+>\s*)*(?:(?:[\w$]+(?:\?\.|\.))*(?:NODE_ENV|MODE|BABEL_ENV)|[\w$.?]*\[\s*["''](?:NODE_ENV|MODE|BABEL_ENV)["'']\s*\])(?:\s*!|\s+as\s+[\w$.<>\[\]|]+|\s*\)|(?:\?\.|\.)trim(?:Start|End)?\(\))*$'}}
+          - not: {inside: {kind: pair, has: {field: key, regex: '^["'']?environment["'']?$'}}}
+    - inside: {kind: object_assignment_pattern, field: right, not: {has: {field: left, regex: *mode}}}
+    - inside: {kind: assignment_pattern, field: right, not: {has: {field: left, regex: *mode}}}
+    - inside:
+        kind: return_statement
+        any:
+          - inside: &missing
+              kind: if_statement
+              field: consequence
+              has:
+                field: condition
+                has:
+                  stopBy: end
+                  any:
+                    - kind: unary_expression
+                      regex: '^!'
+                      not: {has: {field: argument, regex: *mode}}
+                    - kind: binary_expression
+                      regex: '(^|[^!=])===?\s*(null|undefined)$|^(null|undefined)\s*===?[^=]'
+                      all:
+                        - not: {has: {field: left, regex: *mode}}
+                        - not: {has: {field: right, regex: *mode}}
+                    - kind: member_expression
+                      regex: '\.isEmpty$'
+                      not: {has: {field: object, regex: *mode}}
+          - inside:
+              kind: statement_block
+              inside: *missing
+---
+bad:
+  - source: |-
+      const a = (process.env.SITE).trim() || "production";
+    lines: [1]
+  - source: |-
+      export function site(name) {
+        if (!name && import.meta.env.MODE !== "test") return "production";
+        return name;
+      }
+    lines: [2]
+  - source: |-
+      const site = name?.trim() || "production";
+      export function read(site = "prod") {
+        if (!site) return "production";
+      }
+    lines: [1, 2, 3]
+good:
+  - |-
+    const site = name?.trim() || "local";
+near:
+  - |-
+    const a = (process.env.BABEL_ENV).trim() || "production";
+    const b = process.env["NODE_ENV"]?.trim() ?? "production";
+  - |-
+    const { MODE = "production" } = import.meta.env;
+    export function mode() {
+      if (!process.env.BABEL_ENV) return "production";
+    }
+  - |-
+    const mode = process.env.NODE_ENV || "production";
+    posthog.init(key, { environment: site ?? "production" });
+    const state = status ?? "live";

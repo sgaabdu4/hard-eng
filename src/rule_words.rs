@@ -190,6 +190,10 @@ const RULES: &[(&str, &str)] = &[
         "the clients of this project get other servers. Write the entry in each list, or keep it switched off there",
     ),
     (
+        "settings-alias-live",
+        "type checks and tests that follow this path load the live settings. Point it at environments/local.json; the build picks the site itself",
+    ),
+    (
         "shellcheckrc-guard",
         "this setting switches a shell check off. Remove it and repair what the check reports",
     ),
@@ -250,6 +254,10 @@ const RULES: &[(&str, &str)] = &[
         "the cached browser folder is missing when the runner sets its own. Set PLAYWRIGHT_BROWSERS_PATH and cache that folder",
     ),
     (
+        "worker-runs-first",
+        "every request, each script and picture too, runs the Worker: slower, and billed past the included requests, while plain files are free. Keep code first but skip files that never need it, e.g. [\"/*\", \"!/assets/*\"], and set their headers in _headers",
+    ),
+    (
         "workflow-secret-upload",
         "a failed run uploads files that can hold a secret. Upload only named report files",
     ),
@@ -260,6 +268,10 @@ const RULES: &[(&str, &str)] = &[
     (
         "starter-readme",
         "this readme still starts with the text of a starter. Say what the project is and how to run it",
+    ),
+    (
+        "live-by-default",
+        "a missing site name means production, so a test or dev run that names no site uses live data. Make it an error or fall back to local",
     ),
     (
         "left-over-conflict-marker",

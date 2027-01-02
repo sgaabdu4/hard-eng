@@ -9,7 +9,11 @@ const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/rules.rs"));
 
 pub(super) type Site = (String, String, String, String, String, String, Vec<u32>);
 /// Rules that the pinned hooks lack or have in a wider form, by rule and language. They have no reference answer.
-const OWN_RULES: [(&str, &str); 7] = [
+const OWN_RULES: [(&str, &str); 11] = [
+    ("live-by-default", "typescript"),
+    ("live-by-default", "javascript"),
+    ("live-by-default", "python"),
+    ("live-by-default", "dart"),
     ("sentry-dsn-in-source", "typescript"),
     ("sentry-dsn-in-source", "javascript"),
     ("sentry-dsn-in-source", "python"),

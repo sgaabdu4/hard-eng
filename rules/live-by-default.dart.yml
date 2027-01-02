@@ -1,0 +1,84 @@
+id: live-by-default
+language: Dart
+rule:
+  kind: string_literal
+  regex: ^["'](production|prod)["']$
+  any:
+    - follows: {regex: '^\?\?$'}
+      not: {follows: {stopBy: end, regex: &mode '^(?:\(\s*)*(?:(?:[\w$]+(?:\?\.|\.))*(?:NODE_ENV|MODE|BABEL_ENV)|[\w$.?]*\[\s*["''](?:NODE_ENV|MODE|BABEL_ENV)["'']\s*\])(?:\s*!|\s+as\s+[\w$.<>?]+|\s*\)|(?:\?\.|\.)trim(?:Left|Right)?\(\))*$'}}
+      inside:
+        kind: if_null_expression
+        all:
+          - not: {inside: {kind: map_element, has: {field: key, regex: '^["'']environment["'']$'}}}
+          - not: {inside: {kind: named_argument, has: {kind: label, regex: '^environment\s*:'}}}
+    - inside: {kind: optional_formal_parameters, field: default_value}
+    - inside:
+        kind: named_argument
+        has: {kind: label, regex: '^defaultValue\s*:'}
+        not: {follows: {kind: string_literal, regex: '^["''](NODE_ENV|MODE|BABEL_ENV)["'']$', stopBy: end}}
+        inside:
+          kind: arguments
+          inside: {regex: '^(const\s+)?String\s*\.\s*fromEnvironment\b'}
+    - inside:
+        kind: return_statement
+        any:
+          - inside: &missing
+              kind: if_statement
+              field: consequence
+              has:
+                field: condition
+                any:
+                  - &gap
+                    any:
+                      - kind: unary_expression
+                        regex: '^!'
+                        not: {has: {regex: *mode}}
+                      - kind: equality_expression
+                        regex: '(^|[^!=])==\s*null$|^null\s*==[^=]'
+                        not: {has: {regex: *mode}}
+                      - kind: member_expression
+                        regex: '\.isEmpty$'
+                        not: {has: {field: object, regex: *mode}}
+                  - has: {stopBy: end, any: [*gap]}
+          - inside:
+              kind: block
+              inside: *missing
+---
+bad:
+  - source: |-
+      final a = Platform.environment['SITE']?.trim() ?? 'production';
+    lines: [1]
+  - source: |-
+      String site(String? name) {
+        if (name == null && MODE != 'test') return 'production';
+        return name;
+      }
+    lines: [2]
+  - source: |-
+      String site(String? name) => name ?? 'production';
+      void read({String site = 'production'}) {}
+      String pick(String? name) {
+        if (name == null || name.isEmpty) return 'prod';
+        return name;
+      }
+      const fromBuild = String.fromEnvironment('SITE', defaultValue: 'production');
+    lines: [1, 2, 4, 7]
+good:
+  - |-
+    const fromBuild = String.fromEnvironment('SITE', defaultValue: 'local');
+near:
+  - |-
+    final a = Platform.environment['MODE']?.trim() ?? 'production';
+    final b = (MODE) ?? 'production';
+  - |-
+    const mode = String.fromEnvironment('MODE', defaultValue: 'production');
+    String pick(String? MODE) {
+      if (MODE == null) return 'production';
+      return MODE;
+    }
+  - |-
+    final labels = {'environment': site ?? 'production'};
+    final options = SentryOptions(environment: site ?? 'production');
+    final state = status ?? 'live';
+    final count = int.fromEnvironment('COUNT', defaultValue: 3);
+    final looked = lookup('SITE', defaultValue: 'production');
