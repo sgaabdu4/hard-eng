@@ -39,6 +39,16 @@
   },
   "licence_file": "appwrite/LICENSE"
  },
+ "unslop": {
+  "repository": "https://github.com/heydamir/unslop",
+  "path": "skills/unslop",
+  "commit": "86c7e48a902b3ebab404a79489efdf16ae068773",
+  "licence": {
+   "content": "CC-BY-4.0",
+   "code": "CC-BY-4.0"
+  },
+  "licence_file": "unslop/LICENSE"
+ },
  "archive": {
   "file": "guides.zip",
   "sha256": "99acea54fa2a6db72f10ed02c7790f6f548a8e0d580d9eea75621eacab78caa6"
@@ -309,5 +319,10 @@
   "webmcp/agentic-forms.md": "85e2320343299cd20ed511be1b9dc9fa4d44b9fcf822e3351f2ef24f62d49b05",
   "webmcp/agentic-javascript-tools.md": "7855c25536d863e6f989be6ced12c946ef40cd232cf59908b79f0d119bf55f10",
   "webmcp/webmcp.md": "ed20a7cb5bb400b186e234ec0f4ffa0d923ded078447777ff42499cce902afa9"
+ },
+ "design": {
+  "makers.json": "350d28090c888a43708593f3cc82a1cae563b8bbc91407d21a7b23cd2d93af79",
+  "unslop-LICENSE.txt": "91f45b6b56d3cc49c162f5283c8eb378f82ddedd635e84fd8566fe870dea4080",
+  "unslop-direction.txt": "c0bf741169f4d5e735953bba5a1461af74e91c27ceb91d504c3fa31ad4ea4d97"
  }
 }

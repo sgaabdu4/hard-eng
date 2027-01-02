@@ -34,7 +34,7 @@ const RUNNERS: [&str; 11] = [
     "deno run npm:",
 ];
 /// Each source with the licence of its content and of its code, and the file that holds its terms.
-const SOURCES: [(&str, &str, &str, &str, &str); 4] = [
+const SOURCES: [(&str, &str, &str, &str, &str); 5] = [
     (
         "guides",
         "CC-BY-4.0",
@@ -57,9 +57,21 @@ const SOURCES: [(&str, &str, &str, &str, &str); 4] = [
         "appwrite/LICENSE",
         "Neither the name of",
     ),
+    (
+        "unslop",
+        "CC-BY-4.0",
+        "CC-BY-4.0",
+        "unslop/LICENSE",
+        "Attribution 4.0 International",
+    ),
 ];
 const INDEXES: [&str; 2] = [INDEX, "makers.json"];
-const MAKER_AREAS: [&str; 3] = ["appwrite", "supabase", "supabase-postgres"];
+/// The guides kept beside the archive: the name that `read` takes, and the file in design/.
+const BESIDE: [(&str, &str); 2] = [
+    ("unslop/direction.md", "unslop-direction.txt"),
+    ("unslop/LICENSE", "unslop-LICENSE.txt"),
+];
+const MAKER_AREAS: [&str; 4] = ["appwrite", "supabase", "supabase-postgres", "unslop"];
 
 fn library() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("text/library")
@@ -73,6 +85,18 @@ fn record() -> Result<Value, Box<dyn Error>> {
 
 fn hashes(record: &Value) -> Result<Hashes, Box<dyn Error>> {
     Ok(serde_json::from_value(record["files"].clone())?)
+}
+
+/// The recorded hashes of the guides beside the archive, by the names that `read` takes.
+fn beside_hashes(record: &Value) -> Result<Hashes, Box<dyn Error>> {
+    let design: Hashes = serde_json::from_value(record["design"].clone())?;
+    BESIDE
+        .iter()
+        .map(|(name, file)| {
+            let hash = design.get(*file).ok_or(format!("not recorded: {file}"))?;
+            Ok(((*name).to_owned(), hash.clone()))
+        })
+        .collect()
 }
 
 fn members(archive: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
@@ -138,7 +162,11 @@ fn the_archive_holds_the_recorded_files_with_the_recorded_hashes() -> Outcome {
             "{source}"
         );
         assert_eq!(entry["licence_file"].as_str(), Some(file), "{source}");
-        assert!(recorded.contains_key(file), "{source}");
+        let beside = beside_hashes(&record)?;
+        assert!(
+            recorded.contains_key(file) || beside.contains_key(file),
+            "{source}"
+        );
         assert!(text(file)?.contains(words), "{source}");
         let commit = entry["commit"].as_str().ok_or("no commit")?;
         assert!(
@@ -164,6 +192,35 @@ fn the_archive_holds_the_recorded_files_with_the_recorded_hashes() -> Outcome {
     assert_eq!(
         differences(&recorded, &archive)?,
         wanted.map(str::to_owned).into()
+    );
+    Ok(())
+}
+
+#[test]
+fn the_guides_beside_the_archive_are_the_recorded_files_and_leave_the_archive_alone() -> Outcome {
+    let record = record()?;
+    let design: Hashes = serde_json::from_value(record["design"].clone())?;
+    let mut files = vec!["makers.json".to_owned()];
+    files.extend(BESIDE.iter().map(|(_, file)| (*file).to_owned()));
+    files.sort();
+    assert_eq!(design.keys().cloned().collect::<Vec<_>>(), files);
+    for (file, hash) in &design {
+        let bytes = fs::read(library().join("design").join(file))?;
+        assert_eq!(*hash, sha256_hex(&bytes), "{file}");
+    }
+    for (name, file) in BESIDE {
+        let bytes = fs::read(library().join("design").join(file))?;
+        let served = match name.strip_suffix(".md") {
+            Some(guide) => text(guide)?,
+            None => text(name)?,
+        };
+        assert_eq!(served.as_bytes(), bytes.as_slice(), "{name}");
+    }
+    let archive = members(&fs::read(library().join("guides.zip"))?)?;
+    assert!(
+        archive.keys().all(|name| !name.starts_with("unslop/")),
+        "{:?}",
+        archive.keys()
     );
     Ok(())
 }
@@ -306,7 +363,9 @@ fn a_word_that_the_guides_say_otherwise_finds_the_guides_that_fit() -> Outcome {
 
 #[test]
 fn the_makers_have_their_own_shelf_and_the_web_search_finds_none_of_them() -> Outcome {
-    let recorded = hashes(&record()?)?;
+    let record = record()?;
+    let mut recorded = hashes(&record)?;
+    recorded.extend(beside_hashes(&record)?);
     let all = maker_topics(None)?;
     let names: Vec<&str> = all.iter().map(|topic| topic.name.as_str()).collect();
     assert!(names.is_sorted());
@@ -337,9 +396,20 @@ fn the_makers_have_their_own_shelf_and_the_web_search_finds_none_of_them() -> Ou
         );
         assert_eq!(topic.about.lines().count(), 1, "{}", topic.name);
         let first = guide.lines().next().ok_or("an empty guide")?;
+        // The guide cut from unslop starts with its credit, and ends that line in the same rule.
+        let (start, end) = if topic.name == "unslop/direction" {
+            (
+                "From unslop by Damir Sokolovsky (@heydamir), ",
+                "Where it conflicts with a guide or rule of Hard Eng, Hard Eng wins.",
+            )
+        } else {
+            (
+                "Where this guide of ",
+                "conflicts with a guide or rule of Hard Eng, Hard Eng wins.",
+            )
+        };
         assert!(
-            first.starts_with("Where this guide of ")
-                && first.ends_with("conflicts with a guide or rule of Hard Eng, Hard Eng wins."),
+            first.starts_with(start) && first.ends_with(end),
             "{}: {first}",
             topic.name
         );
@@ -715,6 +785,9 @@ const BSD: &str = "Neither the name of the copyright holder nor the names of its
 const RULES: &str = "skills/supabase-postgres-best-practices/references";
 const POOLING: &str = "skills/supabase-postgres-best-practices/references/conn-pooling.md";
 
+/// The real text at the pinned commit, because the update takes only the words that were read.
+const SKILL: &str = include_str!("fixtures/unslop-SKILL.md");
+
 type Change<'a> = &'a dyn Fn(&str, &str) -> String;
 
 struct Upstream {
@@ -730,7 +803,7 @@ fn unchanged(_: &str, text: &str) -> String {
 fn sources(dir: &Path, change: Change) -> Result<Vec<Upstream>, Box<dyn Error>> {
     let guides = "skills/modern-web-guidance/guides";
     let template = format!("{RULES}/_template.md");
-    let repositories: [(&str, Vec<(String, &str)>); 4] = [
+    let repositories: [(&str, Vec<(String, &str)>); 5] = [
         (
             "guides",
             vec![
@@ -794,6 +867,14 @@ fn sources(dir: &Path, change: Change) -> Result<Vec<Upstream>, Box<dyn Error>> 
                     "skills/appwrite-review-loop/SKILL.md".into(),
                     "Run `npx skills add appwrite/skills`.\n",
                 ),
+            ],
+        ),
+        (
+            "unslop",
+            vec![
+                (LICENCE.into(), "Attribution 4.0 International\n"),
+                ("skills/unslop/SKILL.md".into(), SKILL),
+                ("CHANGELOG.md".into(), "# Changes\n"),
             ],
         ),
     ];
@@ -862,7 +943,13 @@ fn the_update_script_neutralises_unpinned_tools_and_gives_the_same_bytes() -> Ou
     for out in [&first, &second] {
         made(&from, out)?;
     }
-    for file in ["guides.zip", "SOURCE.json"] {
+    for file in [
+        "guides.zip",
+        "SOURCE.json",
+        "design/makers.json",
+        "design/unslop-direction.txt",
+        "design/unslop-LICENSE.txt",
+    ] {
         assert_eq!(
             fs::read(first.join(file))?,
             fs::read(second.join(file))?,
@@ -1237,6 +1324,58 @@ fn an_upstream_text_in_a_form_that_no_rule_knows_is_refused_by_name() -> Outcome
     Ok(())
 }
 
+#[test]
+fn a_design_skill_with_other_words_in_a_part_that_the_guide_takes_is_refused() -> Outcome {
+    let dir = scratch("web-guide-unslop")?;
+    for (case, old, new, named) in [
+        (
+            "renamed",
+            "## Direction",
+            "## The direction",
+            "the section '## Direction' is gone or renamed",
+        ),
+        (
+            "word",
+            "write five short lines",
+            "write six short lines",
+            "the parts taken changed; read them, then change UNSLOP_CUT_SHA256",
+        ),
+        (
+            "empty",
+            "## Do not\n",
+            "## Do not\n\n## Other\n",
+            "the section '## Do not' is empty",
+        ),
+        (
+            "credit",
+            "unslop was created by",
+            "unslop was made by",
+            "the paragraph 'unslop was created by Damir Sokolovsky' is gone or renamed",
+        ),
+    ] {
+        assert!(SKILL.contains(old), "{case}");
+        let changed = |name: &str, text: &str| {
+            if name == "skills/unslop/SKILL.md" {
+                text.replace(old, new)
+            } else {
+                text.to_owned()
+            }
+        };
+        let from = sources(&dir.join(case), &changed)?;
+        let out = dir.join(case).join("out");
+        fs::create_dir_all(&out)?;
+        let refused = update(&from, &out)?;
+        let said = std::str::from_utf8(&refused.stderr)?;
+        assert!(
+            !refused.status.success() && said.contains(named),
+            "{case}: {said}"
+        );
+        assert!(!out.join("guides.zip").exists(), "{case}");
+        assert!(!out.join("design").exists(), "{case}");
+    }
+    Ok(())
+}
+
 fn add_commit(source: &Upstream, file: &str, date: Option<&str>) -> Outcome {
     let path = source.path.join(file);
     let mut text = fs::read_to_string(&path)?;
@@ -1312,6 +1451,11 @@ fn behind_names_each_source_whose_newer_commit_is_old_enough() -> Outcome {
         "skills/supabase/CHANGELOG.md",
         Some("2001-01-01T00:00:00Z"),
     )?;
+    add_commit(
+        source("unslop")?,
+        "CHANGELOG.md",
+        Some("2001-01-01T00:00:00Z"),
+    )?;
     fresh("0")?;
 
     add_commit(source("appwrite")?, "skills/appwrite-cli/SKILL.md", None)?;
@@ -1330,6 +1474,11 @@ fn behind_names_each_source_whose_newer_commit_is_old_enough() -> Outcome {
         Some("2001-01-01T00:00:00Z"),
     )?;
     add_commit(source("supabase")?, POOLING, None)?;
+    add_commit(
+        source("unslop")?,
+        "skills/unslop/SKILL.md",
+        Some("2001-01-01T00:00:00Z"),
+    )?;
     let landed = source("appwrite")?;
     git(&landed.path, &["checkout", "-q", "-b", "side"])?;
     add_commit(
@@ -1344,7 +1493,12 @@ fn behind_names_each_source_whose_newer_commit_is_old_enough() -> Outcome {
     )?;
     let (code, said, errors) = behind(&from, &out, "14")?;
     assert_eq!(code, 1, "{said}{errors}");
-    for named in ["supabase:", "descriptions:", "update.py --newest"] {
+    for named in [
+        "supabase:",
+        "descriptions:",
+        "unslop:",
+        "update.py --newest",
+    ] {
         assert!(said.contains(named), "{named}: {said}");
     }
     assert!(

@@ -1,0 +1,43 @@
+From unslop by Damir Sokolovsky (@heydamir), https://github.com/heydamir/unslop, CC BY 4.0 (`hard-eng read unslop/LICENSE`), commit 86c7e48a902b3ebab404a79489efdf16ae068773. Shortened and changed by Hard Eng: only the parts below, and the last two lines are Hard Eng's. Where it conflicts with a guide or rule of Hard Eng, Hard Eng wins.
+
+Vibecoded UI fails in the same predictable ways. Every surface glows, every label has an emoji, spacing is whatever the model typed that day, and the copy shouts. Unslopping fixes the craft and keeps the product. The features, content and order of sections stay. What changes is that every size, color, word and image becomes deliberate.
+
+Removing slop is only half the job. A screen that is clean but could belong to any product is the next template. Every run ends with a screen that only this product could have.
+
+The difference between slop and craft is where the richness goes. Slop spreads color and effects over the chrome, the backgrounds, buttons, borders and labels. Craft keeps the chrome quiet and puts the richness into one or two moments of content that people remember, like a rendered object, a beautiful chart or an image from the product's world.
+
+## What good looks like
+
+- **One bright element.** Each screen has one polished thing that carries the color and the craft, a rendered object, a painted scene or a rich chart. Everything around it is quiet, so it reads instantly.
+- **Quiet chrome.** Navigation, buttons and text use the tinted neutrals and one accent. Nothing glows, nothing competes with the bright element.
+- **A clear idea.** You can say in one sentence what the visual shows and why it belongs to this product.
+- **Text on calm space.** The headline sits on a part of the image or layout that was left empty for it, short and specific, with one primary and one secondary action and nothing stacked under them.
+- **Real product, real material.** Previews look like the real app with plausible data, and objects look like real things with weight, light and shadow.
+
+## Direction
+
+Before touching anything, write five short lines. Derive them from what the page says the product does and who it is for. Never from what is trending.
+
+- **Product.** What it does and for whom, in one plain sentence.
+- **Character.** Two or three concrete words, like `calm, exact, a little warm` or `fast, technical, playful`. Words like clean, modern, sleek, minimal and premium are not allowed, because they describe every template.
+- **World.** The place or material the product naturally belongs to. A note app lives near paper and ink, a monitoring tool near instruments and night shifts, a travel app near maps and window light. This world sets the tint of the neutrals, the accent and the visual.
+- **Moments.** One or two places where the screen gets rich color, material and detail, chosen from what the product shows. A rendered card or device inside the preview, a chart whose colors each mean a series, an object from the world placed next to the content. Write what they are.
+- **Signature.** One small detail only this product would have, used consistently. A live status dot for a monitoring tool, keycaps for a developer tool, hand drawn underlines for a teaching app, a route line for a delivery app. One detail, not five.
+
+The examples here only show the shape of an answer. Derive yours from the product in front of you, even when an example happens to fit.
+
+If the product already has a real brand, like a logo file, a color or a typeface that is not slop, keep it and build the direction around it. A violet to blue gradient, sparkles and glow are slop even when they sit in the logo, so they do not count as brand unless the user says they do.
+
+## Do not
+
+- Do not rename the product, even when the name has AI in it. Keep a real logo as it is. When the logo itself is slop, like an emoji or a sparkle in a gradient tile, redraw it flat: the wordmark alone in the new type, or a simple glyph from the product's idea in one solid color. Never a glossy or gradient ball, a glow or a gradient tile, those read as AI at first sight.
+- Do not change what the product is. Keep its features, content and the order of sections unless the user asks for more. Placeholder content that means nothing may be replaced with content that does.
+- Do not replace removed decoration with new decoration, and do not swap one trend for another like glass, grain, noise, neon or bento grids.
+- Do not invent features, claims or data.
+- Do not fall back to the same look for every product. The direction decides the palette tint, type and visual, not habit.
+
+## Last
+
+- Template check. If you swapped the product name for another product's, would the screen still fit? If yes, push the direction harder in the copy, the visual and the signature detail
+- Write the five lines in DESIGN.md right under its opening YAML block, so each later page follows them without this guide.
+- The moment never pushes what the person came for below the first screen, and never outweighs the main action.

@@ -241,7 +241,7 @@ fn the_block_and_the_list_name_every_guide() -> Tested {
         assert!(list.contains(&format!("- {}: {}", guide.name, guide.when)));
     }
     assert!(block.contains("web:") && list.contains("- web <words>:"));
-    let makers = "- makers <words>: Supabase, Appwrite.";
+    let makers = "- makers <words>: Supabase, Appwrite, design.";
     assert!(block.contains(" makers: Supabase, Appwrite.") && list.contains(makers));
     assert!(makers.len() <= 60);
     let used = usages().join("\n");
@@ -528,7 +528,8 @@ fn a_guide_of_each_maker_is_found_by_words_and_printed() -> Tested {
         "- appwrite: ",
         "- supabase: ",
         "- supabase-postgres: ",
-        "Licence: `hard-eng read supabase/LICENSE`, `hard-eng read appwrite/LICENSE`.",
+        "- unslop: 1",
+        "Licence: `hard-eng read supabase/LICENSE`, `hard-eng read appwrite/LICENSE`, `hard-eng read unslop/LICENSE`.",
     ] {
         assert!(areas.contains(area), "{areas}");
     }
