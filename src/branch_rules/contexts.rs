@@ -75,9 +75,6 @@ fn read(host: &Host, repo: &str, branch: &str) -> Result<Seen, HostError> {
         silent: BTreeSet::new(),
         all,
     };
-    let Some(newest) = usable.first() else {
-        return Ok(seen);
-    };
     let mut workflows: BTreeMap<String, Option<String>> = BTreeMap::new();
     for (text, name) in names {
         let span = name.heads.last().map_or(0, |oldest| oldest + 1);
@@ -104,8 +101,11 @@ fn read(host: &Host, repo: &str, branch: &str) -> Result<Seen, HostError> {
             let why = match workflows.get(&path) {
                 Some(why) => why.clone(),
                 None => {
-                    let file = host.file_text_at(repo, &path, newest)?;
-                    let why = some_requests(&path, file.as_deref());
+                    // The tip is what the next request starts from.
+                    let why = match host.file_text_at(repo, &path, branch) {
+                        Ok(file) => some_requests(&path, file.as_deref()),
+                        Err(error) => Some(unread(&path, &error.0)),
+                    };
                     workflows.insert(path, why.clone());
                     why
                 }
@@ -128,6 +128,10 @@ fn read(host: &Host, repo: &str, branch: &str) -> Result<Seen, HostError> {
         }
     }
     Ok(seen)
+}
+
+fn unread(path: &str, why: &str) -> String {
+    format!("unread workflow {}: {why}", path.escape_default())
 }
 
 /// Why the workflow does not start on every request, `None` when it does.

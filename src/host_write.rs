@@ -258,7 +258,7 @@ impl host::Host {
         file: &str,
         reference: &str,
     ) -> Result<Option<String>, HostError> {
-        let file = url_path(file);
+        let (file, reference) = (url_path(file), url_path(reference));
         self.text_of(format!("/repos/{repo}/contents/{file}?ref={reference}"))
     }
 

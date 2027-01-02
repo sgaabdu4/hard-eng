@@ -171,7 +171,10 @@ fn answer(world: &World, target: &str) -> Reply {
         return check_runs(world, head_of(commit), target);
     }
     if let Some(file) = rest.strip_prefix("/contents/") {
-        let text = if file == SITE {
+        // Only the tip of the judged branch has the workflows of today.
+        let text = if query != "ref=main" {
+            "on: pull_request\n"
+        } else if file == SITE {
             world.site
         } else {
             "on: [pull_request]\n"
@@ -579,5 +582,22 @@ fn a_cut_list_of_rulesets_is_not_checked() -> Tested {
     let answer = host.ask()?;
     answer.fails("not-checked: main: GET ");
     assert!(answer.out.contains("the list is cut"), "{}", answer.out);
+    Ok(())
+}
+
+#[test]
+fn a_workflow_that_cannot_be_read_is_a_note_for_its_names_only() -> Tested {
+    let mut world = standard();
+    world.heads = vec![head(&["check", "verify", "lint", NAME]); 3];
+    let path = format!("/contents/{SITE}");
+    world.odd.insert(path, (500, json!({})));
+    let host = host("contexts-unread", world)?;
+    let answer = host.ask()?;
+    answer.fails("check-not-required: main: the check \"lint\"");
+    assert!(
+        answer.has("note: main: the check \"site quality\" is not required, because it runs only for some requests (unread workflow .github/workflows/site.yml: GET "),
+        "{}",
+        answer.out
+    );
     Ok(())
 }
