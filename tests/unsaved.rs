@@ -497,8 +497,21 @@ fn a_copy_of_keys_alone_names_its_own_folder_and_a_data_folder_open_to_all_gets_
     let mut found = Vec::new();
     files(&folder, Path::new(""), &mut found)?;
     assert_eq!(found, ["id_rsa=private"]);
+    // A data folder that is a link to another disk still gets copies.
     let own = data.join("hard-eng");
-    fs::set_permissions(&own, fs::Permissions::from_mode(0o777))?;
+    let disk = top.join("disk");
+    fs::rename(&own, &disk)?;
+    symlink(&disk, &own)?;
+    let reply = said(&root, &data, &claude(&root, "git clean -fd"))?.ok_or("silent")?;
+    let line = reply["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .ok_or("no line")?
+        .to_owned();
+    assert!(
+        line.starts_with("Before this command, 1 unsaved file was copied to "),
+        "{line}"
+    );
+    fs::set_permissions(&disk, fs::Permissions::from_mode(0o777))?;
     let reply = said(&root, &data, &claude(&root, "git clean -fd"))?.ok_or("silent")?;
     let line = reply["hookSpecificOutput"]["additionalContext"]
         .as_str()

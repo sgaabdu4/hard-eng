@@ -243,9 +243,10 @@ fn copy(top: &Path, left: &mut Left) -> Option<String> {
 /// another account holds no copy.
 fn own_folder(folder: &Path) -> io::Result<()> {
     let account = nix::unistd::geteuid().as_raw();
-    // In a folder that others may write, they could put a link in its place after this look.
+    // In a folder that others may write, they could put a link in its place after this look. The
+    // data folder itself may be a link to another disk: its target counts.
     if let Some(data) = folder.parent()
-        && let Ok(found) = fs::symlink_metadata(data)
+        && let Ok(found) = fs::metadata(data)
         && (found.uid() != account || found.mode() & 0o002 != 0)
     {
         let data = git::shown(data);
