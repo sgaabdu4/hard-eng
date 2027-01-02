@@ -893,7 +893,7 @@ fn the_lint_part_refuses_rust_above_the_cap_of_its_folder_and_tells_a_raised_cap
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert_eq!(ran.code, Some(1));
     let over = format!(
-        "gate: src has {} lines of Rust, above its cap of {src} (release/size-cap.txt). Take out 1 lines elsewhere",
+        "gate: src has {} lines of Rust, above its cap of {src} (release/size-cap.txt). Take out 1 line(s) elsewhere",
         src + 1
     );
     assert!(ran.err.contains(&over), "{}", ran.err);
@@ -904,6 +904,16 @@ fn the_lint_part_refuses_rust_above_the_cap_of_its_folder_and_tells_a_raised_cap
     assert_eq!(ran.code, Some(1));
     assert!(ran.err.contains("gate: tests has "), "{}", ran.err);
     fs::write(root.join("tests/one.rs"), one)?;
+    // A cap that is no whole number checks nothing, so it stops.
+    fs::write(&cap, format!("src 230k\ntests {tests}\n"))?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1));
+    assert!(
+        ran.err
+            .contains("needs one line src <whole number of lines>"),
+        "{}",
+        ran.err
+    );
     fs::write(&cap, format!("src {}\ntests {tests}\n", src + 5))?;
     commit_all(&root, "a larger cap")?;
     let ran = world.gate_in(&root, &["lint"], &[])?;

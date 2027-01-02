@@ -405,7 +405,7 @@ lines_of() {
             shift
             [ ! -f "$file" ] || set -- "$@" "$file"
         done
-        [ "$#" = 0 ] && echo 0 || cat "$@" | wc -l' sh | tr -d ' '
+        [ "$#" = 0 ] || cat "$@" | wc -l' sh | awk '{ sum += $1 } END { print sum + 0 }'
 }
 
 # Hard Eng may not grow past the caps that the owner set in release/size-cap.txt: what comes in takes lines out elsewhere.
@@ -413,13 +413,16 @@ size_cap() {
     [ -f release/size-cap.txt ] || return 0
     for part in src tests; do
         cap=$(awk -v p="$part" '$1 == p { print $2 }' release/size-cap.txt)
-        [ -n "$cap" ] || { echo "gate: release/size-cap.txt has no line $part <lines>." >&2; exit 1; }
+        case $cap in
+            '' | *[!0-9]*) echo "gate: release/size-cap.txt needs one line $part <whole number of lines>." >&2; exit 1 ;;
+        esac
         has=$(lines_of "$part")
         if [ "$has" -gt "$cap" ]; then
-            echo "gate: $part has $has lines of Rust, above its cap of $cap (release/size-cap.txt). Take out $((has - cap)) lines elsewhere (an unused part, a second way to do one thing); only the owner raises the cap." >&2
+            echo "gate: $part has $has lines of Rust, above its cap of $cap (release/size-cap.txt). Take out $((has - cap)) line(s) elsewhere (an unused part, a second way to do one thing); only the owner raises the cap." >&2
             exit 1
         fi
-        was=$(git show origin/main:release/size-cap.txt 2>/dev/null | awk -v p="$part" '$1 == p { print $2 }') || :
+        git rev-parse -q --verify origin/main >/dev/null || echo "gate: origin/main is not here, so a raised cap of $part is not named." >&2
+        was=$(git show origin/main:release/size-cap.txt 2>/dev/null | awk -v p="$part" '$1 == p { print $2; exit }') || :
         [ -z "$was" ] || [ "$cap" -le "$was" ] || echo "gate: the cap of $part goes from $was to $cap lines: that needs the owner's yes." >&2
         echo "gate: $part has $has of $cap lines, $((cap - has)) left." >&2
     done
