@@ -733,7 +733,7 @@ pub fn path_text(path: &Path) -> Result<&str, GitError> {
     utf8(path.as_os_str().as_encoded_bytes())
 }
 
-fn utf8(bytes: &[u8]) -> Result<&str, GitError> {
+pub(crate) fn utf8(bytes: &[u8]) -> Result<&str, GitError> {
     std::str::from_utf8(bytes).map_err(|_| {
         GitError(format!(
             "the path {} is not valid UTF-8, so the program cannot name it exactly. Next step: rename or remove the file, then run the command again.",
@@ -1567,32 +1567,6 @@ pub(crate) fn tracked(root: &Path) -> Result<BTreeSet<String>, GitError> {
 pub(crate) fn readable_at(root: &Path, rev: &str) -> Result<BTreeSet<String>, GitError> {
     let listed = git(root, &["ls-tree", "-r", "-z", "--name-only", rev], None)?;
     Ok(readable(&listed))
-}
-
-/// The files at a commit, each with the id of its text, which a link or a submodule has none of. A name that is not UTF-8 is left out.
-pub(crate) fn listed_at(
-    root: &Path,
-    rev: &str,
-) -> Result<BTreeMap<String, Option<String>>, GitError> {
-    let listed = git(root, &["ls-tree", "-r", "-z", rev], None)?;
-    let mut files = BTreeMap::new();
-    for row in listed
-        .split(|byte| *byte == 0)
-        .filter(|row| !row.is_empty())
-    {
-        let mut halves = row.splitn(2, |byte| *byte == b'\t');
-        let facts = utf8(halves.next().unwrap_or_default())?;
-        let (Some((mode, rest)), Some(name)) = (facts.split_once(' '), halves.next()) else {
-            return Err(GitError(
-                "git ls-tree printed a row that cannot be read".into(),
-            ));
-        };
-        let id = rest.rsplit(' ').next().filter(|_| mode.starts_with("100"));
-        if let Ok(name) = utf8(name) {
-            files.insert(name.to_owned(), id.map(str::to_owned));
-        }
-    }
-    Ok(files)
 }
 
 fn readable(listed: &[u8]) -> BTreeSet<String> {

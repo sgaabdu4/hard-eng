@@ -5,6 +5,7 @@ use crate::design_library::{likeness, pieces, under, without_platform};
 use crate::design_parts::{ending, is_aside, parse, script};
 use crate::design_proof::{COPY, LEAST_COPY};
 use crate::git::{self, Change};
+use crate::git_listing;
 use crate::project::Screens;
 use crate::report::Location;
 use crate::work::CheckError;
@@ -389,7 +390,7 @@ pub(crate) fn judge(
     if suspects.is_empty() || !seen.has_base {
         return Ok(Vec::new());
     }
-    let listed = git::listed_at(seen.root, seen.base)?;
+    let listed = git_listing::listed_at(seen.root, seen.base)?;
     let old: BTreeSet<String> = listed.keys().cloned().collect();
     let before = Parts::of(&old);
     let renamed = drop_moved(seen, &mut suspects, &now, &old)?;
