@@ -133,7 +133,7 @@ pub(crate) fn findings(
 ) -> Result<Told, GitError> {
     let is_test = |file: &str| is_test(file) && is_ours(root, file);
     let tests: Vec<&str> = paths(changes).filter(|file| is_test(file)).collect();
-    if tests.is_empty() || is_undone() {
+    if tests.is_empty() {
         return Ok(Told {
             findings: Vec::new(),
             let_go: Vec::new(),
@@ -221,6 +221,12 @@ pub(crate) fn findings(
     let Found { lost, let_go } = lost(&texts, &is_gone, &is_free, &has_copy);
     if let Some(error) = failed.into_inner() {
         return Err(error);
+    }
+    if !lost.is_empty() && is_undone() {
+        return Ok(Told {
+            findings: Vec::new(),
+            let_go: Vec::new(),
+        });
     }
     let told = lost.into_iter().map(|lost| {
         serde_json::json!({

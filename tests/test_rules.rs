@@ -1,6 +1,7 @@
 //! The job `test-rules` of the real `verify`, with the pinned Bun and the pinned Fallow.
 mod data;
 mod locks;
+mod program_file;
 mod scratch;
 mod support;
 mod ws;
@@ -408,6 +409,35 @@ fn a_removed_test_that_alone_catches_a_fault_is_named_and_passes_when_its_check_
         )
     })?;
     passes(&repo)
+}
+
+#[test]
+fn a_removed_test_that_gives_no_finding_looks_for_no_revert() -> Fine {
+    let (repo, edge) = decided("rules-no-walk")?;
+    repo.edit(BIG_TEST, |text| {
+        text.replace(&edge, "").replace(
+            "expect(isBig(99)).toBe(true);",
+            "expect(isBig(99)).toBe(true);\n  expect(isBig(10)).toBe(false);",
+        )
+    })?;
+    let counting = repo.root.with_file_name("counting");
+    let log = counting.join("started");
+    fs::create_dir_all(&counting)?;
+    let path = std::env::var("PATH")?;
+    program_file::program_file(
+        &counting.join("git"),
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nPATH='{path}'\nexec git \"$@\"\n",
+            hard_eng::git::path_text(&log)?
+        ),
+    )?;
+    let path = format!("{}:{path}", hard_eng::git::path_text(&counting)?);
+    let out = repo.run_with_env("verify", &[("PATH", path.as_str())])?;
+    assert!(out.status.success(), "{}", said(&out));
+    let started = fs::read_to_string(&log)?;
+    assert!(started.contains("write-tree"), "{started}");
+    assert!(!started.contains("rev-list --first-parent"), "{started}");
+    Ok(())
 }
 
 /// The second verify reads the stored answer, and it says the same.

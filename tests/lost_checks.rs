@@ -1,3 +1,4 @@
+mod program_file;
 mod scratch;
 mod ws;
 
@@ -291,6 +292,31 @@ fn a_dart_test_file_can_go_when_an_untouched_file_of_its_name_has_the_same_test_
             "{title}: {body}: {found:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_test_edit_that_loses_no_check_looks_for_no_revert() -> Result<(), Box<dyn Error>> {
+    let repo = ready("lost-check-no-walk")?;
+    repo.edit(TEST, |text| text.replace("(1234)", "(1235)"))?;
+    let counting = repo.root.with_file_name("counting");
+    let log = counting.join("started");
+    fs::create_dir_all(&counting)?;
+    let path = std::env::var("PATH")?;
+    program_file::program_file(
+        &counting.join("git"),
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nPATH='{path}'\nexec git \"$@\"\n",
+            hard_eng::git::path_text(&log)?
+        ),
+    )?;
+    let path = format!("{}:{path}", hard_eng::git::path_text(&counting)?);
+    let out = repo.run_with_env("check", &[("PATH", path.as_str())])?;
+    let all = text(&out.stderr) + &text(&out.stdout);
+    assert!(!all.contains(" lost-check: "), "{all}");
+    let started = fs::read_to_string(&log)?;
+    assert!(started.contains("write-tree"), "{started}");
+    assert!(!started.contains("rev-list --first-parent"), "{started}");
     Ok(())
 }
 
