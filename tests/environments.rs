@@ -460,6 +460,21 @@ fn a_test_site_of_a_worker_has_no_database_of_the_live_site() -> Tested {
             false,
         ),
         (two("DB_ID = \"\"", "DB_ID = \"\""), false),
+        // A number or a switch tunes the database and names no place.
+        (
+            block(
+                "production",
+                &(table("live") + "\nAPPWRITE_DB_CACHE_SECONDS = \"60\""),
+            ) + &block("staging", &table("live")),
+            true,
+        ),
+        (
+            block(
+                "production",
+                &(table("live") + "\nAPPWRITE_DB_TIMEOUT = \"30\""),
+            ) + &block("staging", &table("live")),
+            true,
+        ),
         (
             block("production", &id("one")) + &block(odd, &id("one")),
             true,
