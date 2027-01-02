@@ -587,10 +587,12 @@
   /** A box of the screen's height, set by a style and not stretched past that by its content. */
   const isScreenHigh = (element) => {
     const { height } = box(element);
-    if (height < innerHeight - 0.5 || element.scrollHeight > element.clientHeight + 1)
-      return false;
+    if (height < innerHeight - 0.5 || element.scrollHeight > element.clientHeight + 1) return false;
     const own = style(element);
-    if (own.position === "sticky" && box(element).bottom + scrollY < document.documentElement.scrollHeight - 0.5)
+    if (
+      own.position === "sticky" &&
+      box(element).bottom + scrollY < document.documentElement.scrollHeight - 0.5
+    )
       return false;
     const edges = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"];
     const inner =
