@@ -110,6 +110,26 @@ fn a_part_built_again_or_beside_the_tiers_is_named_and_an_old_one_or_a_re_export
         "{told}"
     );
     assert!(told.contains("atoms, molecules, organisms"), "{told}");
+
+    let mut repo = self::repo("design-twins-re-export")?;
+    let shim = format!("{PARTS}/feature/FieldPair.tsx");
+    put(
+        &repo,
+        &shim,
+        "export { FieldPair } from \"../molecules/FieldPair\";\n",
+    )?;
+    commit(&mut repo)?;
+    put(&repo, &shim, &part("FieldPair", "div"))?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        own(ran.found()),
+        [
+            format!("{shim} part-outside-tiers"),
+            format!("{shim} part-twice"),
+        ],
+        "{}",
+        ran.said
+    );
     Ok(())
 }
 

@@ -329,6 +329,37 @@ fn drop_moved(
     Ok(())
 }
 
+/// The texts at the base of the changed files that the counts of the suspects read.
+fn base_texts(
+    seen: &Seen<'_>,
+    suspects: &BTreeSet<Key<'_>>,
+    now: &Parts<'_>,
+    before: &Parts<'_>,
+) -> Result<BTreeMap<String, Vec<u8>>, CheckError> {
+    let mut counted: BTreeSet<&str> = BTreeSet::new();
+    for (key, part) in suspects
+        .iter()
+        .filter_map(|key| Some((key, now.all.get(key)?)))
+    {
+        let named = before.named.get(&(part.app.to_owned(), key.1.clone()));
+        let named = named.into_iter().flatten();
+        let mut read: Vec<&Part<'_>> = named.filter_map(|key| before.all.get(key)).collect();
+        if let Place::Beside(parent, _) = part.place {
+            read.extend(before.beside(parent).map(|(_, part)| part));
+        }
+        counted.extend(read.into_iter().flat_map(|part| part.files.iter().copied()));
+    }
+    let changed: Vec<String> = seen
+        .changes
+        .iter()
+        .filter(|change| counted.contains(change.path.as_str()))
+        .map(|change| change.path.clone())
+        .collect();
+    Ok(git::texts_at(seen.root, seen.base, &changed)?
+        .into_iter()
+        .collect())
+}
+
 /// Findings for the parts that a change adds twice or beside the tiers. Git starts only when a changed file may be one.
 pub(crate) fn judge(
     seen: &Seen<'_>,
@@ -359,13 +390,23 @@ pub(crate) fn judge(
     let old = git::readable_at(seen.root, seen.base)?;
     let before = Parts::of(&old);
     drop_moved(seen, &mut suspects, &now, &old)?;
+    let bases = base_texts(seen, &suspects, &now, &before)?;
+    let read_base = |path: &str| match bases.get(path) {
+        Some(bytes) => std::str::from_utf8(bytes).ok().map(str::to_owned),
+        None => (seen.read)(path),
+    };
+    let then = Texts {
+        read: &read_base,
+        real: RefCell::default(),
+        pieces: RefCell::default(),
+    };
     let declared: Vec<String> = screens
         .library
         .iter()
         .chain(&screens.pages)
         .cloned()
         .collect();
-    let real_in = |parts: &Parts<'_>, keys: &[Key<'_>]| {
+    let real_in = |parts: &Parts<'_>, texts: &Texts<'_>, keys: &[Key<'_>]| {
         keys.iter()
             .filter(|key| parts.all.get(*key).is_some_and(|part| texts.is_real(part)))
             .count()
@@ -376,15 +417,16 @@ pub(crate) fn judge(
         let Some(part) = now.all.get(key) else {
             continue;
         };
-        let (Some(path), None) = (part.files.first().copied(), before.all.get(key)) else {
+        let was_real = before.all.get(key).is_some_and(|part| then.is_real(part));
+        let (Some(path), false) = (part.files.first().copied(), was_real) else {
             continue;
         };
         let same = now.same_name(part, &key.1);
         let had = before
             .named
             .get(&(part.app.to_owned(), key.1.clone()))
-            .map_or(0, |keys| real_in(&before, keys));
-        let count = real_in(&now, same);
+            .map_or(0, |keys| real_in(&before, &then, keys));
+        let count = real_in(&now, &texts, same);
         if count > 1 && count > had {
             let others: Vec<&str> = same
                 .iter()
@@ -424,13 +466,13 @@ pub(crate) fn judge(
             ));
         }
         let grew = *grown.entry(parent).or_insert_with(|| {
-            let count = |parts: &Parts<'_>| {
+            let count = |parts: &Parts<'_>, texts: &Texts<'_>| {
                 parts
                     .beside(parent)
                     .filter(|(_, part)| texts.is_real(part))
                     .count()
             };
-            count(&now) > count(&before)
+            count(&now, &texts) > count(&before, &then)
         });
         if !grew {
             continue;
