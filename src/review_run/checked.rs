@@ -47,7 +47,7 @@ pub(super) fn fault(change: &Change, checked: &[String]) -> Result<Option<String
     }
     if !wrong.is_empty() {
         return Ok(Some(format!(
-            "\"checked\" names {}, which is no changed line; {RULE}",
+            "\"checked\" names {}, which is no changed line; a line taken out counts by its number before the change; {RULE}",
             wrong.join(", ")
         )));
     }
