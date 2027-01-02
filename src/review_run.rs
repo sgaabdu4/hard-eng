@@ -1581,37 +1581,37 @@ fn goals(top: &Path, start: &str, head: &str) -> Result<String, Refusal> {
     let mut out = String::new();
     let is_plan = |path: &str| path.rsplit('/').next() == Some("criteria.json");
     let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
+    let text_of = |plan: &serde_json::Value, field| {
+        let said = plan.get(field).and_then(serde_json::Value::as_str);
+        said.map(str::to_owned)
+    };
     let mut plans: Vec<_> = git::texts_between(top, start, head, is_plan)?
         .iter()
-        .map(|file| {
+        .filter_map(|file| {
             let (now, before) = (read(&file.text), read(file.before()));
             let is_older = now.get("outcome") == before.get("outcome");
-            (is_older, file.path.clone(), now)
+            let outcome = text_of(&now, "outcome")?;
+            let scope = text_of(&now, "scope").unwrap_or_else(|| "none".to_owned());
+            Some((is_older, file.path.clone(), outcome, scope))
         })
         .collect();
     plans.sort_by_key(|(is_older, ..)| *is_older);
     let more = plans.len().saturating_sub(3);
-    for (is_older, path, plan) in plans.iter().take(3) {
-        let said = |field| plan.get(field).and_then(serde_json::Value::as_str);
-        if let Some(outcome) = said("outcome") {
-            let what = if *is_older {
-                "The change also edits a plan that is older than it, so this is background and not its goal, from"
-            } else {
-                "The goal of the change, from"
-            };
-            line(&mut out, &format!("{what} {}:", data(path)));
-            for (field, text) in [
-                ("outcome", outcome),
-                ("scope", said("scope").unwrap_or("none")),
-            ] {
-                let mut shown: String = text.chars().take(MOST_OF_A_GOAL).collect();
-                if shown.len() < text.len() {
-                    shown.push_str(" (cut: the file has the rest)");
-                }
-                told(&mut out, field, &shown);
+    for (is_older, path, outcome, scope) in plans.iter().take(3) {
+        let what = if *is_older {
+            "The change also edits a plan that is older than it, so this is background and not its goal, from"
+        } else {
+            "The goal of the change, from"
+        };
+        line(&mut out, &format!("{what} {}:", data(path)));
+        for (field, text) in [("outcome", outcome), ("scope", scope)] {
+            let mut shown: String = text.chars().take(MOST_OF_A_GOAL).collect();
+            if shown.len() < text.len() {
+                shown.push_str(" (cut: the file has the rest)");
             }
-            out.push('\n');
+            told(&mut out, field, &shown);
         }
+        out.push('\n');
     }
     if more > 0 {
         line(

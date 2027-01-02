@@ -5025,3 +5025,26 @@ fn a_brief_reads_the_files_of_a_range_once() -> Tested {
     assert_eq!(ranges.len(), 1, "{ranges:#?}");
     Ok(())
 }
+
+#[test]
+fn a_plan_with_no_outcome_takes_no_place_among_the_goals() -> Tested {
+    let lab = Lab::new("review-goal-places")?;
+    let with = r#"{"outcome":"Small faults are gone.","criteria":[]}"#;
+    let old = ["a", "b", "c"].map(|name| format!("features/{name}/criteria.json"));
+    for plan in &old {
+        lab.commit(plan, with)?;
+    }
+    lab.git(&["branch", "-f", "main"])?;
+    for plan in &old {
+        lab.commit(plan, r#"{"criteria":[]}"#)?;
+    }
+    lab.commit(
+        "features/new/criteria.json",
+        r#"{"outcome":"The total has the tax.","criteria":[]}"#,
+    )?;
+    let brief = lab.review(&[])?;
+    let told = "The goal of the change, from features/new/criteria.json:\n  outcome: The total has the tax.\n";
+    assert!(brief.out.contains(told), "{brief:?}");
+    assert!(!brief.out.contains("more criteria files"), "{brief:?}");
+    Ok(())
+}
