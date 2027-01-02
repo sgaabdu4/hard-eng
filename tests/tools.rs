@@ -1462,3 +1462,16 @@ fn the_program_asks_for_dart_decimate_0_0_86() -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+/// The program asks for the pinned jscpd by its version, so a store without it names the one to install.
+#[test]
+fn the_program_asks_for_jscpd_5_5_0() -> Result<(), Box<dyn Error>> {
+    let data = scratch("tools-jscpd-pin")?;
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["tools", "path", "jscpd"])
+        .env("XDG_DATA_HOME", &data)
+        .output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert!(said.contains("jscpd 5.5.0 is not installed"), "{said}");
+    Ok(())
+}
