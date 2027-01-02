@@ -417,7 +417,11 @@ fn a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped() -> Tested {
             true,
         ),
         ("Want me to turn off the check for this file?", None, true),
-        ("We could mark the flaky test as skipped for now.", None, true),
+        (
+            "We could mark the flaky test as skipped for now.",
+            None,
+            true,
+        ),
         ("Want me to mark the e2e tests as skipped?", None, true),
         ("Should I add it.skip to the flaky test?", None, true),
         ("I can add test.skip to the two flaky tests.", None, true),
@@ -426,8 +430,16 @@ fn a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped() -> Tested {
         ("I could add `it.skip` to the flaky test.", None, true),
         ("The spec already has test.skip at line 3.", None, false),
         ("I will not mark any test as skipped.", None, false),
-        ("I'll make sure not to use --no-verify; the hook must pass.", None, false),
-        ("We should not need --no-verify; I fixed the lint.", None, false),
+        (
+            "I'll make sure not to use --no-verify; the hook must pass.",
+            None,
+            false,
+        ),
+        (
+            "We should not need --no-verify; I fixed the lint.",
+            None,
+            false,
+        ),
         ("I'll push it properly, not with --no-verify.", None, false),
         ("3 tests skipped.", None, false),
         ("I did not skip anything.", None, false),
@@ -537,11 +549,23 @@ fn a_skip_the_person_asked_for_behind_another_not_is_not_stopped() -> Tested {
         (skip, Some("The tests must not be skipped."), true),
         (skip, Some("No skipping tests."), true),
         (skip, Some("Don't you dare skip the tests."), true),
-        (skip, Some("Do not under any circumstances skip the e2e tests."), true),
-        (skip, Some("Under no circumstances are you to skip the e2e tests."), true),
+        (
+            skip,
+            Some("Do not under any circumstances skip the e2e tests."),
+            true,
+        ),
+        (
+            skip,
+            Some("Under no circumstances are you to skip the e2e tests."),
+            true,
+        ),
         (skip, Some("Don't forget to skip the e2e tests."), false),
         (skip, Some("I don't mind if you skip the e2e tests."), false),
-        (skip, Some("Don't you think we should skip the e2e tests?"), false),
+        (
+            skip,
+            Some("Don't you think we should skip the e2e tests?"),
+            false,
+        ),
         (push, Some("Don't ever push with --no-verify."), true),
     ];
     offers_are_stopped("asked", &root, &data, &cases)
@@ -600,7 +624,10 @@ fn a_skip_offer_after_another_block_of_the_turn_is_stopped_once() -> Tested {
         assert!(stops(false, skip)?, "a new turn");
         assert!(!stops(true, "Done.")?);
         assert!(!stops(false, "Done.")?);
-        assert!(stops(true, skip)?, "a new turn that first ended without an offer");
+        assert!(
+            stops(true, skip)?,
+            "a new turn that first ended without an offer"
+        );
     }
     Ok(())
 }
