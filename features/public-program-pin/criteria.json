@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "outcome": "The checks of this repository on GitHub run with the last released program, 0.1.47, so its newer own rules also judge the changes here.",
+  "scope": "The address and the SHA-256 in the step of the workflow that fetches the public program, and the test file that holds that step. No program file changes. The job fixture still runs the program of the change. Assumed: the stage job runs only on a push to main, so this program runs it first after the merge.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    {
+      "id": "own-jobs-pin",
+      "text": "The jobs check and verify fetch the program of release 0.1.47 and refuse any other bytes by its SHA-256.",
+      "proof": { "kind": "test", "file": "tests/stage_run.rs", "test": "every_job_but_the_stage_job_is_the_base_job_in_every_key" }
+    },
+    {
+      "id": "stage-job-pin",
+      "text": "The stage job fetches the same program by the same address and SHA-256.",
+      "proof": { "kind": "test", "file": "tests/stage_run.rs", "test": "the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_two_outputs" }
+    }
+  ]
+}
