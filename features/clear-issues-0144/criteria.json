@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "Version 0.1.47 repairs review, database count, plan proof, board and decision faults, and adds checks for colours outside DESIGN.md, reversed promises and what nobody asked for.",
-  "scope": "One row for each line of the notes of 0.1.47 and one for the board repair from review. Before is 0.1.41 or 0.1.43, after is this change; times were taken on shared cores. Assumed: black and white belong to every design, and a drawing of three colours or more, black and white not counted, is art. Assumed: own pictures and descriptions made before the update may show once as the owner's. Assumed: every changed test that an unchanged criterion names runs in its old form, so one whose call changed while it expects the same is named too; then change the criterion's text with it.",
+  "outcome": "Version 0.1.48 repairs review, database count, plan proof, board and decision faults, and adds checks for colours outside DESIGN.md, reversed promises and what nobody asked for.",
+  "scope": "One row for each line of the notes of 0.1.48 and one for the board repair from review. Before is 0.1.41 or 0.1.43, after is this change; times were taken on shared cores. Assumed: black and white belong to every design, and a drawing of three colours or more, black and white not counted, is art. Assumed: own pictures and descriptions made before the update may show once as the owner's. Assumed: every changed test that an unchanged criterion names runs in its old form, so one whose call changed while it expects the same is named too; then change the criterion's text with it.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
     {
