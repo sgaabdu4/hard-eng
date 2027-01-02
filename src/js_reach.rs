@@ -178,7 +178,8 @@ impl<'a> Project<'a> {
         let mut next = changed.clone();
         while !next.is_empty() {
             let readers = self.texts.iter().filter(|(file, text)| {
-                !found.contains(*file) && next.iter().any(|one| documents::reads(file, text, one))
+                !found.contains(*file)
+                    && documents::reads(file, text, next.iter().map(String::as_str))
             });
             let readers: Paths = readers.map(|(file, _)| (*file).clone()).collect();
             found.extend(readers.iter().cloned());

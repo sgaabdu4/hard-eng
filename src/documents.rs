@@ -4,6 +4,7 @@ use crate::covered::project_path;
 use crate::graph::folder_of;
 use crate::small_change::is_text_for_people;
 use crate::{git, graph, tsc};
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -59,17 +60,73 @@ pub(crate) fn is_plan(root: &Path, path: &str) -> bool {
             .is_some_and(|plan| plan["criteria"].is_array() && !plan["schema_version"].is_null())
 }
 
-/// Whether the text names the file, or lists or puts together names in a folder that holds it.
-pub(crate) fn reads(file: &str, text: &str, target: &str) -> bool {
+/// A text and what it tells of any file, each found once and only when a file asks for it.
+struct Text<'t> {
+    text: &'t str,
+    lower: OnceCell<String>,
+    lists_git: OnceCell<bool>,
+    has_walk: OnceCell<bool>,
+    has_top: OnceCell<bool>,
+    puts: Vec<(&'t str, bool)>,
+}
+
+impl<'t> Text<'t> {
+    fn new(text: &'t str) -> Self {
+        Self {
+            text,
+            lower: OnceCell::new(),
+            lists_git: OnceCell::new(),
+            has_walk: OnceCell::new(),
+            has_top: OnceCell::new(),
+            puts: Vec::new(),
+        }
+    }
+
+    /// A Mac finds a file in either case.
+    fn names(&self, name: &str) -> bool {
+        let lower = || self.lower.get_or_init(|| self.text.to_lowercase());
+        self.text.contains(name) || lower().contains(&name.to_lowercase())
+    }
+
+    fn has_any(&self, found: &OnceCell<bool>, words: &[&str]) -> bool {
+        *found.get_or_init(|| words.iter().any(|word| self.text.contains(word)))
+    }
+
+    fn puts_together(&mut self, ending: &'t str) -> bool {
+        if let Some((_, found)) = self.puts.iter().find(|(one, _)| *one == ending) {
+            return *found;
+        }
+        let found = ["}.", "\".", "'.", "`."]
+            .iter()
+            .any(|start| self.text.contains(&format!("{start}{ending}")));
+        self.puts.push((ending, found));
+        found
+    }
+}
+
+/// Whether the text names one of the files, or lists or puts together names in a folder that holds one.
+pub(crate) fn reads<'t>(
+    file: &str,
+    text: &'t str,
+    targets: impl IntoIterator<Item = &'t str>,
+) -> bool {
+    let mut text = Text::new(text);
+    let mut targets = targets.into_iter();
+    targets.any(|target| reads_one(file, &mut text, target))
+}
+
+fn reads_one<'t>(file: &str, told: &mut Text<'t>, target: &'t str) -> bool {
+    let text = told.text;
     let name = target.rsplit('/').next().unwrap_or(target);
     let leads = |plan| leads_to_plan(text, plan);
-    if contains(text, name) || text.contains("ls-files") || plan_name(target).is_some_and(leads) {
+    if told.names(name)
+        || told.has_any(&told.lists_git, &["ls-files"])
+        || plan_name(target).is_some_and(leads)
+    {
         return true;
     }
     let (stem, ending) = name.rsplit_once('.').unwrap_or((name, ""));
-    let is_put_together = ["}.", "\".", "'.", "`."]
-        .iter()
-        .any(|start| text.contains(&format!("{start}{ending}")));
+    let is_put_together = told.puts_together(ending);
     let takes = |glob: &str| {
         let end = glob.rsplit('/').next().unwrap_or(glob);
         end.contains(ending) || !end.contains('.') || end.ends_with(".*")
@@ -81,7 +138,7 @@ pub(crate) fn reads(file: &str, text: &str, target: &str) -> bool {
             .peekable();
         stars.peek().is_none() || stars.any(takes)
     };
-    let walks = WALKS.iter().any(|word| text.contains(word)) && walks();
+    let walks = told.has_any(&told.has_walk, &WALKS) && walks();
     if !is_put_together && !walks {
         return false;
     }
@@ -112,12 +169,7 @@ pub(crate) fn reads(file: &str, text: &str, target: &str) -> bool {
                     .is_some_and(|place| Path::new(target).starts_with(place))
         })
     };
-    TOPS.iter().any(|word| text.contains(word)) || graph::quoted(text).any(holds)
-}
-
-/// Whether the name stands in the text in small or capital letters, because a Mac finds a file in either case.
-fn contains(text: &str, name: &str) -> bool {
-    text.contains(name) || text.to_lowercase().contains(&name.to_lowercase())
+    told.has_any(&told.has_top, &TOPS) || graph::quoted(text).any(holds)
 }
 
 /// Settings of a tool that makes a website of the Markdown files. It finds them by a rule of its own, which no text names.
@@ -176,7 +228,7 @@ pub(crate) fn as_read(
                 continue;
             };
             let is_reader = std::str::from_utf8(&text)
-                .is_ok_and(|text| documents.iter().any(|one| reads(file, text, one)));
+                .is_ok_and(|text| reads(file, text, documents.iter().map(|one| one.as_str())));
             if is_reader {
                 kept.push(file);
             }
@@ -185,4 +237,22 @@ pub(crate) fn as_read(
     kept.sort();
     kept.dedup();
     kept.into_iter().cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reads;
+
+    #[test]
+    fn a_text_reads_one_of_many_documents_by_name_in_any_case_or_by_a_built_name() {
+        let found =
+            |text: &str, targets: &[&str]| reads("tools/site.py", text, targets.iter().copied());
+        let docs = ["notes/a.md", "notes/Menu.md", "guide/b.txt"];
+        assert!(found("open('MENU.MD')", &docs));
+        assert!(found("open(f'guide/{name}.txt')", &docs));
+        assert!(found("glob('notes/*.md')", &docs));
+        assert!(!found("open('menu.html')", &docs));
+        assert!(!found("open(f'other/{name}.rst')", &docs));
+        assert!(!found("glob('other/*.csv')", &docs));
+    }
 }

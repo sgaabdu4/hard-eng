@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
 const WORKFLOW: &str = ".github/workflows/ci.yml";
@@ -265,6 +266,65 @@ fn a_document_that_no_file_reads_expects_no_job_of_a_package() -> Result<(), Box
     assert!(repo.run("verify")?.status.success());
     assert_eq!(succeeded(&repo)?, wanted);
     assert_eq!(reached(&repo)?, set(&[]));
+    Ok(())
+}
+
+/// The jobs of the change, and the pages of memory that the kernel gave the program and what it started.
+/// Each block of 128 KiB or more is asked from the kernel, so each copy of a large text is counted.
+fn listed_with_pages(repo: &Repo) -> Result<(BTreeSet<String>, u64), Box<dyn Error>> {
+    let program = ws::program()?;
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", "\"$0\" \"$@\" && cut -d ' ' -f 11 /proc/$$/stat >&2"])
+        .arg(program.get_program())
+        .args(["jobs", "--base", &repo.base])
+        .current_dir(&repo.root)
+        .env("GLIBC_TUNABLES", "glibc.malloc.mmap_threshold=131072");
+    for (name, value) in program.get_envs() {
+        match value {
+            Some(value) => shell.env(name, value),
+            None => shell.env_remove(name),
+        };
+    }
+    let out = shell.output()?;
+    let told = text(&out.stderr);
+    assert!(out.status.success(), "{told}");
+    let value: Value = serde_json::from_slice(&out.stdout)?;
+    let jobs = value["jobs"].as_array().ok_or("no jobs list")?;
+    let jobs = jobs.iter().filter_map(|item| item["job"].as_str());
+    let pages = told.lines().last().ok_or("no count")?.parse()?;
+    Ok((jobs.map(str::to_owned).collect(), pages))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn many_changed_documents_make_no_copy_of_a_code_text_for_each() -> Result<(), Box<dyn Error>> {
+    let mut repo = ready("plan-many-documents")?;
+    let code = format!("# {}\n", "Élan Über ".repeat(40_000));
+    let tools = repo.root.join("tools");
+    fs::create_dir_all(&tools)?;
+    for at in 0..8 {
+        fs::write(tools.join(format!("table_{at}.py")), &code)?;
+    }
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "tables"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    for at in 0..600 {
+        fs::write(repo.root.join(format!("NOTE-{at}.md")), "words\n")?;
+    }
+    let (jobs, pages) = listed_with_pages(&repo)?;
+    assert_eq!(
+        jobs,
+        ["own-rules", "switch-offs-added", "secrets"]
+            .map(String::from)
+            .into()
+    );
+    // One copy of each text for each document is 4,800 copies. A tenth of their pages of 4 KiB:
+    let tenth = u64::try_from(8 * 600 * code.len() / 4096 / 10)?;
+    assert!(
+        pages < tenth,
+        "{pages} pages, a tenth of the copies is {tenth}"
+    );
     Ok(())
 }
 
