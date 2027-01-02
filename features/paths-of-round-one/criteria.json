@@ -24,7 +24,7 @@
     },
     {
       "id": "checked-was-taken-out",
-      "text": "In a file that the change deleted or only shortened, a clean first reply is refused when \"checked\" names a line the change did not take out.",
+      "text": "In a text file that the change deleted or only shortened, a clean first reply is refused when \"checked\" names a line the change did not take out.",
       "proof": {
         "kind": "test",
         "file": "tests/review_run.rs",
