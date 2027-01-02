@@ -30,7 +30,7 @@ pub(super) fn outside(path: &str, text: &str, design: &Design) -> Vec<Location> 
     } else {
         Reader::new(design).values_of(path, text)
     };
-    if path.ends_with(".svg") && is_art(&values, design) {
+    if path.ends_with(".svg") && is_art(&values) {
         return Vec::new();
     }
     let mut found = Vec::new();
@@ -60,13 +60,13 @@ pub(super) fn outside(path: &str, text: &str, design: &Design) -> Vec<Location> 
     found
 }
 
-/// A drawing of three colours of its own or more is art, not an icon of the brand.
-fn is_art(values: &[(u32, String)], design: &Design) -> bool {
+/// A drawing of three colours or more, black and white not counted, is art and no icon of the brand.
+fn is_art(values: &[(u32, String)]) -> bool {
     let mut colours: Vec<Rgb> = values
         .iter()
         .flat_map(|(_, value)| typed(value))
         .map(|(_, one)| one)
-        .filter(|one| !is_plain(*one) && !design.named.iter().any(|(_, own)| own == one))
+        .filter(|one| !is_plain(*one))
         .collect();
     colours.sort_unstable();
     colours.dedup();
@@ -238,8 +238,7 @@ pub(crate) fn stale(
         let Some(text) = git::project_text(root, &path) else {
             continue;
         };
-        let values = || Reader::new(&now).values_of(&path, &text);
-        if path.ends_with(".svg") && is_art(&values(), &now) {
+        if path.ends_with(".svg") && is_art(&Reader::new(&now).values_of(&path, &text)) {
             continue;
         }
         for (line, at) in text.lines().zip(1..) {

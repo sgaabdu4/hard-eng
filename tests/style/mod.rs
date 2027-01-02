@@ -270,7 +270,7 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
     let art = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#e63946\"/>\n<path fill=\"#a8dadc\"/>\n<path stroke=\"#1d3557\"/>\n<path fill=\"#4f2468\"/>\n</svg>\n";
     put(&repo, "public/hero.svg", art)?;
     assert_eq!(own(&repo)?, Vec::<String>::new());
-    // Black, white and the colours of the design make no drawing of an icon.
+    // Black and white do not count; a colour of the design does.
     let mark = |stray: &str| {
         format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"{stray}\"/>\n<path fill=\"#000\" stroke=\"#fff\"/>\n<path fill=\"#4f2468\"/>\n</svg>\n"
@@ -281,6 +281,16 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
         own(&repo)?,
         ["public/mark.svg:2 ui-colour-outside-design (own-rules)"]
     );
+    let dot = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#5a2d75\"/>\n<path fill=\"#000\" stroke=\"#fff\"/>\n</svg>\n";
+    put(&repo, "public/mark.svg", dot)?;
+    assert_eq!(
+        own(&repo)?,
+        ["public/mark.svg:2 ui-colour-outside-design (own-rules)"]
+    );
+    // Three colours are a drawing, also when one of them is a colour of the design.
+    let logo = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#e63946\"/>\n<path fill=\"#a8dadc\"/>\n<path fill=\"#4f2468\" stroke=\"#ffffff\"/>\n</svg>\n";
+    put(&repo, "public/mark.svg", logo)?;
+    assert_eq!(own(&repo)?, Vec::<String>::new());
     put(&repo, "public/mark.svg", mark("#000"))?;
     // A manifest is read as JSON, so a quote inside one of its texts hides no colour.
     put(
@@ -301,6 +311,8 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
         "web/d.css",
         ".d {\n  color: hsl(277.5 48.6% 27.5%);\n}\n",
     )?;
+
+    put(&repo, "public/logo.svg", logo)?;
 
     commit(&mut repo)?;
     // A changed colour that was black or white is not searched for; a real one is.
