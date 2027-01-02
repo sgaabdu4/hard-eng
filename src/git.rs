@@ -1373,23 +1373,53 @@ pub(crate) fn texts_at(
 }
 
 pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<Vec<String>, GitError> {
+    write_base_manifests_reading(root, base, into, |_| false).map(|(paths, _)| paths)
+}
+
+/// The path and the bytes of files of one commit.
+pub(crate) type Read = Vec<(String, Vec<u8>)>;
+
+/// Also reads each file of the base that `is_wanted`, in the same start of Git. `None` when one of them cannot be given, which fails nothing.
+pub(crate) fn write_base_manifests_reading(
+    root: &Path,
+    base: &str,
+    into: &Path,
+    is_wanted: impl Fn(&str) -> bool,
+) -> Result<(Vec<String>, Option<Read>), GitError> {
     let mut paths = Vec::new();
     let mut manifests = Vec::new();
-    for (_, id, path) in tree_records(root, &[base, "--"])? {
+    let mut wanted = Vec::new();
+    for (mode, id, path) in tree_records(root, &[base, "--"])? {
         if path.rsplit('/').next() == Some("package.json") || path == crate::project::FILE {
-            manifests.push((id, path.clone()));
+            manifests.push((id.clone(), path.clone()));
+        }
+        if mode != GITLINK && is_wanted(&path) {
+            wanted.push((id, path.clone()));
         }
         paths.push(path);
     }
-    let ids: Vec<&str> = manifests.iter().map(|(id, _)| id.as_str()).collect();
-    for (blob, (_, path)) in blobs(root, &ids)?.into_iter().zip(&manifests) {
+    let all = manifests.iter().chain(&wanted);
+    let ids: Vec<&str> = all.map(|(id, _)| id.as_str()).collect();
+    if ids.is_empty() {
+        return Ok((paths, Some(Vec::new())));
+    }
+    let args = ["cat-file", "--batch"];
+    let told = succeeded(&args, fed(root, &args, ids.join("\n") + "\n")?)?;
+    let mut rest = told.as_slice();
+    for (id, path) in &manifests {
+        let blob = next_object(&mut rest, id, "blob")
+            .ok_or_else(|| GitError(format!("git cat-file gave no blob for {id}")))?;
         let target = into.join(path);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| GitError(error.to_string()))?;
         }
         fs::write(&target, blob).map_err(|error| GitError(error.to_string()))?;
     }
-    Ok(paths)
+    let read = wanted.into_iter().map(|(id, path)| {
+        let blob = next_object(&mut rest, &id, "blob")?;
+        Some((path, blob.to_owned()))
+    });
+    Ok((paths, read.collect()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
