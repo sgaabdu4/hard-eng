@@ -1264,3 +1264,120 @@ fn a_change_of_words_alone_needs_no_run_and_no_checkout_is_left() -> Fine {
     );
     Ok(())
 }
+
+#[test]
+fn the_base_is_judged_again_only_when_something_that_it_reads_changed() -> Fine {
+    let mut project = Project::new("dead-base-kept")?;
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project.commit()?;
+    let folder = project.repo.records.with_file_name("counted-git");
+    let (path, log) = counted_git(&folder)?;
+    let tools = project.tools.clone();
+    let env = [
+        (ws::command::SCANNERS.0, tools.as_str()),
+        ("PATH", path.as_str()),
+    ];
+    let mut edit = 0;
+    let mut base_is_judged = |project: &Project| -> Result<bool, Box<dyn Error>> {
+        edit += 1;
+        let more = format!("\nexport const more{edit} = 1;\n");
+        project.repo.append(MONEY, &more)?;
+        fs::write(&log, "")?;
+        let told = said(&project.repo.run_with_env("check", &env)?);
+        assert!(told.contains("money.ts:"), "{told}");
+        assert!(!told.contains("lonely.ts:"), "{told}");
+        let starts = fs::read_to_string(&log)?;
+        assert!(starts.contains(" ls-tree "), "{starts}");
+        Ok(starts
+            .lines()
+            .any(|line| line.contains("worktree add") && line.contains("hard-eng-base")))
+    };
+    // The first check of a machine keeps nothing for the base.
+    assert!(base_is_judged(&project)?);
+    assert!(base_is_judged(&project)?);
+    assert!(!base_is_judged(&project)?, "an edit");
+
+    project.write("node_modules/added/package.json", "{\"name\":\"added\"}\n")?;
+    assert!(base_is_judged(&project)?, "a new package");
+    project.write("node_modules/added/package.json", "{\"name\":\"other\"}\n")?;
+    assert!(base_is_judged(&project)?, "a changed package");
+    project.write(".git/info/exclude", "scratch/\n")?;
+    assert!(
+        base_is_judged(&project)?,
+        "a changed list of left out files"
+    );
+    git(
+        &project.repo.root,
+        &["commit", "-qm", "moved", "--allow-empty"],
+    )?;
+    project.repo.base = git(&project.repo.root, &["rev-parse", "HEAD"])?;
+    assert!(base_is_judged(&project)?, "a moved base");
+    assert!(!base_is_judged(&project)?, "an edit after those");
+
+    // A link that stands deeper in an install leads the base into the files of the present checkout.
+    let deep = project.repo.root.join("node_modules/.store/hoisted");
+    fs::create_dir_all(&deep)?;
+    symlink("../../../packages/shared", deep.join("shared"))?;
+    assert!(base_is_judged(&project)?, "a deep link");
+    assert!(base_is_judged(&project)?, "an edit behind a deep link");
+    Ok(())
+}
+
+/// Fallow behind a script that installs a package while it reads the base, once, when a file asks for it.
+fn installing_fallow(project: &Project) -> Result<PathBuf, Box<dyn Error>> {
+    let fallow = Path::new(&project.tools).join("fallow");
+    let real = fs::canonicalize(&fallow)?;
+    let asked = project.repo.records.with_file_name("install-during-base");
+    let shown = |path: &Path| hard_eng::git::shown(path);
+    let added = project.repo.root.join("node_modules/late");
+    let script = format!(
+        "#!/bin/sh\ncase $(pwd) in *hard-eng-base*) if rm '{}' 2>/dev/null; then mkdir -p '{added}' && echo '{{\"name\":\"late\"}}' >'{added}/package.json'; fi ;; esac\nexec '{}' \"$@\"\n",
+        shown(&asked),
+        shown(&real),
+        added = shown(&added),
+    );
+    fs::remove_file(&fallow)?;
+    fs::write(&fallow, script)?;
+    fs::set_permissions(&fallow, fs::Permissions::from_mode(0o755))?;
+    Ok(asked)
+}
+
+#[test]
+fn a_base_that_was_judged_while_a_package_arrived_is_not_kept() -> Fine {
+    let mut project = Project::new("dead-base-arrived")?;
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project.commit()?;
+    let asked = installing_fallow(&project)?;
+    let folder = project.repo.records.with_file_name("counted-git");
+    let (path, log) = counted_git(&folder)?;
+    let tools = project.tools.clone();
+    let env = [
+        (ws::command::SCANNERS.0, tools.as_str()),
+        ("PATH", path.as_str()),
+    ];
+    let mut edit = 0;
+    let mut base_is_judged = |told_of_the_edit: &str| -> Result<bool, Box<dyn Error>> {
+        edit += 1;
+        let more = format!("\nexport const more{edit} = 1;\n");
+        project.repo.append(MONEY, &more)?;
+        fs::write(&log, "")?;
+        let told = said(&project.repo.run_with_env("check", &env)?);
+        assert!(told.contains(told_of_the_edit), "{told}");
+        let starts = fs::read_to_string(&log)?;
+        Ok(starts
+            .lines()
+            .any(|line| line.contains("worktree add") && line.contains("hard-eng-base")))
+    };
+    assert!(base_is_judged("money.ts:")?);
+    fs::write(&asked, "")?;
+    // The run stops, because a file changed during it. The base was judged by then.
+    assert!(base_is_judged("a file changed during the run")?);
+    assert!(!asked.try_exists()?, "no package arrived");
+    fs::remove_dir_all(project.repo.root.join("node_modules/late"))?;
+    assert!(
+        base_is_judged("money.ts:")?,
+        "the result of the other packages was kept"
+    );
+    assert!(!base_is_judged("money.ts:")?, "an edit after a quiet run");
+    Ok(())
+}

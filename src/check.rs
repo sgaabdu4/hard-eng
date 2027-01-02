@@ -2,6 +2,7 @@ use crate::booking::{self, Booking};
 use crate::by_tool::{self, ByTool};
 use crate::conflict_markers;
 use crate::covered;
+use crate::dart_decimate;
 use crate::dead_code::{self, Language};
 use crate::design;
 use crate::design_parts;
@@ -39,6 +40,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 pub const LINT_SETTINGS: &str = include_str!("lint-settings.json");
 const NO_KEY: &str = "no-key";
@@ -555,19 +557,25 @@ fn attempt(
             *key = dead_key(&context, *language);
         }
     }
-    let besides = |(language, key): &(Language, Option<String>)| {
-        let digest = (!is_first)
-            .then(|| context.disk().as_ref().ok().map(key::Disk::digest))
-            .flatten();
-        let (packages, installed) = match language {
+    let mut bases: Vec<(Language, dead_code::Judged)> = Vec::new();
+    let mut besides = |(language, key): &(Language, Option<String>)| {
+        let disk = (!is_first).then(|| context.disk().as_ref().ok()).flatten();
+        let (packages, digest): (_, Option<Box<dyn Fn() -> String + Send>>) = match language {
             Language::Script | Language::React => {
-                (&context.head_packages, digest.map(str::to_owned))
+                let digest = disk.map(|disk| Box::new(disk.installed(&context.head_packages)) as _);
+                (&context.head_packages, digest)
             }
-            Language::Dart | Language::DartRules => (
-                &dart.packages,
-                digest.and_then(|_| dart_outside(&context, &dart, "")),
-            ),
+            Language::Dart | Language::DartRules => {
+                let outside = disk.and_then(|_| dart_outside(&context, &dart, ""));
+                let digest = outside.map(|one| Box::new(move || one.clone()) as _);
+                (&dart.packages, digest)
+            }
         };
+        let installed = digest.map(|digest| {
+            let judged = dead_code::Judged::default();
+            bases.push((*language, Arc::clone(&judged)));
+            dead_code::Installed { digest, judged }
+        });
         dead_code::beside(dead_code::Run {
             language: *language,
             root: context.root.clone(),
@@ -591,7 +599,7 @@ fn attempt(
             is_stored_only: options.tools.is_turn_end && *language != Language::Script,
         })
     };
-    let beside: Vec<_> = dead_keys.iter().map(besides).collect();
+    let beside: Vec<_> = dead_keys.iter().map(&mut besides).collect();
     for name in [
         jobs::FORMAT,
         jobs::LINT,
@@ -832,10 +840,19 @@ fn attempt(
         _ => Some(BTreeSet::new()),
     };
     // Both read the state after the last job, so neither waits for the other.
+    let judged = bases.iter().any(|(_, base)| base.get().is_some());
+    let packages = judged.then(|| context.head_packages.clone());
+    // Whether the files that the key of a judged base was made of stand as they were, for each kind of base.
+    let mut stands = None;
+    let compare = |before: &key::Disk, after: &key::Disk| {
+        stands = packages
+            .as_ref()
+            .map(|packages| standing(before, after, packages));
+    };
     let (tree, look) = std::thread::scope(|scope| {
         let is_due = !is_tree_checked && !finished.is_empty();
         let tree = is_due.then(|| scope.spawn(|| hasher.hash()));
-        let look = has_entry.then(|| context.look_again(read.as_ref()));
+        let look = has_entry.then(|| context.look_again(read.as_ref(), compare));
         (tree.map(git::joined), look)
     });
     if let Some((job, ..)) = finished.last()
@@ -912,6 +929,22 @@ fn attempt(
         }
         for state in &states {
             state.keep(store);
+        }
+    }
+    if let (Some(store), None, Some((script, dart))) = (store, refusal, stands) {
+        for (language, base) in &bases {
+            let is_same = match language {
+                Language::Script | Language::React => script,
+                Language::Dart | Language::DartRules => dart,
+            };
+            let Some(base) = base.get().filter(|_| is_same) else {
+                continue;
+            };
+            let listed = &context.listed;
+            let outside = dead_code::outside(*language, &context.root, listed, &context.changes);
+            if outside.is_ok_and(|outside| outside == base.outside) {
+                let _ = store.save_report(&base.key, &base.report);
+            }
         }
     }
     let branch = ledger.branch.clone();
@@ -1196,12 +1229,22 @@ impl Context<'_> {
     }
 
     /// Reads the files again. When only files moved that no job reads, the first reading stays.
-    fn look_again(&mut self, read: Option<&BTreeSet<String>>) -> Result<Look, CheckError> {
+    fn look_again(
+        &mut self,
+        read: Option<&BTreeSet<String>>,
+        compare: impl FnOnce(&key::Disk, &key::Disk),
+    ) -> Result<Look, CheckError> {
         let Some(Ok(before)) = self.disk.take() else {
             return Ok(Look::Changed(None));
         };
         let look = match self.disk() {
-            Ok(after) => written::look(&git::repository(&self.root)?, &before, after, read),
+            Ok(after) => {
+                let look = written::look(&git::repository(&self.root)?, &before, after, read);
+                if matches!(look, Look::Same | Look::Beside(_)) {
+                    compare(&before, after);
+                }
+                look
+            }
             Err(_) => Look::Changed(None),
         };
         if matches!(look, Look::Beside(_)) {
@@ -1382,6 +1425,19 @@ pub(crate) fn no_sdk(
         .then(|| format!("{}: not run, {why}", names.join(", ")))
         .into_iter()
         .collect()
+}
+
+/// For the script bases and then the Dart ones: whether the later reading holds what their keys took from the first.
+fn standing(before: &key::Disk, after: &key::Disk, packages: &BTreeSet<String>) -> (bool, bool) {
+    if before.digest() == after.digest() {
+        return (true, true);
+    }
+    let script = before.installed(packages)() == after.installed(packages)();
+    let dart = before
+        .differences(after)
+        .iter()
+        .all(|(path, _)| !path.ends_with(".dart") && !path.ends_with(dart_decimate::PACKAGE_LIST));
+    (script, dart)
 }
 
 /// A key that also covers the Dart packages and the SDK outside the project, or none when they cannot be named.

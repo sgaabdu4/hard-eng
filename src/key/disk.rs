@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod settings;
@@ -28,7 +28,7 @@ pub(crate) struct Disk {
     pub(super) changed: Option<String>,
     prefix: String,
     verdicts: Verdicts,
-    entries: Vec<Entry>,
+    entries: Arc<Vec<Entry>>,
     settings: BTreeSet<String>,
 }
 
@@ -183,12 +183,7 @@ impl Index {
     fn seal(&mut self) {
         let mut body = format!("project {:?}\n", self.prefix);
         for entry in &self.entries {
-            body.push_str(&format!(
-                "{:?} {:?} {:?}\n",
-                entry.path,
-                entry.mode(),
-                entry.value
-            ));
+            body.push_str(&entry.line());
         }
         self.digest = sha256_hex(body.as_bytes());
     }
@@ -287,6 +282,36 @@ impl Entry {
 
     fn mode(&self) -> Option<u32> {
         self.stat.as_ref().map(|s| s.mode)
+    }
+
+    fn line(&self) -> String {
+        format!("{:?} {:?} {:?}\n", self.path, self.mode(), self.value)
+    }
+
+    /// Whether this installed link leads a checkout of another commit into the files of this one. A relative link
+    /// that stands directly in one of `linked` is made again with its text, so it leads into that checkout.
+    fn reads_sources(&self, linked: &BTreeSet<String>) -> bool {
+        let Some((text, target)) = self
+            .value
+            .strip_prefix("link \"")
+            .and_then(|link| link.rsplit_once("\" \""))
+        else {
+            return false;
+        };
+        if work::has_modules_folder(target.trim_end_matches('"')) {
+            return false;
+        }
+        let (folder, name) = self.path.rsplit_once('/').unwrap_or(("", &self.path));
+        let scope = folder
+            .rsplit_once('/')
+            .filter(|(_, last)| last.starts_with('@'));
+        let holder = scope.map_or(folder, |(holder, _)| holder);
+        let ups = text.split('/').take_while(|part| *part == "..").count();
+        let is_made_again = name != "node_modules"
+            && linked.contains(holder)
+            && !text.starts_with('/')
+            && ups <= self.path.matches('/').count();
+        !is_made_again
     }
 
     fn hash(
@@ -510,8 +535,34 @@ impl Disk {
             changed,
             prefix: String::new(),
             verdicts: Verdicts::new(),
-            entries: index.entries,
+            entries: Arc::new(index.entries),
             settings: BTreeSet::new(),
+        }
+    }
+
+    /// The digest of the installed packages, which a checkout of another commit takes from this one.
+    /// Of `packages`, whose folders link to them. It is worked out only when it is asked for.
+    pub(crate) fn installed(
+        &self,
+        packages: &BTreeSet<String>,
+    ) -> impl Fn() -> String + Send + use<> {
+        let (entries, whole) = (Arc::clone(&self.entries), self.digest.clone());
+        let packages = packages.iter().map(String::as_str).chain([""]);
+        let linked: BTreeSet<String> = packages
+            .map(|package| join(&join(&self.prefix, package), "node_modules"))
+            .collect();
+        move || {
+            let mut body = format!("linked {linked:?}\n");
+            let installed = entries
+                .iter()
+                .filter(|entry| work::has_modules_folder(&entry.path));
+            for entry in installed {
+                if entry.reads_sources(&linked) {
+                    return whole.clone();
+                }
+                body.push_str(&entry.line());
+            }
+            sha256_hex(body.as_bytes())
         }
     }
 

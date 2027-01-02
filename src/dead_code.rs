@@ -27,6 +27,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 /// The languages, each with its own tool and its own job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +75,37 @@ const MODULES: &str = "node_modules";
 /// Files that Fallow does not read.
 const UNREAD: [&str; 7] = [".dart", ".go", ".md", ".py", ".rs", ".sql", ".txt"];
 
+pub(crate) struct Installed {
+    pub(crate) digest: Box<dyn Fn() -> String + Send>,
+    pub(crate) judged: Judged,
+}
+
+/// A base that was judged in this run. `check` stores it when its last reading shows what the key was made of.
+pub(crate) type Judged = Arc<OnceLock<Base>>;
+
+pub(crate) struct Base {
+    pub(crate) key: String,
+    /// What the key holds and the reading of the files does not: see `outside`.
+    pub(crate) outside: String,
+    pub(crate) report: Vec<u8>,
+}
+
+/// The settings that React Doctor judges the base by, and the list of files that Git leaves out of each checkout.
+pub(crate) fn outside(
+    language: Language,
+    root: &Path,
+    listed: &BTreeSet<String>,
+    changes: &[Change],
+) -> Result<String, CheckError> {
+    let react = match language {
+        Language::React => react_state(root, listed, changes),
+        Language::Script | Language::Dart | Language::DartRules => String::new(),
+    };
+    let excluded = git::common_dir(root)?.join("info/exclude");
+    let excluded = sha256_hex(&fs::read(excluded).unwrap_or_default());
+    Ok(format!("{excluded} {react}"))
+}
+
 pub(crate) struct Run {
     pub(crate) language: Language,
     pub(crate) root: PathBuf,
@@ -92,8 +124,8 @@ pub(crate) struct Run {
     pub(crate) proof: Proof,
     /// The key of the record, when it can be named.
     pub(crate) key: Option<String>,
-    /// The digest of what is installed, for Dart only what stands outside the repository.
-    pub(crate) installed: Option<String>,
+    /// The digest of what the base takes from outside its own checkout.
+    pub(crate) installed: Option<Installed>,
     /// A turn end has no time for this tool, so only a stored result answers.
     pub(crate) is_stored_only: bool,
 }
@@ -500,10 +532,10 @@ fn dart_unlisted(run: &Run) -> Result<String, CheckError> {
 }
 
 /// React Doctor judges the base only in the changed files, and by the present settings.
-fn react_state(run: &Run) -> String {
-    let packages = react_doctor::packages(&run.root, run.listed.iter());
-    let settings = react_doctor::settings(&run.root, &packages);
-    let changed: Vec<&str> = run.changes.iter().map(|one| one.path.as_str()).collect();
+fn react_state(root: &Path, listed: &BTreeSet<String>, changes: &[Change]) -> String {
+    let packages = react_doctor::packages(root, listed.iter());
+    let settings = react_doctor::settings(root, &packages);
+    let changed: Vec<&str> = changes.iter().map(|one| one.path.as_str()).collect();
     sha256_hex(format!("{changed:?} {settings:?}").as_bytes())
 }
 
@@ -515,17 +547,18 @@ fn at_base(
     start: impl Fn(&Path, &BTreeSet<String>) -> Result<Result<Marked, String>, CheckError>,
 ) -> Result<Result<Marked, String>, CheckError> {
     let unlisted = match run.language {
-        Language::Script => String::new(),
-        Language::React => react_state(run),
+        Language::Script | Language::React => String::new(),
         Language::Dart | Language::DartRules => dart_unlisted(run)?,
     };
+    let outside = outside(run.language, &run.root, &run.listed, &run.changes)?;
     let key = run.installed.as_ref().map(|installed| {
+        let installed = (installed.digest)();
         let build = env!("PROGRAM_BUILD");
         let name = run.language.job();
         let lints = &run.lints;
         sha256_hex(
             format!(
-                "{name} of a base 2 {build} {} {installed} {unlisted} {lints:?}{layers}",
+                "{name} of a base 3 {build} {} {installed} {outside} {unlisted} {lints:?}{layers}",
                 run.base
             )
             .as_bytes(),
@@ -581,10 +614,14 @@ fn at_base(
         Ok(before) => before,
         Err(why) => return Ok(Err(why)),
     };
-    if let (Some(store), Some(key)) = (&run.store, &key) {
+    if let (Some(installed), Some(key)) = (&run.installed, key) {
         let all: Vec<_> = before.iter().collect();
         if let Ok(report) = serde_json::to_vec(&all) {
-            let _ = store.save_report(key, &report);
+            let _ = installed.judged.set(Base {
+                key,
+                outside,
+                report,
+            });
         }
     }
     Ok(Ok(before))
