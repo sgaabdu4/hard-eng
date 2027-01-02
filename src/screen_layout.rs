@@ -141,8 +141,10 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
         Rule::Unload => {
             "the page listens for unload, so it loses the back and forward cache".to_owned()
         }
+        // The amount is in bytes, so that only the words are rounded.
         Rule::ScriptWeight => format!(
-            "the page loads {amount} kB of its own scripts; load the new part only when it is used"
+            "the page loads {} kB of its own scripts; load the new part only when it is used",
+            amount.saturating_add(500) / 1000
         ),
         Rule::Cut => format!("{element} is {amount} px too wide"),
         Rule::AfterFailure => {

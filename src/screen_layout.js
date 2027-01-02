@@ -762,7 +762,7 @@
     if (kept?.unload || document.body.hasAttribute("onunload")) add(null, "unload", 1);
   };
 
-  /** The scripts of the page's own site in 1000 bytes. A server for development sends whole libraries, so it tells nothing. */
+  /** The scripts of the page's own site in bytes. A server for development sends whole libraries, so it tells nothing. */
   const scriptWeight = () => {
     const DEVELOPMENT =
       /\/@vite\/client$|\/node_modules\/\.vite\/|\/static\/js\/bundle\.js$|\/_next\/(static\/development\/|.*(hmr-client|%5Bturbopack%5D|webpack\.js))/;
@@ -776,7 +776,7 @@
     const isUsed = (name) =>
       ![...document.querySelectorAll("link[rel=prefetch]")].some((one) => one.href === name);
     const weight = [...sizes].reduce((sum, [name, size]) => sum + (isUsed(name) ? size : 0), 0);
-    if (weight >= 1000) add(null, "scriptWeight", Math.round(weight / 1000));
+    if (weight >= 1000) add(null, "scriptWeight", weight);
   };
 
   /** Key frames that animate a size or a place. A panel that opens may animate its height, a progress bar its width. */

@@ -756,7 +756,7 @@ fn screen(capture: &CaptureFacts) -> Screen<'_> {
 }
 
 /// How much more script a page may load than at the base, in 1000 bytes before compression.
-const MORE_SCRIPT: i64 = 250;
+const MORE_SCRIPT: i64 = 250_000;
 
 /// Every finding at the head is in one list at most: the weight of a page counts only when it grew.
 pub fn judge(screens: &Screens) -> Judged {
