@@ -738,7 +738,7 @@ fn a_new_settings_file_keeps_the_root_settings_that_bun_reads() -> Fine {
     commit(&mut repo)?;
     let bun = fs::read_dir(ws::command::bun_dir()?)?
         .filter_map(Result::ok)
-        .find(|entry| entry.path().is_dir())
+        .find(|entry| entry.path().join("bun").is_file())
         .ok_or("the pinned Bun is not installed")?
         .path()
         .join("bun");

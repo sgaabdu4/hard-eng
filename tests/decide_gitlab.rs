@@ -995,7 +995,7 @@ fn a_second_job_takes_the_tools_from_the_cache_and_no_changed_byte_is_started() 
 
     let mut versions = fs::read_dir(cache.join("tools/bun"))?.filter_map(Result::ok);
     // The mark of the last use lies beside the version.
-    let version = versions.find(|entry| entry.path().is_dir());
+    let version = versions.find(|entry| entry.path().join("bun").is_file());
     let binary = version.ok_or("no bun in the cache")?.path().join("bun");
     let mut bytes = fs::read(&binary)?;
     *bytes.last_mut().ok_or("an empty program")? ^= 1;
