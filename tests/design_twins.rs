@@ -250,7 +250,7 @@ fn started(repo: &ws::Repo, file: &str) -> Result<Vec<String>, Box<dyn std::erro
 }
 
 #[test]
-fn an_edit_of_an_old_part_beside_the_tiers_starts_git_three_more_times_than_in_a_tier() -> Fine {
+fn an_edit_of_an_old_part_beside_the_tiers_starts_git_two_more_times_than_in_a_tier() -> Fine {
     let tiered = started(
         &repo("design-twins-starts-tiered")?,
         &format!("{PARTS}/atoms/Label.tsx"),
@@ -261,7 +261,7 @@ fn an_edit_of_an_old_part_beside_the_tiers_starts_git_three_more_times_than_in_a
     )?;
     assert_eq!(
         beside.len(),
-        tiered.len() + 3,
+        tiered.len() + 2,
         "{}\n---\n{}",
         beside.join("\n"),
         tiered.join("\n")

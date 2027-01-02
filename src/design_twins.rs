@@ -43,6 +43,7 @@ const PLAIN: [&str; 5] = ["index", "main", "types", "styles", "utils"];
 pub(crate) struct Seen<'s> {
     pub root: &'s Path,
     pub base: &'s str,
+    pub has_base: bool,
     /// The tree of the work tree, which shows where a new file came from.
     pub tree: Option<&'s str>,
     pub changes: &'s [Change],
@@ -385,7 +386,7 @@ pub(crate) fn judge(
             suspects.insert(key);
         }
     }
-    if suspects.is_empty() || git::resolve(seen.root, seen.base).is_err() {
+    if suspects.is_empty() || !seen.has_base {
         return Ok(Vec::new());
     }
     let listed = git::listed_at(seen.root, seen.base)?;
