@@ -156,6 +156,8 @@ mod mockup;
 mod model_calls;
 #[path = "../new_project.rs"]
 mod new_project;
+#[path = "../old_tools.rs"]
+mod old_tools;
 #[path = "../old_version.rs"]
 mod old_version;
 #[path = "../one_package.rs"]

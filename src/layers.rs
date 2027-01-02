@@ -34,7 +34,7 @@ pub(crate) fn is_settings(path: &str) -> bool {
     NAMES.contains(&name) && !has_modules_folder(path)
 }
 
-fn parsed(text: &[u8]) -> Option<Value> {
+pub(crate) fn parsed(text: &[u8]) -> Option<Value> {
     let text = std::str::from_utf8(text).ok()?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     jsonc_parser::parse_to_serde_value(text, &Default::default()).ok()

@@ -23,6 +23,7 @@ use crate::cli;
 use crate::git::{self, Edit, TreeHasher};
 use crate::install::pin::LOCK as PROGRAM_LOCK;
 use crate::old;
+use crate::old_tools;
 use crate::pin;
 use crate::plain::{self, Object};
 use crate::review_run::written_by_install;
@@ -482,8 +483,11 @@ pub(crate) fn of_work(root: &Path, base: &str) -> Result<Answer, CheckError> {
     // Only a run over the base commit knows whether these counts are right.
     let counts = format!("{folder}{}", old::FILE);
     let has_counts = edits.iter().any(|edit| edit.path == counts);
+    let removal = old_tools::exact(root, (&from, &tree), &edits)?;
+    let removed = removal.map(|removal| removal.paths()).unwrap_or_default();
     edits.retain(|edit| {
-        !written.contains(&edit.path) && !edit.path.strip_prefix(&folder).is_some_and(is_own)
+        let is_written = written.contains(&edit.path) || removed.contains(&edit.path);
+        !is_written && !edit.path.strip_prefix(&folder).is_some_and(is_own)
     });
     let (was, is) = pin::versions(root, &from).unwrap_or_default();
     let of_program = Move {

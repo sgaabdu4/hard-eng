@@ -1,0 +1,15 @@
+{
+  "name": "shop-site",
+  "private": true,
+  "workspaces": ["apps/web"],
+  "scripts": {
+    "format": "biome format --write .",
+    "lint": "biome lint ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.2.0",
+    "typescript": "5.8.3"
+  },
+  "trustedDependencies": ["@biomejs/biome", "esbuild"],
+  "overrides": { "semver": "7.7.2", "@biomejs/biome": "2.2.0" }
+}

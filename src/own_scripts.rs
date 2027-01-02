@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// In the order in which they start.
-const SCRIPTS: [&str; 4] = ["check:generated", BUILD, "test:integration", "test:ui"];
+pub(crate) const SCRIPTS: [&str; 4] = ["check:generated", BUILD, "test:integration", "test:ui"];
 const BUILD: &str = "build";
 const PLAYWRIGHT: [&str; 2] = ["@playwright/test", "playwright"];
 
@@ -192,7 +192,7 @@ fn unstarted(root: &Path, dirs: &BTreeSet<String>) -> Vec<String> {
 }
 
 /// Whether the words of a program start this script, of the same package or of another one.
-fn names(words: &[String], script: &str, is_same: bool) -> bool {
+pub(crate) fn names(words: &[String], script: &str, is_same: bool) -> bool {
     // A runner such as `concurrently` takes whole commands, each as one word.
     let commands = words.iter().filter(|word| word.contains(' '));
     if commands

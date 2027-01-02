@@ -1,5 +1,9 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
+## New in 0.1.48
+
+- **Old tools go:** `pin move` takes out, in a second commit, linters and formatters that nothing in the repository starts, with their scripts, packages and lock entries, and Fallow or Dart Decimate settings that state nothing and that nothing starts. That exact commit owes no plan, and the reader still reads it.
+
 ## New in 0.1.47
 
 - **GitLab login token:** `decide` and `merge` on GitLab send the token as a Bearer token, so the login token of glab works as well as a personal, project or group token.

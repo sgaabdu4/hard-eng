@@ -33,7 +33,7 @@ pub(crate) fn is_settings(path: &str) -> bool {
         .is_some_and(|name| NAMES.contains(&name))
 }
 
-fn parsed(text: &[u8]) -> Option<Value> {
+pub(crate) fn parsed(text: &[u8]) -> Option<Value> {
     let text = std::str::from_utf8(text).ok()?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.trim_start().starts_with(['{', '/']) {

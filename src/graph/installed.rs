@@ -46,8 +46,11 @@ pub(super) fn lock(root: &Path) -> Option<Lock> {
         let is_unknown = is_there("bun.lockb") || is_there("node_modules");
         return (!is_unknown).then(Lock::default);
     }
-    let text = crate::git::project_text(root, "bun.lock")?;
-    let lock = crate::plain::object(&text).ok()?;
+    of_text(&crate::git::project_text(root, "bun.lock")?)
+}
+
+pub(super) fn of_text(text: &str) -> Option<Lock> {
+    let lock = crate::plain::object(text).ok()?;
     if !matches!(lock.get("lockfileVersion")?.as_u64()?, 1..=3) {
         return None;
     }

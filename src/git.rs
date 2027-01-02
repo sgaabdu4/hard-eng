@@ -4417,6 +4417,55 @@ pub(crate) fn text_lines_with(
         .collect()
 }
 
+/// Each line of a text file at `rev` that holds one of these words as a whole word, in any letter case: the plain
+/// path of its file from the top, and the line.
+pub(crate) fn word_lines(
+    top: &Path,
+    rev: &str,
+    words: &[&str],
+) -> Result<Vec<(String, u64, String)>, GitError> {
+    let mut args = vec![
+        "grep",
+        "-z",
+        "-I",
+        "-i",
+        "-w",
+        "-F",
+        "-n",
+        "--full-name",
+        "--no-color",
+        "--no-column",
+    ];
+    args.extend(words.iter().flat_map(|word| ["-e", word]));
+    args.extend([rev, "--"]);
+    let output = git_output(top, &args, None)?;
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(Vec::new());
+    }
+    let from = format!("{rev}:");
+    let out = succeeded(&args, output)?;
+    let lines = out
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty());
+    lines
+        .map(|line| {
+            let mut parts = line.splitn(3, |byte| *byte == 0);
+            let name = parts
+                .next()
+                .and_then(|name| name.strip_prefix(from.as_bytes()));
+            let number = parts
+                .next()
+                .and_then(|number| std::str::from_utf8(number).ok()?.parse().ok());
+            let (Some(name), Some(number), Some(text)) = (name, number, parts.next()) else {
+                return Err(GitError("git grep printed a line of another form".into()));
+            };
+            let text = std::str::from_utf8(text)
+                .map_or_else(|_| text.escape_ascii().to_string(), str::to_owned);
+            Ok((plain_path(name), number, text))
+        })
+        .collect()
+}
+
 /// Each commit after `from` up to `to` with each file under `root` that fits `pattern` and that it changes. A merge
 /// commit and a name that Git has to quote are left out.
 pub(crate) fn touched(
