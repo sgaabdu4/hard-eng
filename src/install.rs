@@ -62,9 +62,19 @@ pub(crate) fn text_of(name: &str, existing: Option<&str>, pinned: Option<&Path>)
     made(name, existing, from_top.as_deref()).ok().flatten()
 }
 
-/// The style is an extra, so a link or a file at its folder leaves it out.
+/// Install never writes through a link, so a link at the folder of the style or of the Codex rules leaves that file
+/// out. The style is an extra, so a file at its folder leaves it out too.
 fn is_left_for_folder(root: &Path, name: &str) -> bool {
     name == STARTERS[0].0 && refuse_no_folder(root, ".claude/output-styles").is_err()
+        || name == codex_rules::FILE && is_beyond_link(root, name)
+}
+
+/// Whether a folder above `name` in the project is a link. Git refuses a question about such a path.
+fn is_beyond_link(root: &Path, name: &str) -> bool {
+    let folders = Path::new(name).ancestors().skip(1);
+    folders
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .any(|folder| fs::symlink_metadata(root.join(folder)).is_ok_and(|found| found.is_symlink()))
 }
 
 /// The files for agents that install would write in another way: a hook or a rule is out, or a setting switches them off.
@@ -276,8 +286,11 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
             ),
         ));
     }
-    for folder in [".claude", ".codex", ".codex/rules", ".agents"] {
+    for folder in [".claude", ".codex", ".agents"] {
         refuse_no_folder(root, folder)?;
+    }
+    if !is_beyond_link(root, codex_rules::FILE) {
+        refuse_no_folder(root, ".codex/rules")?;
     }
     for (name, pointer) in CLAUDE_POINTERS {
         claude_pointer(root, name, pointer)?;
