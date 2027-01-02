@@ -676,8 +676,9 @@ fn a_clean_first_reply_names_no_line_that_the_change_did_not_take_out() -> Teste
     let key = lab.whole_key("main")?;
     let clean = |at: &str| with_key(&key, &format!("{{\"findings\":[],\"checked\":[\"{at}\"]}}"));
     for never in ["gone.txt:999", "gone.txt:3", "kept.txt:1", "kept.txt:3"] {
-        lab.hand_in("main", &clean(never))?
-            .refuses("which is no changed line");
+        lab.hand_in("main", &clean(never))?.refuses(
+            "which is no changed line; a line taken out counts by its number before the change",
+        );
     }
     lab.hand_in("main", &clean("kept.txt:2"))?.is(0, "clean");
     // A file with no text lines to compare, or only other line ends, is walked at any line, as before.
