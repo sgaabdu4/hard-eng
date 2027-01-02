@@ -20,6 +20,7 @@ use crate::{
     cli, forms, hook, owed, pin, plain, plan_owed, project, secrets, settled_review, signed,
     stored_proof, version_only,
 };
+pub(crate) use stack::refused_here as stack_refused_here;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
