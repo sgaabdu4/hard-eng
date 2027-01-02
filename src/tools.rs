@@ -728,7 +728,7 @@ pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError>
     let text = bunx_text(named);
     // Who can write into the folder of the tool can swap the folder below it.
     let above = fs::symlink_metadata(tool).map_err(io_error)?;
-    if !is_own(&above) {
+    if !is_own_or_root(&above) {
         return Err(ToolsError::BunxFolder(crate::git::shown(tool)));
     }
     if is_open_to_others(&above) {
@@ -737,7 +737,7 @@ pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError>
     match fs::symlink_metadata(&folder) {
         Ok(found) if !found.is_dir() => fs::remove_file(&folder).map_err(io_error)?,
         // Its owner can fill it again at any time.
-        Ok(found) if !is_own(&found) => fs::remove_dir_all(&folder).map_err(io_error)?,
+        Ok(found) if !is_own_or_root(&found) => fs::remove_dir_all(&folder).map_err(io_error)?,
         _ => {}
     }
     fs::create_dir_all(&folder).map_err(io_error)?;
@@ -773,13 +773,14 @@ pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError>
 fn is_bunx(script: &Path, text: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
     fs::symlink_metadata(script).is_ok_and(|found| {
-        found.is_file() && is_own(&found) && found.permissions().mode() & 0o7777 == 0o755
+        found.is_file() && is_own_or_root(&found) && found.permissions().mode() & 0o7777 == 0o755
     }) && fs::read(script).is_ok_and(|held| held == text.as_bytes())
 }
 
-fn is_own(found: &fs::Metadata) -> bool {
+/// If the account that runs or root owns it. Root can change anything anyway, and a store built into an image is its own.
+fn is_own_or_root(found: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    found.uid() == nix::unistd::geteuid().as_raw()
+    found.uid() == 0 || found.uid() == nix::unistd::geteuid().as_raw()
 }
 
 /// Takes the right to write from the group and the others, and leaves the other bits.
@@ -813,7 +814,7 @@ fn tell_left_out(error: &ToolsError) {
 /// version when it holds anything but the script as it is written here, or cannot be read.
 fn unsafe_folder(version: &Path) -> Option<PathBuf> {
     let (tool, named) = (version.parent()?, version.file_name()?.to_str()?);
-    let is_kept = |found: &fs::Metadata| is_own(found) && !is_open_to_others(found);
+    let is_kept = |found: &fs::Metadata| is_own_or_root(found) && !is_open_to_others(found);
     if !fs::symlink_metadata(tool).is_ok_and(|found| is_kept(&found)) {
         return Some(tool.to_owned());
     }
@@ -1324,4 +1325,19 @@ pub fn install_all(
         .filter(|(_, tool)| !tool.by_name)
         .map(|(name, _)| (name.clone(), install(lock, name, platform, data, fetch)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_own_or_root;
+    use std::fs;
+
+    #[test]
+    fn what_root_or_the_running_account_owns_is_taken() -> std::io::Result<()> {
+        let own = std::env::current_exe()?;
+        for path in [std::path::Path::new("/"), &own] {
+            assert!(is_own_or_root(&fs::symlink_metadata(path)?));
+        }
+        Ok(())
+    }
 }
