@@ -130,6 +130,20 @@ fn a_part_built_again_or_beside_the_tiers_is_named_and_an_old_one_or_a_re_export
         "{}",
         ran.said
     );
+
+    let repo = self::repo("design-twins-moved-out")?;
+    let steps = format!("{PARTS}/feature/Steps.tsx");
+    let tiered = format!("{PARTS}/organisms/Steps.tsx");
+    let fresh = format!("{PARTS}/feature/Fresh.tsx");
+    git(&repo.root, &["mv", &steps, &tiered])?;
+    put(&repo, &fresh, &part("Fresh", "em"))?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        own(ran.found()),
+        [format!("{fresh} part-outside-tiers")],
+        "{}",
+        ran.said
+    );
     Ok(())
 }
 

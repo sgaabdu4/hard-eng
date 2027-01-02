@@ -220,13 +220,6 @@ impl<'f> Parts<'f> {
             .get(&(part.app.to_owned(), name.to_owned()))
             .map_or(&[], Vec::as_slice)
     }
-
-    fn beside(&self, parent: &str) -> impl Iterator<Item = (&Key<'f>, &Part<'f>)> {
-        let parent = parent.to_owned();
-        self.all
-            .iter()
-            .filter(move |(_, part)| matches!(part.place, Place::Beside(one, _) if one == parent))
-    }
 }
 
 /// Each file read and parsed once: whether it is more than a re-export, and the pieces of each part.
@@ -344,9 +337,7 @@ fn base_texts(
         let named = before.named.get(&(part.app.to_owned(), key.1.clone()));
         let named = named.into_iter().flatten();
         let mut read: Vec<&Part<'_>> = named.filter_map(|key| before.all.get(key)).collect();
-        if let Place::Beside(parent, _) = part.place {
-            read.extend(before.beside(parent).map(|(_, part)| part));
-        }
+        read.extend(before.all.get(key));
         counted.extend(read.into_iter().flat_map(|part| part.files.iter().copied()));
     }
     let changed: Vec<String> = seen
@@ -411,7 +402,6 @@ pub(crate) fn judge(
             .filter(|key| parts.all.get(*key).is_some_and(|part| texts.is_real(part)))
             .count()
     };
-    let mut grown: BTreeMap<&str, bool> = BTreeMap::new();
     let mut all = Vec::new();
     for key in &suspects {
         let Some(part) = now.all.get(key) else {
@@ -464,18 +454,6 @@ pub(crate) fn judge(
                     "this part is nearly a copy of {original}. Next step: give {original} what is missing and use it"
                 ),
             ));
-        }
-        let grew = *grown.entry(parent).or_insert_with(|| {
-            let count = |parts: &Parts<'_>, texts: &Texts<'_>| {
-                parts
-                    .beside(parent)
-                    .filter(|(_, part)| texts.is_real(part))
-                    .count()
-            };
-            count(&now, &texts) > count(&before, &then)
-        });
-        if !grew {
-            continue;
         }
         let tiers: Vec<&str> = now
             .parents
