@@ -9,7 +9,7 @@ use crate::jobs;
 use crate::look;
 use crate::model_calls;
 use crate::plan_owed;
-use crate::review_run::{Stored, declined, is_documents_since, stored};
+use crate::review_run::{Stored, declined, is_documents_since, stored, stored_seen};
 use crate::service::{Owed, Step};
 use crate::small_change::{parts, small};
 use crate::stored_proof::{self, Fault};
@@ -54,13 +54,13 @@ pub(crate) fn settle(
         return Ok(settled);
     };
     let edits = git::edits_between(root, &start, head)?;
-    let found = stored(root, &start, head).map_err(CheckError)?;
+    let (found, seen) = stored_seen(root, &start, head).map_err(CheckError)?;
     settled.is_read = found == Stored::Clean;
     match place.standing(&start, &found, &edits)? {
         Some(review) => settled.review = format!("Review: {review}."),
         None => settled.unsettled.extend(place.refusal(found)?),
     }
-    let points = declined(root, &start, head).map_err(CheckError)?;
+    let points = declined(root, &seen).map_err(CheckError)?;
     if !points.is_empty() {
         settled.declined = format!(
             " Declined must-fix points, for you to judge: {}.",

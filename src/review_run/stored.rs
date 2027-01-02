@@ -5,7 +5,7 @@ use super::{
 use crate::git::{self, GitError, ObjectGit, TreeJoin};
 use crate::small_change::{is_documents, parts};
 use crate::tools::sha256_hex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -182,19 +182,51 @@ fn landed(root: &Path, start: &str, head: &str) -> Result<Option<String>, GitErr
 
 /// A round counts for the diff that starts at `start` and ends in the tree of `head`. A clean one also counts when it holds there.
 pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, String> {
+    stored_seen(root, start, head).map(|(found, _)| found)
+}
+
+/// What `stored` read on its way, so that no later search reads it again.
+#[derive(Default)]
+pub(crate) struct Seen {
+    records: Vec<Record>,
+    tree: String,
+    own: BTreeSet<String>,
+    /// The rounds of other diffs that settle the head.
+    settling: Vec<Life>,
+}
+
+pub(crate) fn stored_seen(root: &Path, start: &str, head: &str) -> Result<(Stored, Seen), String> {
     let records = match records(root).map_err(|Refusal(why)| why)? {
         Ok(records) => records,
-        Err(damaged) => return Ok(Stored::Unreadable(damaged)),
+        Err(damaged) => return Ok((Stored::Unreadable(damaged), Seen::default())),
     };
     let fault = |error: git::GitError| error.0;
     let tree = git::tree_of(root, head).map_err(fault)?;
     let own = git::commits_outside(root, start, &[head]).map_err(fault)?;
+    let mut seen = Seen {
+        records,
+        tree,
+        own,
+        settling: Vec::new(),
+    };
+    let found = judged(root, start, head, &mut seen)?;
+    Ok((found, seen))
+}
+
+fn judged(root: &Path, start: &str, head: &str, seen: &mut Seen) -> Result<Stored, String> {
+    let Seen {
+        records,
+        tree,
+        own,
+        settling,
+    } = seen;
+    let fault = |error: git::GitError| error.0;
     let stands_here = |branch: &str| {
         git::resolve(root, &format!("refs/heads/{branch}")).is_ok_and(|tip| tip == head)
     };
     let (mut clean, mut open, mut outdated) = (false, None, None::<(&String, &Round, usize)>);
     let (mut read_before, mut is_own_open) = (Vec::new(), false);
-    for Record { branch, lives, .. } in &records {
+    for Record { branch, lives, .. } in records.iter() {
         for (place, life) in lives.iter().enumerate() {
             let Some(round) = life.rounds.last() else {
                 continue;
@@ -205,7 +237,7 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
                 ..
             } = round;
             let is_same = from == start
-                && (read == head || git::tree_of(root, read).is_ok_and(|read| read == tree));
+                && (read == head || git::tree_of(root, read).is_ok_and(|read| read == *tree));
             if is_same {
                 match open_points(life)? {
                     0 => clean = true,
@@ -224,7 +256,7 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
                 }
                 let points = open_points(life)?;
                 if points == 0 && from == start {
-                    read_before.push((branch, round, points));
+                    read_before.push(((branch, round, points), life));
                 }
                 if !is_own {
                     continue;
@@ -240,9 +272,10 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
     }
     // Such a round holds for the head, so no open point of another branch on an older commit hides it.
     if !clean && open.is_none() && !is_own_open {
-        for found in read_before {
+        for (found, life) in read_before {
             if is_documents_since(root, &found.1.head, head).map_err(fault)? {
                 outdated = Some(found);
+                settling.push(life.clone());
                 break;
             }
         }
@@ -250,10 +283,13 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
     if !clean
         && open.is_none()
         && outdated.is_none_or(|(.., points)| points == 0)
-        && let Some(held) = held(root, &records, start, &tree)?.pop()
+        && let Some(held) = held(root, records, start, tree)?.pop()
     {
         return Ok(match held.points {
-            0 => Stored::Clean,
+            0 => {
+                settling.push(held.life);
+                Stored::Clean
+            }
             points => Stored::Open {
                 branch: held.branch,
                 points,
@@ -267,15 +303,12 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
     {
         return Ok(Stored::Landed(branch));
     }
-    if !clean
-        && open.is_none()
-        && !is_own_open
-        && outdated.is_none_or(|(.., points)| points == 0)
-        && reached(root, &records, start, head)
-            .map_err(fault)?
-            .is_whole()
-    {
-        return Ok(Stored::Clean);
+    if !clean && open.is_none() && !is_own_open && outdated.is_none_or(|(.., points)| points == 0) {
+        let reached = reached(root, records, start, head).map_err(fault)?;
+        if reached.is_whole() {
+            settling.extend(reached.lives());
+            return Ok(Stored::Clean);
+        }
     }
     Ok(match (clean, open, outdated) {
         (true, ..) => Stored::Clean,
@@ -379,11 +412,7 @@ pub(super) fn records(root: &Path) -> Result<Result<Vec<Record>, Vec<PathBuf>>, 
 }
 
 /// Each must-fix point of this change that a reason settled and no repair, for the person who merges.
-pub(crate) fn declined(root: &Path, start: &str, head: &str) -> Result<Vec<String>, String> {
-    let why = |Refusal(why)| why;
-    let Ok(records) = records(root).map_err(why)? else {
-        return Ok(Vec::new());
-    };
+pub(crate) fn declined(root: &Path, seen: &Seen) -> Result<Vec<String>, String> {
     let declined = |life: &Life| -> Vec<String> {
         let declines = life.history.declines().into_iter();
         declines
@@ -397,31 +426,27 @@ pub(crate) fn declined(root: &Path, start: &str, head: &str) -> Result<Vec<Strin
             })
             .collect()
     };
-    let lives = records.iter().flat_map(|record| &record.lives);
-    let mut lives: Vec<Life> = lives
-        .filter(|life| !declined(life).is_empty())
-        .cloned()
+    let lives = seen.records.iter().flat_map(|record| &record.lives);
+    let lives: Vec<&Life> = lives.filter(|life| !declined(life).is_empty()).collect();
+    // A round of another commit with the same files counts too. One start of Git names all their trees.
+    let heads = lives.iter().flat_map(|life| &life.rounds);
+    let others: BTreeSet<&str> = heads
+        .map(|round| round.head.as_str())
+        .filter(|head| !seen.own.contains(*head))
         .collect();
-    // Most changes have none, and the search below starts Git.
-    if lives.is_empty() {
-        return Ok(Vec::new());
-    }
-    let fault = |error: git::GitError| error.0;
-    let tree = git::tree_of(root, head).map_err(fault)?;
-    let own = git::commits_outside(root, start, &[head]).map_err(fault)?;
-    lives.retain(|life| {
-        life.rounds.iter().any(|round| {
-            let read = || git::tree_of(root, &round.head).is_ok_and(|read| read == tree);
-            own.contains(&round.head) || read()
-        })
+    let others = Vec::from_iter(others);
+    let trees = git::trees_named(root, &others).map_err(|error| error.0)?;
+    let same: BTreeSet<&str> = others
+        .into_iter()
+        .zip(trees)
+        .filter_map(|(head, tree)| (tree.as_ref() == Some(&seen.tree)).then_some(head))
+        .collect();
+    let mine = lives.into_iter().filter(|life| {
+        life.rounds
+            .iter()
+            .any(|round| seen.own.contains(&round.head) || same.contains(round.head.as_str()))
     });
-    lives.extend(match elsewhere_at(root, start, head).map_err(why)? {
-        Elsewhere::Clean(held) => vec![held.life],
-        Elsewhere::Documents(life, _) => vec![life],
-        Elsewhere::Parts(lives) => lives,
-        _ => Vec::new(),
-    });
-    let mut told: Vec<String> = lives.iter().flat_map(declined).collect();
+    let mut told: Vec<String> = mine.chain(&seen.settling).flat_map(declined).collect();
     told.sort();
     told.dedup();
     Ok(told)

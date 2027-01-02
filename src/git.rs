@@ -2845,16 +2845,25 @@ pub(crate) fn unreached<'c>(
 
 /// The commit that each name stands for, from one start of Git.
 pub(crate) fn commits_named(root: &Path, names: &[&str]) -> Result<Vec<Option<String>>, GitError> {
+    objects_named(root, names, "commit")
+}
+
+/// The tree of each name, from one start of Git.
+pub(crate) fn trees_named(root: &Path, names: &[&str]) -> Result<Vec<Option<String>>, GitError> {
+    objects_named(root, names, "tree")
+}
+
+fn objects_named(root: &Path, names: &[&str], kind: &str) -> Result<Vec<Option<String>>, GitError> {
     if names.is_empty() {
         return Ok(Vec::new());
     }
     let args = ["cat-file", "--batch-check=%(objectname)"];
     let asked: String = names
         .iter()
-        .map(|name| format!("{name}^{{commit}}\n"))
+        .map(|name| format!("{name}^{{{kind}}}\n"))
         .collect();
     let out = succeeded(&args, fed(root, &args, asked)?)?;
-    // For a name of no commit Git writes the name and a word.
+    // For a name of no such object Git writes the name and a word.
     let found = utf8(&out)?.lines();
     Ok(found
         .map(|line| (!line.contains(' ')).then(|| line.to_owned()))

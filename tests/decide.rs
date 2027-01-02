@@ -3,6 +3,7 @@ mod bump;
 mod decide_checks;
 mod fake_host;
 mod isolated;
+mod program_file;
 mod reviewed;
 mod scratch;
 mod ws;
@@ -10,6 +11,7 @@ mod ws;
 use bump::bump;
 use fake_host::{Fake, Reply, serve};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+use program_file::program_file;
 use reviewed::reviewed;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -4001,5 +4003,62 @@ fn a_job_slower_than_the_limit_of_the_project_stops_the_merge() -> Result<(), Bo
         })
     })?;
     timed(&beside, Some(SLOW))?.line("ci-too-slow: ")?;
+    Ok(())
+}
+
+#[test]
+fn old_declined_points_are_not_searched_for_a_second_time() -> Result<(), Box<dyn Error>> {
+    let case = unread("decide-declined-once")?;
+    let root = &case.repo.root;
+    let base = case.repo.base.clone();
+    let mut old = Vec::new();
+    for name in ["one", "two", "three"] {
+        git(root, &["checkout", "-q", "--detach", &base])?;
+        let file = format!("packages/shared/src/{name}.ts");
+        fs::write(root.join(&file), "export const old = 1;\n")?;
+        git(root, &["add", &file])?;
+        git(root, &["commit", "-q", "-m", name])?;
+        let head = git(root, &["rev-parse", "HEAD"])?;
+        let finding = MUST_FIX.replace("packages/shared/src/more.ts", &file);
+        git(root, &["checkout", "-q", "--detach", &base])?;
+        reviewed(program()?, root, &base, &head, &finding)?;
+        git(root, &["checkout", "-q", &format!("reviewed-{head}")])?;
+        let out = program()?
+            .args(["review", "--base", &base])
+            .args(["--decline", "1", "--reason", "Old work."])
+            .current_dir(root)
+            .output()?;
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        old.push(head);
+    }
+    git(root, &["checkout", "-q", "--detach", &base])?;
+    case.review("[]")?;
+    let folder = root.parent().ok_or("no parent")?.join("counted");
+    fs::create_dir_all(&folder)?;
+    let log = folder.join("starts");
+    let found = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()?;
+    let wrapper = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        hard_eng::git::shown(&log),
+        text(&found.stdout).trim()
+    );
+    program_file(&folder.join("git"), &wrapper)?;
+    let path = format!(
+        "{}:{}",
+        hard_eng::git::shown(&folder),
+        std::env::var("PATH")?
+    );
+    let answer = ask_env(&case, &start(standard(&case)?)?, &[], &[("PATH", &path)])?;
+    answer.allows("Review: the stored review");
+    assert!(!answer.out.contains("Old work."), "{}", answer.out);
+    let starts = fs::read_to_string(log)?;
+    for head in old {
+        let asked = format!("{head}^{{tree}}");
+        let count = starts.lines().filter(|line| line.ends_with(&asked)).count();
+        assert_eq!(count, 1, "{starts}");
+    }
+    assert!(!starts.contains(" merge-tree "), "{starts}");
     Ok(())
 }
