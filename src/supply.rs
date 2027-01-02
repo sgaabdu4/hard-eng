@@ -690,7 +690,7 @@ impl SecretScanner {
         }
     }
 
-    /// Searches the whole Git history for keys that no file of `now` holds and no one revoked.
+    /// Searches the Git history of the project folder for keys that no file of `now` holds and no one revoked.
     pub(crate) fn history(
         &self,
         root: &Path,

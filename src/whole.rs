@@ -121,7 +121,7 @@ fn judge(options: &Options, has_history: bool) -> Result<Summary, CheckError> {
     // After the set, because a secret is never old.
     let mut unsearched = None;
     if has_history {
-        match history(&root, &ledger).unwrap_or_else(|error| Err(error.to_string())) {
+        match history(&root, &listed).unwrap_or_else(|error| Err(error.to_string())) {
             Ok(Outcome::Findings { locations, .. }) => seen.in_history(&locations),
             Ok(Outcome::Pass) => {}
             Ok(Outcome::Invalid(why)) | Err(why) => unsearched = Some(why),
@@ -150,18 +150,9 @@ fn judge(options: &Options, has_history: bool) -> Result<Summary, CheckError> {
     Ok(summary)
 }
 
-fn history(root: &Path, ledger: &RunLedger) -> Result<Result<Outcome, String>, CheckError> {
-    let now: Vec<String> = ledger
-        .outcomes
-        .iter()
-        .filter(|(job, _)| *job == jobs::SECRETS)
-        .filter_map(|(_, outcome)| match outcome {
-            Outcome::Findings { locations, .. } => Some(locations),
-            _ => None,
-        })
-        .flatten()
-        .map(|place| place.file.clone())
-        .collect();
+fn history(root: &Path, listed: &BTreeSet<String>) -> Result<Result<Outcome, String>, CheckError> {
+    // Each file can hold a key, also one in which the scan of the files found nothing.
+    let now: Vec<String> = listed.iter().cloned().collect();
     let revoked = match Settings::optional(root) {
         Ok(project) => project.map(|project| project.revoked_keys),
         Err(error) => return Ok(Err(error.to_string())),

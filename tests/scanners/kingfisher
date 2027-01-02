@@ -41,7 +41,7 @@ for arg in "$@"; do
     ./*) set -- "$@" "$arg" ;;
     esac
 done
-places=$(grep -arn -e PLANTED- "$@" | LC_ALL=C awk -F: 'match($0, /^[^:]*:[0-9]+:/) {
+places=$(grep -arn -e PLANTED- "$@" | grep -v filtered-from-files | LC_ALL=C awk -F: 'match($0, /^[^:]*:[0-9]+:/) {
     line = substr($0, RLENGTH + 1)
     if (match(line, /PLANTED-[A-Za-z0-9-]*/)) {
         # The real one counts UTF-16 units: one for each character, two for one of four bytes.
