@@ -4,7 +4,7 @@
 use crate::git::{self, Change};
 use crate::recordings::{Finding, Found};
 use crate::schema_step;
-use crate::work::{CheckError, base_name, has_modules_folder, is_yaml};
+use crate::work::{base_name, has_modules_folder, is_yaml};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -97,14 +97,14 @@ fn versions<'t>(path: &str, text: &'t str) -> Vec<(u32, &'t str)> {
     all
 }
 
-/// The versions that the base holds, in whatever file.
-fn before(root: &Path, base: &str) -> Result<BTreeSet<String>, CheckError> {
-    let failed = |error: git::GitError| CheckError(error.0);
+/// The versions that the base holds, in whatever file, from two starts of Git.
+fn before(root: &Path, base: &str) -> Result<BTreeSet<String>, git::GitError> {
     let mut all = BTreeSet::new();
-    let paths = git::files_at(root, base, ".").map_err(failed)?;
-    for path in paths.iter().filter(|path| is_read(path)) {
-        let bytes = git::file_at(root, base, path).map_err(failed)?;
-        let text = String::from_utf8(bytes.unwrap_or_default()).unwrap_or_default();
+    let mut ids = git::blob_ids(root, base)?;
+    ids.retain(|path, _| is_read(path));
+    let asked: Vec<&str> = ids.values().map(String::as_str).collect();
+    for (path, bytes) in ids.keys().zip(git::blobs(root, &asked)?) {
+        let text = String::from_utf8(bytes).unwrap_or_default();
         all.extend(
             versions(path, &text)
                 .into_iter()
@@ -115,14 +115,18 @@ fn before(root: &Path, base: &str) -> Result<BTreeSet<String>, CheckError> {
 }
 
 /// Without a config file the tool pushes nothing. One that names no database loses them all.
-fn has_config(root: &Path) -> bool {
-    let files = git::tree_files(root, ".").unwrap_or_default();
-    files
-        .iter()
-        .any(|path| schema_step::is_config(base_name(path)))
+fn has_config(listed: &BTreeSet<String>) -> bool {
+    let is_config = |path: &String| schema_step::is_config(base_name(path));
+    let mut own = listed.iter().filter(|path| !has_modules_folder(path));
+    own.any(is_config)
 }
 
-pub(crate) fn judge(root: &Path, base: &str, changes: &[Change]) -> Result<Found, CheckError> {
+pub(crate) fn judge(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+    listed: &BTreeSet<String>,
+) -> Found {
     let mut found = Found::default();
     let left = changes.iter().filter(|change| !change.deleted);
     for path in left
@@ -141,15 +145,18 @@ pub(crate) fn judge(root: &Path, base: &str, changes: &[Change]) -> Result<Found
             });
         }
     }
-    if found.findings.is_empty() || !has_config(root) {
-        return Ok(Found::default());
+    if found.findings.is_empty() || !has_config(listed) {
+        return Found::default();
     }
-    let held = before(root, base)?;
+    // With a base that cannot be read it is not sure that a version is new.
+    let Ok(held) = before(root, base) else {
+        return Found::default();
+    };
     let all = found.findings.len();
     found.findings.retain(|one| {
         let version = one.message.split(' ').nth(1).unwrap_or_default();
         !held.contains(bare(version))
     });
     found.old = all - found.findings.len();
-    Ok(found)
+    found
 }
