@@ -39,6 +39,7 @@ fn a_path_with_a_word_for_rights_payments_or_data_is_delicate() {
 fn a_path_with_a_word_that_only_looks_like_one_is_not() {
     for path in [
         "src/display.ts",
+        "src/authors/list.ts",
         "src/payload.ts",
         "src/controller.ts",
         "src/ordering.ts",

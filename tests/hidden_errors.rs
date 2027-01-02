@@ -166,12 +166,39 @@ fn asks_nothing(name: &str, files: &[(&str, &str)]) -> Tested {
     assert!(!brief.text.contains("tell this failure"));
     let plain = format!("{BEFORE}Changed files:\n");
     // A line about a session has the question of rights, which is another one.
-    let is_of_rights = brief.text.contains("Lines of this change touch sign-in");
+    let is_of_rights = files.iter().any(|(_, text)| text.contains("session"))
+        && brief.text.contains("Lines of this change touch sign-in");
     assert!(
         brief.text.contains(&plain) || is_of_rights,
         "{}",
         brief.text
     );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_names_an_author_gets_no_rights_question() -> Tested {
+    let asked = "Lines of this change touch sign-in";
+    let lab = Lab::new("hidden-author", &[])?;
+    let names = "export const author = \"Ann\";\nexport const authority = authors[0];\n";
+    lab.commit(&[("src/book.ts", names)])?;
+    let brief = lab.brief()?;
+    assert!(!brief.text.contains(asked), "{}", brief.text);
+    for (at, line) in [
+        "export const a = authorize(user);\n",
+        "export const b = req.headers.authorization;\n",
+        "export const c = useAuth();\n",
+        "export const d = oauthClient;\n",
+        "export const e = unauthorized();\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let lab = Lab::new(&format!("hidden-author-{at}"), &[])?;
+        lab.commit(&[("src/book.ts", line)])?;
+        let brief = lab.brief()?;
+        assert!(brief.text.contains(asked), "{line}: {}", brief.text);
+    }
     Ok(())
 }
 

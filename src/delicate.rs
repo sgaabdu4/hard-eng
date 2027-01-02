@@ -23,10 +23,28 @@ pub(crate) fn holds_rights(words: &[String]) -> bool {
 
 fn holds(words: &[String], stems: &str, whole: &str) -> bool {
     let joined = words.concat();
-    stems.split_whitespace().any(|stem| joined.contains(stem))
+    let holds_stem = |stem: &str| match stem {
+        "auth" => words.iter().any(|word| says_auth(word)),
+        _ => joined.contains(stem),
+    };
+    stems.split_whitespace().any(holds_stem)
         || words
             .iter()
             .any(|word| whole.split_whitespace().any(|one| one == word))
+}
+
+/// Whether the word starts with a form of auth. An author and an authority give no right.
+fn says_auth(word: &str) -> bool {
+    let is_form = |rest: &str| {
+        rest.starts_with("auth")
+            && (!rest.starts_with("author")
+                || rest.starts_with("authoriz")
+                || rest.starts_with("authoris"))
+    };
+    ["", "o", "un", "re", "next", "basic"]
+        .iter()
+        .filter_map(|before| word.strip_prefix(before))
+        .any(is_form)
 }
 
 /// The lower-case words of a name, cut at signs, at digits, and where a capital starts a word.
