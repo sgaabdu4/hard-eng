@@ -1335,99 +1335,79 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
         .and_then(|rest| rest.split(')').next())
         .ok_or_else(|| ran.err.clone())?
         .to_owned();
-    let commit_of = |name: &str| -> Result<String, Box<dyn std::error::Error>> {
+    let commit_of = |name: &str| -> Result<String, Box<dyn Error>> {
         let out = hard_eng::work::tool_command(Path::new("git"), &root)
             .args(["rev-parse", "--short=9", name])
             .output()?;
         Ok(String::from_utf8(out.stdout)?.trim().to_owned())
     };
     let (tag, judged) = (commit_of("hard-eng-0.1.0")?, commit_of("HEAD")?);
-    let exact = format!("exact: EXACT PASS: {judged} against {tag} (69 cases)\n");
+    let judge = |n: &str, o: &str| format!("exact: EXACT PASS: {n} against {o} (69 cases)\n");
+    let exact = judge(&judged, &tag);
     let not_here = "does not judge this code against hard-eng-0.1.0";
     let shadow = "shadow: SAME walker 1.0 -> 2.0: 134 calls, same findings, CPU 864 s -> 407 s\n";
-    for (text, why) in [
+    let col = |middle: &str| format!("code {code}\n{middle}{pass}");
+    let no_shadow = "no line shadow: SAME walker 1.0 -> 2.0";
+    for (middle, why) in [
+        (shadow.to_owned(), "no line exact: EXACT PASS"),
+        (exact.clone(), no_shadow),
         (
-            format!("code {code}\n{shadow}{pass}"),
-            "no line exact: EXACT PASS",
+            format!("{exact}shadow: SAME walker 0.9 -> 2.0\n"),
+            no_shadow,
+        ),
+        (judge(&judged, &judged) + shadow, not_here),
+        (judge(&tag, &tag) + shadow, not_here),
+        (judge("b", "a") + shadow, not_here),
+        (
+            format!("{exact}shadow: SAME walker 1x0 -> 2.0\n"),
+            no_shadow,
         ),
         (
-            format!("code {code}\n{exact}{pass}"),
-            "no line shadow: SAME walker 1.0 -> 2.0",
-        ),
-        (
-            format!("code {code}\n{exact}shadow: SAME walker 0.9 -> 2.0\n{pass}"),
-            "no line shadow: SAME walker 1.0 -> 2.0",
-        ),
-        (
-            format!(
-                "code {code}\nexact: EXACT PASS: {judged} against {judged} (69 cases)\n{shadow}{pass}"
-            ),
-            not_here,
-        ),
-        (
-            format!(
-                "code {code}\nexact: EXACT PASS: {tag} against {tag} (69 cases)\n{shadow}{pass}"
-            ),
-            not_here,
-        ),
-        (
-            format!("code {code}\nexact: EXACT PASS: b against a (69 cases)\n{shadow}{pass}"),
-            not_here,
-        ),
-        (
-            format!("code {code}\n{exact}shadow: SAME walker 1x0 -> 2.0\n{pass}"),
-            "no line shadow: SAME walker 1.0 -> 2.0",
-        ),
-        (
-            format!("code {code}\n{exact}shadow: SAME walker 1.0 -> 2.05\n{pass}"),
-            "no line shadow: SAME walker 1.0 -> 2.0",
+            format!("{exact}shadow: SAME walker 1.0 -> 2.05\n"),
+            no_shadow,
         ),
     ] {
+        let text = col(&middle);
         fs::write(&column, &text)?;
         let ran = world.gate_in(&root, &["lint"], &main)?;
         assert_eq!(ran.code, Some(1), "{text}: {}", ran.err);
         assert!(ran.err.contains(why), "{why}: {}", ran.err);
         assert!(!ran.err.contains("shadow: SAME still"), "{}", ran.err);
     }
-    fs::write(&column, format!("code {code}\n{exact}{shadow}{pass}"))?;
-    let ran = world.gate_in(&root, &["lint"], &main)?;
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let lint = |env: &[(&str, &str)], want: i32, has: &str| -> Tested {
+        let ran = world.gate_in(&root, &["lint"], env)?;
+        assert_eq!(ran.code, Some(want), "{}", ran.err);
+        assert!(ran.err.contains(has), "{has}: {}", ran.err);
+        Ok(())
+    };
+    fs::write(&column, col(&format!("{exact}{shadow}")))?;
+    lint(&main, 0, "")?;
     // A rebase merge leaves the judged commit on no branch: main itself takes the line that its request was judged with.
-    let gone = format!(
-        "code {code}\nexact: EXACT PASS: deadbeef1 against {tag} (69 cases)\n{shadow}{pass}"
-    );
+    let gone = col(&(judge("deadbeef1", &tag) + shadow));
     fs::write(&column, &gone)?;
-    let ran = world.gate_in(&root, &["lint"], &main)?;
-    assert_eq!(ran.code, Some(1), "{}", ran.err);
-    assert!(ran.err.contains(not_here), "{}", ran.err);
+    lint(&main, 1, not_here)?;
     let pushed = [("GITHUB_REF", "refs/heads/main")];
-    let ran = world.gate_in(&root, &["lint"], &pushed)?;
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    lint(&pushed, 0, "")?;
     // Between the merge and the tag, a later request that keeps main's column passes, though its judged commit is gone.
     commit_all(&root, "Column\n")?;
     git_in(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
     fs::write(root.join("README.md"), "# A later change\n")?;
     commit_all(&root, "Readme\n")?;
-    let ran = world.gate_in(&root, &["lint"], &main)?;
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    lint(&main, 0, "")?;
     // Main's column kept with a changed program is still refused: its code line binds it.
     fs::write(root.join("src/more.rs"), "fn more() {}\n")?;
     commit_all(&root, "More\n\nNotes: Walker")?;
-    let ran = world.gate_in(&root, &["lint"], &main)?;
-    assert_eq!(ran.code, Some(1), "{}", ran.err);
-    assert!(ran.err.contains("not measured on this code"), "{}", ran.err);
+    lint(&main, 1, "not measured on this code")?;
     git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
     // A request that brings another column with a judged commit that is not here is still refused.
     fs::write(&column, gone.replace("deadbeef1", "deadbeef2"))?;
-    let ran = world.gate_in(&root, &["lint"], &main)?;
-    assert!(ran.err.contains(not_here), "{}", ran.err);
-    fs::write(&column, &gone)?;
+    lint(&main, 1, not_here)?;
     // The old side is a tag, which no merge rewrites, so main itself still looks at it.
-    let wrong = gone.replace(&format!("against {tag}"), "against 000000000");
-    fs::write(&column, &wrong)?;
-    let ran = world.gate_in(&root, &["lint"], &pushed)?;
-    assert_eq!(ran.code, Some(1), "{}", ran.err);
-    assert!(ran.err.contains(not_here), "{}", ran.err);
+    fs::write(
+        &column,
+        gone.replace(&format!("against {tag}"), "against 000000000"),
+    )?;
+    lint(&pushed, 1, not_here)?;
     // The lock is read as JSON, so another indentation still names the move, and a lock that cannot be read refuses.
     let wide = lock("2.0").replace("\n  ", "\n    ");
     for (text, why) in [
@@ -1437,10 +1417,8 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
         fs::write(root.join("tools.lock.json"), text)?;
         commit_all(&root, "lock\n\nNotes: Walker")?;
         let stand_in = "shadow: SAME tools.lock.json unreadable -> unreadable\n";
-        fs::write(&column, format!("code {code}\n{exact}{stand_in}{pass}"))?;
-        let ran = world.gate_in(&root, &["lint"], &main)?;
-        assert_eq!(ran.code, Some(1), "{text}: {}", ran.err);
-        assert!(ran.err.contains(why), "{why}: {}", ran.err);
+        fs::write(&column, col(&format!("{exact}{stand_in}")))?;
+        lint(&main, 1, why)?;
     }
     Ok(())
 }
@@ -1478,7 +1456,7 @@ fn the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured() -
         );
     }
     let column = root.join("release/column.txt");
-    let commit_of = |name: &str| -> Result<String, Box<dyn std::error::Error>> {
+    let commit_of = |name: &str| -> Result<String, Box<dyn Error>> {
         let out = hard_eng::work::tool_command(Path::new("git"), &root)
             .args(["rev-parse", "--short=9", name])
             .output()?;
