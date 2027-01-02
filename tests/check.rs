@@ -1310,6 +1310,41 @@ fn an_expression_that_can_be_empty_allows_no_skip() -> Result<(), Box<dyn Error>
 }
 
 #[test]
+fn a_guard_that_returns_before_an_else_is_a_quiet_return() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-else-return")?;
+    let forms = [
+        "import { expect, test } from \"@playwright/test\";",
+        "test(\"one line\", async () => {",
+        "  if (!process.env.LOCAL_FAKE) return; else expect(1).toBe(1);",
+        "});",
+        "test(\"blocks\", async () => {",
+        "  if (!process.env.LOCAL_FAKE) {",
+        "    return;",
+        "  } else {",
+        "    expect(1).toBe(1);",
+        "  }",
+        "});",
+        "test(\"checked\", async () => {",
+        "  if (!process.env.LOCAL_FAKE) {",
+        "    expect(process.env.CI).toBeUndefined();",
+        "    return;",
+        "  } else {",
+        "    expect(1).toBe(1);",
+        "  }",
+        "});",
+    ];
+    let spec = repo.root.join("packages/shared/src/else.spec.ts");
+    fs::write(spec, forms.join("\n") + "\n")?;
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr) + &text(&out.stdout);
+    let refused: Vec<usize> = (1..=forms.len())
+        .filter(|line| errors.contains(&format!("else.spec.ts:{line} switch-off")))
+        .collect();
+    assert_eq!(refused, [3, 7], "{errors}");
+    Ok(())
+}
+
+#[test]
 fn only_a_call_on_a_test_function_switches_a_test_off() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-product-words")?;
     let folder = repo.root.join("packages/shared/src");
