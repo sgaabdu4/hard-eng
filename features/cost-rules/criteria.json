@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A change that lets a Worker run its code before every static file, that falls back to production when no site is named, or that points a tsconfig alias at the live settings stops in check, and an old one stays old.",
-  "scope": "Three rules of own-rules: worker-runs-first (wrangler.json, wrangler.jsonc, wrangler.toml outside test and fixture folders), live-by-default (TypeScript, JavaScript, Dart and Python outside tests) and settings-alias-live (tsconfig and jsconfig in a project with environments/production.json and environments/local.json). Other checks stay as they are. Assumed: an unreadable settings file is told as not judged, never passed quietly.",
+  "scope": "Three rules of own-rules: worker-runs-first (wrangler.json, wrangler.jsonc, wrangler.toml outside test and fixture folders), live-by-default (TypeScript, JavaScript, Dart and Python outside tests) and settings-alias-live (tsconfig and jsconfig in a project with environments/production.json and environments/local.json). Other checks stay as they are. Assumed: an unreadable settings file is told as not judged, never passed quietly. Assumed: any negated path in a catch-all run_worker_first list counts as leaving plain files out. Assumed: a wildcard alias such as ../environments/* names no site by itself and passes. Past changes of 5 projects: 103 commits with wrangler changes stop once (a true run_worker_first), about 9,300 commits stop twice for a production fallback, one tsconfig commit stops, and no good change stops.",
   "undo": "Revert the commits of this request. No stored format changes.",
   "flow": [
     "flowchart LR\n  change[Change] --> own[own-rules]\n  own --> pass[All pass]",
@@ -28,11 +28,20 @@
     },
     {
       "id": "worker-old",
-      "text": "A Worker that ran first in the base passes when its file is reformatted, the Worker renamed or its folder moved; a new Worker that runs first stops.",
+      "text": "A Worker that ran first in the same environment of the base passes when its file is reformatted, the Worker renamed or its folder moved; a new Worker or a new environment that runs first stops.",
       "proof": {
         "kind": "test",
         "file": "tests/worker_first.rs",
         "test": "a_worker_that_ran_first_before_passes_when_reformatted_renamed_or_moved"
+      }
+    },
+    {
+      "id": "worker-new-env",
+      "text": "A new environment that runs the Worker first stops though another environment of the Worker already did.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/worker_first.rs",
+        "test": "a_new_environment_that_runs_the_worker_first_stops_though_another_one_already_did"
       }
     },
     {
@@ -63,6 +72,15 @@
       }
     },
     {
+      "id": "live-mode",
+      "text": "A build mode (NODE_ENV, MODE, BABEL_ENV) that falls back to production passes in every form of the rule.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/rules.rs",
+        "test": "a_build_mode_that_falls_back_to_production_passes_in_every_form"
+      }
+    },
+    {
       "id": "live-forms",
       "text": "Each form of the fallback stops and each near case (an environment label, a live status, a comment, a docstring) passes, as the examples of the rule show.",
       "proof": {
@@ -72,11 +90,20 @@
     },
     {
       "id": "alias-live",
-      "text": "A tsconfig alias to environments/production.json stops at its line with its message, one to another environment passes, and one the base had stays old.",
+      "text": "A tsconfig alias to environments/production.json stops at its line with its message, one to another environment passes, and the same alias in the same file of the base stays old.",
       "proof": {
         "kind": "test",
         "file": "tests/settings_alias.rs",
         "test": "an_alias_to_the_live_settings_stops_and_one_to_the_local_settings_passes"
+      }
+    },
+    {
+      "id": "alias-copied",
+      "text": "A new package that copies the live alias of another stops.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/settings_alias.rs",
+        "test": "a_new_package_that_copies_the_live_alias_of_another_stops"
       }
     },
     {
