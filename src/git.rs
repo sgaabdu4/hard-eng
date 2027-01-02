@@ -808,6 +808,28 @@ pub fn first_parents(root: &Path, commit: &str, count: u64) -> Result<Vec<String
     Ok(found)
 }
 
+/// Each commit of the first-parent line of `to` that `from` does not reach, with its tree.
+pub(crate) fn first_parent_trees(
+    root: &Path,
+    from: &str,
+    to: &str,
+) -> Result<Vec<(String, String)>, GitError> {
+    let range = format!("{from}..{to}");
+    let args = [
+        "log",
+        "--first-parent",
+        "--no-show-signature",
+        "--format=%H %T",
+        &range,
+        "--",
+    ];
+    let out = git(root, &args, None)?;
+    let pairs = utf8(&out)?.lines().filter_map(|line| line.split_once(' '));
+    Ok(pairs
+        .map(|(commit, tree)| (commit.to_owned(), tree.to_owned()))
+        .collect())
+}
+
 /// By path, the mode and object of each asked path that `commit` holds.
 pub fn entries_at(
     root: &Path,
@@ -4840,6 +4862,42 @@ impl ObjectGit {
         parents: [&str; 2],
     ) -> Result<TreeJoin, GitError> {
         self.merged(self.command(), empty, None, parents)
+    }
+
+    /// Merges `head` into each of `ontos` in one start of Git, and gives the tree of each merge, or none with a conflict.
+    pub(crate) fn join_each(
+        &self,
+        empty: &str,
+        head: &str,
+        ontos: &[&str],
+    ) -> Result<Vec<Option<String>>, GitError> {
+        let args = [
+            "merge-tree",
+            "--write-tree",
+            "--stdin",
+            "-z",
+            "--name-only",
+            "--no-messages",
+        ];
+        let mut command = self.command();
+        command.arg(format!("--attr-source={empty}")).args(args);
+        let words: String = ontos
+            .iter()
+            .map(|onto| format!("{onto} {head}\n"))
+            .collect();
+        let output = booking::fed(&mut command, words.into_bytes()).map_err(cannot_start)?;
+        let told = succeeded(&args, output)?;
+        let mut words = told.split(|byte| *byte == 0);
+        ontos
+            .iter()
+            .map(|_| {
+                let clean = words.next() == Some(b"1".as_slice());
+                let tree = words.next().map(utf8).transpose()?;
+                // The names of the files with a conflict end with an empty word.
+                words.by_ref().find(|word| word.is_empty());
+                Ok(tree.filter(|_| clean).map(str::to_owned))
+            })
+            .collect()
     }
 
     fn merged(
