@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "outcome": "Code that takes a stranger's Appwrite team as the own one is stopped in check.",
+  "scope": "One rule for JavaScript and TypeScript in the job risky-code. No new job, no new program. Assumed: a create with a teamId that looks like the user's id is taken for an Appwrite team. Assumed: only an inline listMemberships of the same teamId after the create counts as a check of the members. Assumed: only the object form of teams.create is judged. Assumed: the look at the members stands in the same function right after the create, and names the team with the same text as the create. Assumed: a handler counts only when it stands above the create.",
+  "undo": "Revert the commit of this request. No stored format changes.",
+  "criteria": [
+    {
+      "id": "team",
+      "text": "Code that goes on with an Appwrite team whose chosen id was taken is a finding, and one with an id that the server makes, or that refuses a taken id, is none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/languages.rs",
+        "test": "a_team_of_a_stranger_that_is_taken_as_the_own_one_is_a_finding"
+      }
+    }
+  ]
+}
