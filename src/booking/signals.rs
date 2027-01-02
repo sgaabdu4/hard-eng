@@ -176,6 +176,11 @@ fn listen() -> io::Result<()> {
         .copied()
 }
 
+/// The groups of the tools that still run.
+pub(crate) fn running_groups() -> Vec<i32> {
+    active().groups.keys().copied().collect()
+}
+
 pub(super) fn kill_groups() {
     for (&group, end) in &mut active().groups {
         let _ = killpg(Pid::from_raw(group), Signal::SIGKILL);

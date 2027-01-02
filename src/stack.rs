@@ -254,6 +254,7 @@ fn chosen(config: &Config) -> Result<Stack, String> {
 
 /// Runs the program of the caller while the stack is up, and gives its exit code.
 fn judged(program: &[String], stack: &Stack) -> Result<u8, String> {
+    crate::clean_run::runs_jobs();
     let (name, words) = program.split_first().ok_or("no program")?;
     let mut command = Command::new(name);
     command

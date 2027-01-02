@@ -9,7 +9,9 @@ mod signals;
 mod within;
 pub(crate) use idle::idle;
 pub(crate) use processes::started_with;
-pub(crate) use signals::{Beside, Bound, Hashing, Hold, Shared, Tool as Program, is_stopping};
+pub(crate) use signals::{
+    Beside, Bound, Hashing, Hold, Shared, Tool as Program, is_stopping, running_groups,
+};
 pub(crate) use within::{fed, hurried, output, stopped_by_limit};
 #[cfg(all(test, target_os = "linux"))]
 mod leftover_tests;
@@ -735,6 +737,7 @@ fn run_with<T>(
         !IS_BOOKED.get(),
         "{job} books inside of another booking of its own thread, and can wait for it for ever"
     );
+    crate::clean_run::runs_jobs();
     let start = |lease: &mut Booking<'_>| {
         IS_BOOKED.set(true);
         let done = start(lease);

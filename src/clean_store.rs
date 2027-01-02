@@ -501,6 +501,7 @@ fn remove_beside(goes: &BTreeSet<PathBuf>) -> io::Result<()> {
     Command::new("nice")
         .args(["/bin/rm", "-rf", "--"])
         .args(goes)
+        .env_remove(crate::clean_run::MARK)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

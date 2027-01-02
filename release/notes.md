@@ -12,6 +12,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Deno replay:** a Deno test with a deno.json above it, or below a supabase/functions folder, runs on the old code with the rights the head gives it, so it can prove a repaired fault; only its own assertion failing counts, any other error is a test that did not start.
 - **Fixes on test rows:** a test, journey or pin row may keep `fixes` and `same_cause`, checked as on a regression row; they never prove the row.
 - **Reason of a case:** the step for `--reason` asks for the command that showed the fault and what it gave before and after the repair.
+- **Left processes:** when a tool of a check ends, what it left in its group is ended, and at the end of a run that started a project's jobs, what they left in the session is ended too; each is named, and a process in a session of its own, a daemon other runs can use, is named and stays.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.47/text/pages/update.md).
 

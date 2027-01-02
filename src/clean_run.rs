@@ -3,18 +3,19 @@ use crate::private::{PrivateFolder, parts};
 use crate::{booking, git, short_folder};
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill};
-use nix::unistd::{Pid, getsid};
+use nix::unistd::{Pid, getpgid, getsid};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 use std::time::Duration;
 
 /// The variable that names the record and the session of the run in each process that the run starts.
-const MARK: &str = "HARD_ENG_RUN";
+pub(crate) const MARK: &str = "HARD_ENG_RUN";
 /// A run that ends by itself removes its record. A record that no run holds is of a killed one.
 const RECORD: &str = "hard-eng-run";
 const FORGET: Duration = Duration::from_secs(10);
@@ -26,13 +27,98 @@ enum Run {
 }
 
 static RUN: Mutex<Run> = Mutex::new(Run::NotRecorded);
+/// Whether the run started the jobs of the project: tests, builds or its own program, which can leave processes behind.
+static JOBS: AtomicBool = AtomicBool::new(false);
 
 /// Runs one command of the program. The first tool that it starts makes the record.
 pub(crate) fn recorded<T>(command: impl FnOnce() -> T) -> T {
     set(Run::NoToolYet);
+    JOBS.store(false, Ordering::Relaxed);
     let done = command();
+    sweep();
     ended();
     done
+}
+
+/// Tells that the run starts jobs of the project, so its end looks for what they left.
+pub(crate) fn runs_jobs() {
+    JOBS.store(true, Ordering::Relaxed);
+}
+
+/// Ends what the jobs of this run left running in its session, and names what stays: a process that opened a session of
+/// its own is a daemon that other runs can use. Only a run that started jobs looks, so a short hook reads nothing.
+fn sweep() {
+    if !JOBS.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let own = match &*RUN.lock().unwrap_or_else(PoisonError::into_inner) {
+        Run::Recorded(record) => record
+            .path()
+            .file_name()
+            .and_then(OsStr::to_str)
+            .map(str::to_owned),
+        _ => None,
+    };
+    let (Some(own), Ok(session)) = (own, getsid(None)) else {
+        return;
+    };
+    let left = || -> (Vec<Pid>, Vec<Pid>) {
+        let running = booking::running_groups();
+        booking::started_with(MARK)
+            .into_iter()
+            .filter(|(pid, mark)| {
+                *pid != Pid::this()
+                    && mark
+                        .split_once(' ')
+                        .is_some_and(|(record, _)| record == own)
+                    && getpgid(Some(*pid)).is_ok_and(|group| !running.contains(&group.as_raw()))
+            })
+            .map(|(pid, _)| pid)
+            .partition(|pid| getsid(Some(*pid)).is_ok_and(|now| now == session))
+    };
+    let (ours, apart) = left();
+    if !ours.is_empty() {
+        let names = named(&ours);
+        for pid in &ours {
+            let _ = kill(*pid, Signal::SIGTERM);
+        }
+        for signal in [Some(Signal::SIGKILL), None] {
+            let until = std::time::Instant::now() + Duration::from_secs(1);
+            let mut still = left().0;
+            while !still.is_empty() && std::time::Instant::now() < until {
+                // A Mac lists the processes with `ps`, so this looks seldom.
+                std::thread::sleep(Duration::from_millis(100));
+                still = left().0;
+            }
+            match signal {
+                Some(signal) => {
+                    for pid in &still {
+                        let _ = kill(*pid, signal);
+                    }
+                }
+                None => break,
+            }
+        }
+        eprintln!("hard-eng: the jobs left processes running, which were ended: {names}");
+    }
+    if !apart.is_empty() {
+        eprintln!(
+            "hard-eng: the jobs started processes in a session of their own, which stay because other runs can use them: {}",
+            named(&apart)
+        );
+    }
+}
+
+/// The program and number of each process, as far as the system tells the program.
+fn named(pids: &[Pid]) -> String {
+    let each = pids.iter().map(|pid| {
+        let name = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        match name.trim() {
+            "" => format!("process {pid}"),
+            name => format!("{name} ({pid})"),
+        }
+    });
+    each.collect::<Vec<_>>().join(", ")
 }
 
 /// Removes the record, also before a signal ends the program.

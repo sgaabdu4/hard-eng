@@ -435,9 +435,11 @@ pub(crate) fn outlive(root: &Path, job: &str) {
     let Ok(program) = std::env::current_exe() else {
         return;
     };
+    // A job that outlives the run on purpose carries no mark of it, so the end of the run leaves it alone.
     let _ = Command::new("nice")
         .arg(program)
         .args(["hook", job])
+        .env_remove(crate::clean_run::MARK)
         .current_dir(root)
         .process_group(0)
         .stdin(Stdio::null())

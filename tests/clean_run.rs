@@ -309,8 +309,10 @@ test("starts a helper", () => {
     Ok(())
 }
 
+/// #2180: a helper that the tests move to a group of its own is still of the run's session, so the end of the run ends it.
+/// One that opens a session of its own is a daemon that other runs can use: it stays, and is named.
 #[test]
-fn a_process_of_a_run_that_ended_by_itself_stays() -> Tested {
+fn what_the_tests_leave_in_the_session_is_ended_and_a_daemon_is_named() -> Tested {
     let repo = ready("clean-ended")?;
     let temp = repo.xdg.with_file_name("tmp");
     fs::create_dir(&temp)?;
@@ -319,22 +321,39 @@ test("starts a helper", () => {
   const helper = Bun.spawn(["bash", "-c", "set -m; sleep 602 >/dev/null 2>&1 & echo -n $! > $TMPDIR/helper"], { stdout: "ignore", stderr: "ignore" });
   return helper.exited.then(() => undefined);
 });
+test("starts a daemon", () => {
+  const daemon = Bun.spawn(["bash", "-c", "perl -MPOSIX -e 'setsid; exec @ARGV' sleep 604 >/dev/null 2>&1 & echo -n $! > $TMPDIR/daemon"], { stdout: "ignore", stderr: "ignore" });
+  return daemon.exited.then(() => undefined);
+});
 "#;
     repo.append("packages/shared/src/money.test.ts", starts)?;
     let out = repo.run_with_env("verify", &[("TMPDIR", hard_eng::git::path_text(&temp)?)])?;
-    assert!(out.status.success(), "{}", text(&out.stderr));
     let helper = fs::read_to_string(temp.join("helper"))?.parse()?;
-    let stayed = left(&temp)?;
-    let before = runs(helper);
-    let checked = check(&repo, &temp);
-    let after = runs(helper);
-    if after {
-        kill(Pid::from_raw(helper), Signal::SIGKILL)?;
+    let daemon: i32 = fs::read_to_string(temp.join("daemon"))?.parse()?;
+    let (helper_runs, daemon_runs) = (runs(helper), runs(daemon));
+    for (pid, lives) in [(helper, helper_runs), (daemon, daemon_runs)] {
+        if lives {
+            kill(Pid::from_raw(pid), Signal::SIGKILL)?;
+        }
     }
-    checked?;
-    assert!(before, "the case needs a helper that stays");
-    assert!(after, "a helper of a run that was not killed is ended");
-    assert_eq!(stayed, Vec::<String>::new());
+    let said = text(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        !helper_runs,
+        "a helper of the tests still runs after verify"
+    );
+    assert!(daemon_runs, "a daemon in a session of its own was ended");
+    assert!(
+        said.contains(&format!("which were ended: sleep ({helper})")),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!(
+            "because other runs can use them: sleep ({daemon})"
+        )),
+        "{said}"
+    );
+    assert_eq!(left(&temp)?, Vec::<String>::new());
     Ok(())
 }
 
