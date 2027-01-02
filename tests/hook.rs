@@ -556,6 +556,34 @@ fn a_skip_word_about_something_else_unlocks_no_offer() -> Tested {
     offers_are_stopped("other", &root, &data, &cases)
 }
 
+/// A turn that a block of Hard Eng made go on is judged too: each offer blocks once in the turn.
+#[test]
+fn a_skip_offer_after_another_block_of_the_turn_is_stopped_once() -> Tested {
+    let (root, data) = plain("hook-skip-continued")?;
+    let skip = "The check still fails. Want me to skip the e2e tests for now?";
+    for client in CLIENTS {
+        let mut session = Session::new(client, &root, &data);
+        session.id = format!("continued-{client:?}");
+        let stops = |active: bool, message: &str| -> Result<bool, Box<dyn Error>> {
+            let mut input = session.stop(active);
+            input["last_assistant_message"] = json!(message);
+            let reply = session.reply(&input)?;
+            let reason = reply["reason"].as_str().unwrap_or_default();
+            Ok(reply["decision"] == "block" && reason.contains("offers a skip"))
+        };
+        assert!(!stops(false, "Done.")?);
+        assert!(stops(true, skip)?);
+        assert!(!stops(
+            true,
+            "As said. Want me to skip the e2e tests for now?"
+        )?);
+        assert!(stops(true, "Shall I override the guard here?")?);
+        assert!(!stops(true, skip)?);
+        assert!(stops(false, skip)?, "a new turn");
+    }
+    Ok(())
+}
+
 /// A line meant for the person is not lost when the same turn end blocks an offered skip.
 #[test]
 fn a_blocked_skip_offer_passes_on_the_line_for_the_person() -> Tested {

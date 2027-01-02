@@ -237,8 +237,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             long::keep(&event.session, message);
             let said = message.clone();
             let is_continued = event.is_continued;
-            let offered = skip::offered(&event.session, message, "the last message")
-                .filter(|_| !is_continued);
+            let offered = skip::offered(&event.session, message, "the last message", is_continued);
             let (has_helper, transcript) = (*has_helper, transcript.clone());
             let progress = Progress::default();
             let blocks = Slot::block(&event.session);

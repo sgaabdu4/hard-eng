@@ -3,6 +3,7 @@
 
 use super::state::Slot;
 use crate::approval;
+use crate::tools::sha256_hex;
 use fancy_regex::Regex;
 use std::sync::LazyLock;
 
@@ -189,8 +190,20 @@ pub(super) fn heard(session: &str, words: &str) {
     }
 }
 
-/// The problem of a text that offers a skip the person did not name first.
-pub(super) fn offered(session: &str, text: &str, what: &str) -> Option<String> {
+/// Starts the line of the slot that keeps an offer that was stopped.
+const STOPPED: &str = "stopped ";
+
+/// The words of the text that make the offer, as one stored line.
+fn offer_line(pattern: Option<&Regex>, text: &str) -> String {
+    let found = pattern.and_then(|pattern| pattern.find(text).ok().flatten());
+    let words = found.map_or("", |found| found.as_str());
+    let words: Vec<&str> = words.split_whitespace().collect();
+    format!("{STOPPED}{}", sha256_hex(words.join(" ").as_bytes()))
+}
+
+/// The problem of a text that offers a skip the person did not name first. In a turn that a block made go on, each offer
+/// is stopped once: a new turn forgets what was stopped.
+pub(super) fn offered(session: &str, text: &str, what: &str, is_continued: bool) -> Option<String> {
     let lowered = text.to_lowercase();
     if !may_name(&lowered) {
         return None;
@@ -199,9 +212,32 @@ pub(super) fn offered(session: &str, text: &str, what: &str) -> Option<String> {
     let found = SKIPS
         .iter()
         .filter(|skip| hits(skip.offered.as_ref(), &plain));
-    let named = said(&Slot::said(session));
-    let unsaid: Vec<String> = found
+    let slot = Slot::said(session);
+    let mut named = said(&slot);
+    let mut fresh = Vec::new();
+    let unsaid: Vec<&Skip> = found
         .filter(|skip| !named.iter().any(|name| name == skip.name))
+        .filter(|skip| {
+            let line = offer_line(skip.offered.as_ref(), &plain);
+            let is_new = !is_continued || !named.contains(&line);
+            if is_new {
+                fresh.push(line);
+            }
+            is_new
+        })
+        .collect();
+    if !fresh.is_empty() {
+        if !is_continued {
+            named.retain(|line| !line.starts_with(STOPPED));
+        }
+        named.append(&mut fresh);
+        // A stop that cannot be kept would come again at each turn end.
+        if !slot.keep(&named.join("\n")) && is_continued {
+            return None;
+        }
+    }
+    let unsaid: Vec<String> = unsaid
+        .into_iter()
         .map(|skip| {
             format!(
                 "it uses the word \"{}\", and no message of the person in this session holds {}",
