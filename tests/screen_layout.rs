@@ -1686,3 +1686,37 @@ fn a_page_with_no_step_is_never_clicked() -> Fine {
     assert_eq!(writes.load(Ordering::SeqCst), 0);
     Ok(())
 }
+
+/// A fixed or sticky bar past the top edge is cut like one past the bottom edge.
+#[test]
+fn a_bar_that_stands_past_the_top_of_the_screen_is_new() -> Fine {
+    let links =
+        "<a href=/a style='padding:12px'>Home</a><a href=/b style='padding:12px'>Orders</a>";
+    let bar = |look: &str| {
+        format!(
+            "<nav style='{look};height:56px;display:flex;background:#eee'>{links}</nav><main style='padding:80px 16px'><h1>Home</h1></main>"
+        )
+    };
+    let words = "is a bar at the edge of the screen, and 20 px";
+    assert_planted(
+        &["390"],
+        &[
+            (
+                "/top",
+                &bar("position:fixed;top:-20px;left:0;right:0"),
+                words,
+            ),
+            (
+                "/sticky",
+                &bar("position:sticky;top:-20px;margin-top:-20px"),
+                words,
+            ),
+        ],
+    )?;
+    // A bar that is wholly off the screen is hidden on purpose.
+    assert_no_line(
+        &["390"],
+        &[("/away", &bar("position:fixed;top:-56px;left:0;right:0"))],
+        "is a bar at the edge of the screen",
+    )
+}

@@ -1203,7 +1203,7 @@
     }
   };
 
-  /** A bar that belongs on the screen, at its edge, and stands past it: fixed, or the last part of a page that scrolls by no more than it. One that does not stay on the screen is such a bar only as the navigation of a shell sized to the screen. */
+  /** A bar that belongs on the screen, at its edge, and stands past it. Past the bottom: fixed, or the last part of a page that scrolls by no more than it; one that does not stay on the screen is such a bar only as the navigation of a shell sized to the screen. Past the top: fixed or sticky. */
   const barCut = () => {
     // The breakpoint from which a page is no phone page.
     if (pageWidth >= 768) return;
@@ -1231,8 +1231,14 @@
       const over = Math.round(rect.bottom + (isFixed ? 0 : scrollY) - innerHeight);
       const isEnd =
         isFixed || (over >= scrolls - 1 && rect.bottom + scrollY >= innerHeight + scrolls - 1);
-      const stays = isFixed || own.position === "sticky" || isOfShell(element);
-      if (over > 4 && over < rect.height && isEnd && stays) add(element, "barCut", over);
+      const isSticky = own.position === "sticky";
+      const stays = isFixed || isSticky || isOfShell(element);
+      const isCut = (past, whole) => past > 4 && past < whole;
+      const cuts = [];
+      if (isCut(over, rect.height) && isEnd && stays) cuts.push(over);
+      const top = Math.round(-rect.top - (isFixed ? 0 : scrollY));
+      if (isCut(top, rect.height) && (isFixed || isSticky)) cuts.push(top);
+      if (cuts.length > 0) add(element, "barCut", Math.max(...cuts));
     }
   };
 
