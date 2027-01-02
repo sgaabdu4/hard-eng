@@ -1,12 +1,35 @@
 {
   "schema_version": 1,
-  "outcome": "A check or verify proves each pinned tool by reading all its bytes once, then by the size, times and inode of its files for one day, so the next checks do not read hundreds of MB again.",
-  "scope": "src/tools.rs (Proof, is_local_disk), src/key/disk.rs (a kept reading counts for a day), the callers that chose Content for check and verify (src/check.rs, src/cli.rs, src/supply.rs, src/languages.rs). Push's secret scan, tools install and tools path still read every byte. On a disk that is not a local disk of this machine (network, user space) every byte is read as before. Assumed: a process of the same user cannot set a file's change time back.",
+  "outcome": "Every command but push's secret scan and tools install or path proves each pinned tool by reading all its bytes once, then by the size, times and inode of its files for one day on a local disk, so the next checks do not read hundreds of MB again.",
+  "scope": "src/tools.rs (Proof::Local, is_local_disk on the tool's own folder, verified_kept), src/key/disk.rs (is_fresh: a kept reading counts for a day for Local, never from ahead for any), src/supply.rs and src/languages.rs (their Content defaults become Local: check, verify, faults, scripts, whole, setup, format, refresh, versions and the others that start a tool). The turn end keeps Stats on every disk and for any age, as before, but no longer takes a reading from ahead. Push's secret scan, tools install and tools path still read every byte. On a disk that is not listed as local every byte is read, as in 0.1.45. Assumed: the kept index is as open to a forger as the stored answers beside it.",
   "undo": "Revert the commits of this request.",
   "criteria": [
-    { "id": "read-once", "text": "A check after a first one that read a tool reads none of its files again.",
-      "proof": { "kind": "test", "file": "tests/check.rs", "test": "a_check_reads_a_proven_tool_again_only_after_a_day" } },
-    { "id": "read-daily", "text": "A kept reading older than a day is not taken: the tool is read whole again.",
-      "proof": { "kind": "test", "file": "tests/check.rs", "test": "a_check_reads_a_proven_tool_again_only_after_a_day" } }
+    {
+      "id": "read-once",
+      "text": "A check after a first one that read a tool reads none of its files again.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/check.rs",
+        "test": "a_check_reads_a_tool_once_and_takes_no_kept_reading_from_ahead"
+      }
+    },
+    {
+      "id": "read-ahead",
+      "text": "A kept reading with a time ahead of the clock is not taken: the tool is read whole again.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/check.rs",
+        "test": "a_check_reads_a_tool_once_and_takes_no_kept_reading_from_ahead"
+      }
+    },
+    {
+      "id": "read-daily",
+      "text": "A kept reading older than a day is not taken by check or verify; the turn end keeps taking it, as before.",
+      "proof": {
+        "kind": "test",
+        "file": "src/key/disk.rs",
+        "test": "a_kept_reading_counts_for_a_day_and_never_from_the_future"
+      }
+    }
   ]
 }

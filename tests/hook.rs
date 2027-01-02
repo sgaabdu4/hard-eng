@@ -508,7 +508,7 @@ fn a_turn_end_reads_a_tool_again_only_when_a_file_of_it_changed() -> Tested {
 
     let session = Session::new(Client::Claude, &repo.root, &repo.xdg);
     repo.run("check")?;
-    assert!(!reading.exists(), "a check by hand reads every byte");
+    assert!(reading.exists(), "a check by hand keeps its reading");
     write(&repo.root, "build.sh", "#!/bin/sh\necho two\n")?;
     session.turn_end()?;
     let first = fs::read(&reading)?;

@@ -22,4 +22,4 @@ Newer version	newest::the_host_is_asked_one_time_an_hour_and_a_bad_answer_change
 Separate packages	separate_packages::each_job_runs_in_a_listed_folder_with_its_own_settings
 Red runs catch faults	planted_run::a_fault_that_makes_the_run_end_red_with_every_test_passing_is_killed
 Own skills at a move	old_version::a_skill_whose_guide_the_project_changed_stays_whole
-Tools read once a day	check::a_check_reads_a_proven_tool_again_only_after_a_day
+Tools read once a day	check::a_check_reads_a_tool_once_and_takes_no_kept_reading_from_ahead

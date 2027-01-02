@@ -329,11 +329,19 @@ impl Entry {
     }
 }
 
+/// A reading from the future counts as none: a clock set back or a written index must not keep it for good. A daily
+/// reading counts for a day only.
+fn is_fresh(written: i64, now: i64, is_daily: bool) -> bool {
+    let age = now.saturating_sub(written);
+    age >= 0 && (!is_daily || age < DAY)
+}
+
 impl Disk {
     pub(crate) fn pin(
         root: &Path,
         store: &Store,
         files: &[(String, std::path::PathBuf)],
+        is_daily: bool,
         hash: impl FnOnce() -> Result<String, crate::tools::ToolsError>,
     ) -> Result<String, crate::tools::ToolsError> {
         use crate::tools::ToolsError;
@@ -349,7 +357,7 @@ impl Disk {
         }
         if let Some(old) = Index::load(&path)
             && old.matches(&current)
-            && current.written.saturating_sub(old.written) < DAY
+            && is_fresh(old.written, current.written, is_daily)
         {
             return Ok(old.digest);
         }
@@ -1213,7 +1221,7 @@ mod tests {
         let files = [("sdk".to_owned(), file.clone())];
         let calls = std::cell::Cell::new(0);
         let digest = || {
-            super::Disk::pin(root, &store, &files, || {
+            super::Disk::pin(root, &store, &files, false, || {
                 calls.set(calls.get() + 1);
                 crate::tools::content_hash(root)
             })
@@ -1267,6 +1275,16 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_reading_counts_for_a_day_and_never_from_the_future() {
+        let now = 1_000_000_000;
+        assert!(super::is_fresh(now - super::DAY + 1, now, true));
+        assert!(!super::is_fresh(now - super::DAY, now, true));
+        assert!(super::is_fresh(now - super::DAY, now, false));
+        assert!(!super::is_fresh(now + 1, now, false));
+        assert!(!super::is_fresh(i64::MAX, now, true));
+    }
+
+    #[test]
     fn pin_rejects_an_edit_during_hashing() -> Result<(), Box<dyn std::error::Error>> {
         let folder = crate::work::TempFolder::create("pin-edit")?;
         let sdk = folder.path().join("install");
@@ -1276,7 +1294,7 @@ mod tests {
         let file = root.join("sdk");
         fs::write(&file, "before")?;
         let files = [("sdk".to_owned(), file.clone())];
-        let result = super::Disk::pin(root, &store, &files, || {
+        let result = super::Disk::pin(root, &store, &files, false, || {
             let hash = crate::tools::content_hash(root)?;
             fs::write(&file, "after").map_err(|e| crate::tools::ToolsError::Io(e.to_string()))?;
             Ok(hash)
@@ -1287,7 +1305,9 @@ mod tests {
         );
         assert!(!store.stats(root).with_extension("pin").exists());
         assert_eq!(
-            super::Disk::pin(root, &store, &files, || crate::tools::content_hash(root))?,
+            super::Disk::pin(root, &store, &files, false, || crate::tools::content_hash(
+                root
+            ))?,
             crate::tools::content_hash(root)?
         );
         Ok(())
@@ -1304,7 +1324,7 @@ mod tests {
         let file = root.join("sdk");
         fs::write(&file, "bytes")?;
         let files = [("sdk".to_owned(), file.clone())];
-        let digest = super::Disk::pin(root, &store, &files, || {
+        let digest = super::Disk::pin(root, &store, &files, false, || {
             let hash = crate::tools::content_hash(root)?;
             std::thread::sleep(std::time::Duration::from_millis(50));
             fs::hard_link(&file, folder.path().join("second"))

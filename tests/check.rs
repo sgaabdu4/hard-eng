@@ -3133,7 +3133,7 @@ fn tool_readings(
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_check_reads_a_proven_tool_again_only_after_a_day() -> Result<(), Box<dyn Error>> {
+fn a_check_reads_a_tool_once_and_takes_no_kept_reading_from_ahead() -> Result<(), Box<dyn Error>> {
     use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
     let top = scratch("tool-read-once")?;
     let (root, data) = (top.join("project"), top.join("data"));
@@ -3186,7 +3186,7 @@ fn a_check_reads_a_proven_tool_again_only_after_a_day() -> Result<(), Box<dyn Er
         let bytes = fs::read(&path)?;
         let mut index: serde_json::Value = serde_json::from_slice(bytes.get(64..).ok_or("short")?)?;
         let written = index["written"].as_i64().ok_or("no written time")?;
-        index["written"] = serde_json::json!(written - 2 * 24 * 60 * 60);
+        index["written"] = serde_json::json!(written + 10 * 24 * 60 * 60);
         let body = serde_json::to_vec(&index)?;
         let mut aged = hard_eng::tools::sha256_hex(&body).into_bytes();
         aged.extend(body);
@@ -3195,7 +3195,7 @@ fn a_check_reads_a_proven_tool_again_only_after_a_day() -> Result<(), Box<dyn Er
     assert_eq!(
         tool_readings(&watch, || check("three"))?,
         1,
-        "a reading of two days ago still counts"
+        "a reading with a time ahead still counts"
     );
     Ok(())
 }

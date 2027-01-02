@@ -296,7 +296,7 @@ pub(crate) fn packages_key(key: &str) -> String {
 
 /// The program of a tool. The error is the text for the person.
 pub(crate) fn program(name: &str) -> Result<PathBuf, String> {
-    program_by(name, Proof::Stats)
+    program_by(name, Proof::Local)
 }
 
 pub(crate) fn program_by(name: &str, proof: Proof) -> Result<PathBuf, String> {
@@ -313,7 +313,7 @@ pub(crate) fn program_by(name: &str, proof: Proof) -> Result<PathBuf, String> {
 
 /// The pinned program of a tool in the data folder. The error is the text for the person.
 pub(crate) fn installed(name: &str) -> Result<PathBuf, String> {
-    installed_by(name, Proof::Stats)
+    installed_by(name, Proof::Local)
 }
 
 pub(crate) fn installed_by(name: &str, proof: Proof) -> Result<PathBuf, String> {
@@ -559,7 +559,7 @@ fn first_scan_of_secrets(run: &Run<'_>) -> Given<Secrets> {
             return Ok(Ok(Secrets::Stored(Answer::Done { job, hit, note })));
         }
     }
-    let scanner = match SecretScanner::find(run.is_turn_end, Proof::Stats)? {
+    let scanner = match SecretScanner::find(run.is_turn_end, Proof::of(run.is_turn_end))? {
         Ok(scanner) => scanner,
         Err(owed) => return Ok(Err(owed)),
     };
@@ -1028,7 +1028,7 @@ fn faults(
     if let Some(answer) = answered(run.store, &key) {
         return Ok(Ok((answer, false)));
     }
-    let program = match scanner(PACKAGES_TOOL, Proof::Stats) {
+    let program = match scanner(PACKAGES_TOOL, Proof::of(run.is_turn_end)) {
         Ok(program) => program,
         Err(owed) => return Ok(Err(Unread::Owed(owed))),
     };

@@ -3191,7 +3191,13 @@ fn a_damaged_stat_file_never_hides_an_edit() -> Fine {
     std::thread::sleep(std::time::Duration::from_millis(2100));
     assert!(passed(&repo)?.contains("miss, stored"));
     assert!(passed(&repo)?.contains("result store: hit"));
-    let file = ws::single_entry(&repo.xdg.join("hard-eng/install-stat"))?.ok_or("stat cache")?;
+    // The readings of the tools lie beside it, by the name of their folder and `.pin`.
+    let file = fs::read_dir(repo.xdg.join("hard-eng/install-stat"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .find(|path| path.extension().is_none())
+        .ok_or("stat cache")?;
     fs::write(&file, "damaged")?;
     assert!(passed(&repo)?.contains("result store: hit"));
     assert!(fs::metadata(&file)?.len() > 64);

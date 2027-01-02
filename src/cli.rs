@@ -536,7 +536,7 @@ fn bun_tools(installed: &Arc<Installed>) -> verify::Tools {
 }
 
 fn tools_for(installed: &Arc<Installed>, is_turn_end: bool) -> verify::Tools {
-    let proof = tools::Proof::Stats;
+    let proof = tools::Proof::of(is_turn_end);
     let pinned = Arc::clone(installed);
     let resolved = Arc::clone(installed);
     verify::Tools {

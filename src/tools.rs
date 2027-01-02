@@ -714,11 +714,19 @@ pub(crate) fn content_hash_with(
     dir: &Path,
     store: Option<&crate::store::Store>,
 ) -> Result<String, ToolsError> {
+    content_hash_kept(dir, store, false)
+}
+
+fn content_hash_kept(
+    dir: &Path,
+    store: Option<&crate::store::Store>,
+    is_daily: bool,
+) -> Result<String, ToolsError> {
     let mut files = Vec::new();
     list_files(dir, "", &mut files)?;
     files.sort();
     match store {
-        Some(store) => crate::key::Disk::pin(dir, store, &files, || read_files(&files)),
+        Some(store) => crate::key::Disk::pin(dir, store, &files, is_daily, || read_files(&files)),
         None => read_files(&files),
     }
 }
@@ -784,12 +792,23 @@ fn hash_files(files: &[(String, PathBuf)]) -> Result<String, ToolsError> {
 pub(crate) enum Proof {
     /// Every byte is read. Install and push ask for this.
     Content,
-    /// The last reading counts while the size, the times and the inode of each file are the same, for a day, on a
-    /// disk of this machine.
+    /// The last reading counts while the size, the times and the inode of each file are the same. The turn end asks for
+    /// this.
     Stats,
+    /// As `Stats` for a day, on a disk of this machine; a network or user space disk can show old times for new bytes, so
+    /// there every byte is read.
+    Local,
 }
 
 impl Proof {
+    pub(crate) fn of(is_turn_end: bool) -> Proof {
+        if is_turn_end {
+            Proof::Stats
+        } else {
+            Proof::Local
+        }
+    }
+
     pub(crate) fn path(
         self,
         lock: &Lock,
@@ -797,34 +816,48 @@ impl Proof {
         platform: &str,
         data: &Path,
     ) -> Result<PathBuf, ToolsError> {
-        let store = (self == Proof::Stats && is_local_disk(data))
-            .then(|| crate::store::Store::new(crate::store::results(data)));
-        verified(lock, name, platform, data, store.as_ref())
+        let is_kept = match self {
+            Proof::Content => false,
+            Proof::Stats => true,
+            Proof::Local => artifact(lock, name, platform)
+                .is_ok_and(|(tool, _)| is_local_disk(&version_dir(data, name, &tool.version))),
+        };
+        let store = is_kept.then(|| crate::store::Store::new(crate::store::results(data)));
+        verified_kept(
+            lock,
+            name,
+            platform,
+            data,
+            store.as_ref(),
+            self == Proof::Local,
+        )
     }
 }
 
-/// A network or user space disk can show old times for new bytes, so there every byte is read.
 #[cfg(target_os = "linux")]
-fn is_local_disk(data: &Path) -> bool {
+fn is_local_disk(dir: &Path) -> bool {
     use nix::sys::statfs::{
-        BTRFS_SUPER_MAGIC, EXT4_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, TMPFS_MAGIC, XFS_SUPER_MAGIC,
+        BTRFS_SUPER_MAGIC, EXT4_SUPER_MAGIC, F2FS_SUPER_MAGIC, FsType, OVERLAYFS_SUPER_MAGIC,
+        TMPFS_MAGIC, XFS_SUPER_MAGIC,
     };
-    let Ok(found) = nix::sys::statfs::statfs(data) else {
-        return false;
-    };
-    [
-        BTRFS_SUPER_MAGIC,
-        EXT4_SUPER_MAGIC,
-        OVERLAYFS_SUPER_MAGIC,
-        TMPFS_MAGIC,
-        XFS_SUPER_MAGIC,
-    ]
-    .contains(&found.filesystem_type())
+    const ZFS: FsType = FsType(0x2fc1_2fc1);
+    nix::sys::statfs::statfs(dir).is_ok_and(|found| {
+        [
+            BTRFS_SUPER_MAGIC,
+            EXT4_SUPER_MAGIC,
+            F2FS_SUPER_MAGIC,
+            OVERLAYFS_SUPER_MAGIC,
+            TMPFS_MAGIC,
+            XFS_SUPER_MAGIC,
+            ZFS,
+        ]
+        .contains(&found.filesystem_type())
+    })
 }
 
 #[cfg(target_os = "macos")]
-fn is_local_disk(data: &Path) -> bool {
-    nix::sys::statfs::statfs(data)
+fn is_local_disk(dir: &Path) -> bool {
+    nix::sys::statfs::statfs(dir)
         .is_ok_and(|found| ["apfs", "hfs"].contains(&found.filesystem_type_name()))
 }
 
@@ -839,6 +872,17 @@ pub(crate) fn verified(
     platform: &str,
     data: &Path,
     store: Option<&crate::store::Store>,
+) -> Result<PathBuf, ToolsError> {
+    verified_kept(lock, name, platform, data, store, false)
+}
+
+fn verified_kept(
+    lock: &Lock,
+    name: &str,
+    platform: &str,
+    data: &Path,
+    store: Option<&crate::store::Store>,
+    is_daily: bool,
 ) -> Result<PathBuf, ToolsError> {
     let (tool, found) = artifact(lock, name, platform)?;
     refuse_links(data, name, &tool.version)?;
@@ -858,7 +902,7 @@ pub(crate) fn verified(
         }
         Err(error) => return Err(io_error(error)),
     }
-    let actual = match content_hash_with(&dir, store) {
+    let actual = match content_hash_kept(&dir, store, is_daily) {
         Ok(actual) => actual,
         Err(error @ ToolsError::Linked(_)) => return Err(error),
         Err(_) => return Err(damaged()),

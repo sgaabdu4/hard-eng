@@ -2,7 +2,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 ## New in 0.1.46
 
-- **Tools read once a day:** a check reads all files of a tool once, then trusts their size and times for a day on a local disk. A small check reads about 400 MB less.
+- **Tools read once a day:** a check reads all files of a tool once, then trusts their size and times for a day on a local disk. Before, each check read them all again: about 400 MB on a small one.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.46/text/pages/update.md).
 
