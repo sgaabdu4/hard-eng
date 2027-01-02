@@ -46,6 +46,11 @@ fn the_example_of_the_settings_is_valid_and_holds_each_setting() -> Tested {
 }
 
 #[test]
+fn the_settings_name_the_command_that_compares_live_tables() {
+    assert!(SETTINGS.contains("`hard-eng drift`"));
+}
+
+#[test]
 fn each_command_of_the_readme_and_of_the_pages_exists() -> Tested {
     let help = command::program()?.arg("help").output()?;
     let help = String::from_utf8(help.stdout)?;

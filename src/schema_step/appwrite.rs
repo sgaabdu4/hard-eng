@@ -10,6 +10,10 @@ mod model;
 mod secret;
 pub(super) use model::{LISTS, whole};
 
+/// A push can leave a changed column as it was and end well.
+const LANDED: &str =
+    "after the push, run `hard-eng drift` with a key in APPWRITE_API_KEY that can only read";
+
 /// `held` are the other config files now, which stand for a file that is gone, and `moved` are the
 /// judged config files at the base.
 pub(super) fn step(
@@ -260,7 +264,7 @@ fn changed(name: &str, before: &Object, now: &Object) -> Vec<(&'static str, Stri
     }
     let mut found: Vec<(&str, String)> = lost
         .into_iter()
-        .map(|what| (TYPE, format!("{what}; {KEEP}")))
+        .map(|what| (TYPE, format!("{what}; {KEEP}; {LANDED}")))
         .collect();
     if is_on(now, "required") && !is_on(before, "required") {
         let said = format!(
