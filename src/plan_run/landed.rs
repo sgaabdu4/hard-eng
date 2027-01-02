@@ -108,7 +108,10 @@ impl Verifying<'_> {
         if has_modules_folder(&name) {
             return Ok(None);
         }
-        let bytes = git::file_at(self.root, commit, &name)?;
+        let bytes = match self.here {
+            Some(here) => here.source_at(commit, file)?,
+            None => git::file_at(self.root, commit, &name)?,
+        };
         Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
     }
 

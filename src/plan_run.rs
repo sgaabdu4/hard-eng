@@ -1,3 +1,4 @@
+mod here;
 mod landed;
 
 use crate::cli;
@@ -18,6 +19,7 @@ use crate::service;
 use crate::test_calls;
 use crate::test_calls::is_test_file;
 use crate::work::{CheckError, MANIFEST, Summary, Tool};
+pub(crate) use here::Here;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -32,8 +34,6 @@ pub struct Config {
     pub moment: Moment,
     /// The runs of service rows are kept on the machine of the person, so a run of the host leaves these rows out.
     pub leaves_service: bool,
-    /// Off, the rows that need a run are not proved and no test starts.
-    pub runs_tests: bool,
 }
 
 pub fn run(
@@ -103,7 +103,8 @@ pub(crate) fn run_and_name_copies(
         landings: &landings,
         named: &named,
         leaves_service: config.leaves_service,
-        runs_tests: config.runs_tests,
+        runs_tests: true,
+        here: None,
     };
     match config.moment {
         Moment::Plan => Ok((verifying.plan()?, Copied::default())),
@@ -126,7 +127,18 @@ pub(crate) fn landed_elsewhere(
     base: &str,
     head: &str,
 ) -> Result<Vec<String>, CheckError> {
-    let project = git::file_at(root, base, "hard-eng.json")?
+    let project = git::file_at(root, base, "hard-eng.json")?;
+    landed_on(root, project, base, head)
+}
+
+/// `project`: the project file at `base`.
+fn landed_on(
+    root: &Path,
+    project: Option<Vec<u8>>,
+    base: &str,
+    head: &str,
+) -> Result<Vec<String>, CheckError> {
+    let project = project
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|text| crate::project::named_base(&text));
     let mut found = Vec::new();
@@ -141,7 +153,8 @@ pub(crate) fn landed_elsewhere(
         let Ok(shared) = git::merge_base(root, &tip, head) else {
             continue;
         };
-        let is_in_base = git::merge_base(root, &shared, base).is_ok_and(|one| one == shared);
+        let is_in_base =
+            shared == base || git::merge_base(root, &shared, base).is_ok_and(|one| one == shared);
         if !is_in_base && !found.contains(&shared) {
             found.push(shared);
         }
@@ -178,6 +191,16 @@ struct Landing {
     rows: BTreeMap<String, BaseRowFacts>,
 }
 
+impl Landing {
+    fn fixes(&self) -> impl Iterator<Item = &String> {
+        self.rows.values().flat_map(|row| &row.fixes)
+    }
+
+    fn tests(&self) -> impl Iterator<Item = String> {
+        self.rows.values().map(|row| row.test.file.clone())
+    }
+}
+
 struct Trees {
     base: BTreeSet<String>,
     head: BTreeSet<String>,
@@ -200,16 +223,26 @@ impl Trees {
     /// The regression and pin rows of the criteria file at `commit`, a pin with no fix. A file that a row names
     /// need not be there.
     fn landing(&self, root: &Path, commit: &str, file: &str) -> Result<Landing, CheckError> {
+        let name = git::name_of(file).unwrap_or_default();
+        let bytes = git::file_at(root, commit, &name)?;
+        let held = match &bytes {
+            Some(bytes) if std::str::from_utf8(bytes).is_ok() => {
+                plain(git::files_at(root, commit, ".")?)
+            }
+            _ => BTreeSet::new(),
+        };
+        Ok(self.landing_of(commit, bytes, held))
+    }
+
+    /// `bytes`: the criteria file at `commit`, if it is there. `held`: the files of `commit`.
+    fn landing_of(&self, commit: &str, bytes: Option<Vec<u8>>, held: BTreeSet<String>) -> Landing {
         let landing = |rows| Landing {
             commit: commit.to_owned(),
             rows,
         };
-        let name = git::name_of(file).unwrap_or_default();
-        let bytes = git::file_at(root, commit, &name)?;
         let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
-            return Ok(landing(BTreeMap::new()));
+            return landing(BTreeMap::new());
         };
-        let held = plain(git::files_at(root, commit, ".")?);
         let mut trees = Trees {
             base: held.clone(),
             head: held,
@@ -232,7 +265,7 @@ impl Trees {
             }
             _ => None,
         });
-        Ok(landing(rows.collect()))
+        landing(rows.collect())
     }
 
     fn facts(&self) -> criteria::Facts {
@@ -302,7 +335,10 @@ struct Verifying<'a> {
     landings: &'a [Landing],
     named: &'a Named,
     leaves_service: bool,
+    /// Off, the rows that need a run are not proved and no test starts.
     runs_tests: bool,
+    /// The local verify, which has proved that the files are the ones of HEAD.
+    here: Option<&'a Here<'a>>,
 }
 
 struct Judged {
@@ -417,13 +453,10 @@ impl Verifying<'_> {
         &self,
         bun: impl FnOnce() -> Result<Tool, String>,
     ) -> Result<(Summary, Copied), CheckError> {
-        let head = git::resolve(self.root, "HEAD")?;
-        let tree = git::tree_of(self.root, &head)?;
-        if TreeHasher::new(self.root).hash()? != tree {
-            return Err(CheckError(
-                "the working tree is not the tree of HEAD, and the proof is about commits. Next step: commit or remove every change, then run the same command again.".into(),
-            ));
-        }
+        let head = match self.here {
+            Some(here) => here.head_commit().to_owned(),
+            None => self.clean_head()?,
+        };
         let reading = criteria::judge(self.text, Moment::Verify, &self.trees.facts());
         let Judged {
             mut faults,
@@ -482,6 +515,18 @@ impl Verifying<'_> {
             "hard-eng plan: not verified. Fix the lines above, commit, then run the same command again.".into()
         });
         Ok((Summary { passed, lines }, copied))
+    }
+
+    /// HEAD, whose tree the files are.
+    fn clean_head(&self) -> Result<String, CheckError> {
+        let head = git::resolve(self.root, "HEAD")?;
+        let tree = git::tree_of(self.root, &head)?;
+        if TreeHasher::new(self.root).hash()? != tree {
+            return Err(CheckError(
+                "the working tree is not the tree of HEAD, and the proof is about commits. Next step: commit or remove every change, then run the same command again.".into(),
+            ));
+        }
+        Ok(head)
     }
 
     /// The rows whose test Playwright runs, which no command here starts, and the ones whose test a run can leave out.
@@ -597,7 +642,10 @@ impl Verifying<'_> {
                 commits,
             });
         }
-        let changed = regression_run::changed(self.root, self.base, head)?;
+        let changed = match self.here {
+            Some(here) => here.changed().clone(),
+            None => regression_run::changed(self.root, self.base, head)?,
+        };
         for ((name, id, test, fixes), facts) in regressions.iter().zip(&facts) {
             let (choice, from_head) = self.choose(test, head, facts)?;
             match choice {
@@ -950,7 +998,6 @@ pub(crate) fn parse(words: &[&str]) -> Result<Config, String> {
         file: file.to_owned(),
         moment,
         leaves_service: false,
-        runs_tests: true,
     })
 }
 

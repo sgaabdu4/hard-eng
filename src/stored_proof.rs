@@ -4,7 +4,7 @@ use crate::forms;
 use crate::git::{self, DetachedCheckout, TreeHasher, shell_word};
 use crate::named_commits;
 use crate::plan_owed;
-use crate::plan_run;
+use crate::plan_run::{self, Here};
 use crate::prepared::Copied;
 use crate::regression_run;
 use crate::service;
@@ -45,7 +45,17 @@ impl Proof {
         let (base, head) = (git::resolve(root, base)?, git::resolve(root, head)?);
         let text = git::file_at(root, &head, &git::name_of(file).unwrap_or_default())?;
         let text = text.and_then(|text| String::from_utf8(text).ok());
-        let named = named_commits::read(root, &base, &head, file, &text.unwrap_or_default());
+        Proof::of_commits(root, (base, head), file, &text.unwrap_or_default())
+    }
+
+    /// `text`: the criteria file at `head`.
+    fn of_commits(
+        root: &Path,
+        (base, head): (String, String),
+        file: &str,
+        text: &str,
+    ) -> Result<Proof, CheckError> {
+        let named = named_commits::read(root, &base, &head, file, text);
         let key = serde_json::json!({
             "format": 6,
             "program": env!("PROGRAM_BUILD"),
@@ -102,6 +112,19 @@ impl Proof {
         let record = serde_json::json!({ "key": self.key, "lines": lines, "copied": copied });
         Store::save_stats(&self.place, record.to_string().as_bytes())
     }
+}
+
+/// Whether a passed run of `hard-eng plan` is stored for these commits and this text of the file.
+pub(crate) fn is_stored(
+    root: &Path,
+    commits: (&str, &str),
+    file: &str,
+    text: &str,
+) -> Result<bool, CheckError> {
+    let commits = (commits.0.to_owned(), commits.1.to_owned());
+    Ok(Proof::of_commits(root, commits, file, text)?
+        .stored(root)
+        .is_some())
 }
 
 /// The files of the project are the ones of HEAD, so what is stored for HEAD speaks of them.
@@ -253,23 +276,16 @@ pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckEr
         )
     };
     let mut lines: Vec<String> = gone.into_iter().map(line).collect();
-    let is_plan = |file: &String| {
+    let is_plan = |file: &&String| {
         let name = git::name_of(file).unwrap_or_default();
         file.ends_with(".json") && is_criteria(file, &fs::read(root.join(name)).unwrap_or_default())
     };
-    let plans: BTreeSet<String> = changed.into_iter().filter(is_plan).collect();
+    let plans: Vec<&String> = changed.iter().filter(is_plan).collect();
     if is_head && !plans.is_empty() {
-        let judged = judge_changed(
-            root,
-            Some(root),
-            None,
-            (base, &start, &head),
-            plans,
-            (&mut Vec::new(), true),
-        )?;
-        for (file, fault) in judged {
-            if let Some(Fault::Fails(why)) = fault {
-                lines.push(refused(base, &file, &why));
+        let here = Here::new(root, (&id, &start, &head), &changed)?;
+        for file in plans {
+            if let Some(why) = here.fault(file)? {
+                lines.push(refused(base, file, &why));
             }
         }
     }
@@ -290,28 +306,6 @@ fn judge_in(
     for (file, body) in plans_with_a_gone_test(root, start, head, &changed)? {
         judged.push((file, Some(Fault::TestGone(body))));
     }
-    judged.extend(judge_changed(
-        root,
-        place,
-        bun,
-        (base, start, head),
-        changed,
-        (not_run, false),
-    )?);
-    Ok(judged)
-}
-
-/// Each criteria file of `changed` that the change adds or edits, with the reason why it is not proved. `is_local`:
-/// no test starts, and a run that cannot be made is not proved, not refused.
-fn judge_changed(
-    root: &Path,
-    place: Option<&Path>,
-    bun: Option<&Tool>,
-    (base, start, head): (&str, &str, &str),
-    changed: BTreeSet<String>,
-    (not_run, is_local): (&mut Vec<String>, bool),
-) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
-    let mut judged = Vec::new();
     let mut folder = None;
     let inner = |checkout: &DetachedCheckout| -> Result<PathBuf, CheckError> {
         Ok(checkout.path().join(git::prefix(root)?))
@@ -355,7 +349,6 @@ fn judge_changed(
             file: file.clone(),
             moment: Moment::Verify,
             leaves_service: bun.is_some(),
-            runs_tests: !is_local,
         };
         if bun.is_none()
             && has_service
@@ -379,7 +372,7 @@ fn judge_changed(
             Ok(summary) => Some(Fault::Fails(
                 summary.lines.into_iter().next().unwrap_or_default(),
             )),
-            Err(CheckError(why)) if why == NO_RUN || is_local => Some(Fault::NotRun),
+            Err(CheckError(why)) if why == NO_RUN => Some(Fault::NotRun),
             Err(CheckError(why)) => Some(Fault::Fails(why)),
         };
         judged.push((file, fault));

@@ -640,45 +640,83 @@ fn the_local_verify_tells_of_a_pin_whose_test_the_base_lacks() -> Fine {
     Ok(())
 }
 
+/// Each start of Git of a verify, after the files of `on_main` are on main and `file` is committed with `text`.
+fn verify_starts(
+    name: &str,
+    on_main: &[(&str, &str)],
+    (file, text): (&str, &str),
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut project = plain(name)?;
+    project.compiled_rules()?;
+    project.commit("package.json", "{\"name\":\"shop\"}\n")?;
+    for (file, text) in on_main {
+        project.commit(file, text)?;
+    }
+    project.publish_main()?;
+    project.commit(file, text)?;
+    let bin = project.root.with_file_name("bin");
+    fs::create_dir(&bin)?;
+    let log = bin.join("starts");
+    let git = Command::new("sh").args(["-c", "command -v git"]).output()?;
+    program_file::program_file(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            hard_eng::git::shown(&log),
+            String::from_utf8(git.stdout)?.trim()
+        ),
+    )?;
+    let path = format!("{}:{}", hard_eng::git::shown(&bin), std::env::var("PATH")?);
+    let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+    program
+        .args(["verify", "--base", "origin/main"])
+        .env("PATH", path)
+        .output()?;
+    Ok(fs::read_to_string(log)?
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
 /// #2008: a JSON file that is no criteria file costs the local verify no start of Git.
 #[test]
 fn the_local_verify_starts_git_no_more_often_for_a_changed_package_file() -> Fine {
-    let starts = |name: &str, file: &str, text: &str| -> Result<Vec<String>, Box<dyn Error>> {
-        let mut project = plain(name)?;
-        project.compiled_rules()?;
-        project.commit("package.json", "{\"name\":\"shop\"}\n")?;
-        project.publish_main()?;
-        project.commit(file, text)?;
-        let bin = project.root.with_file_name("bin");
-        fs::create_dir(&bin)?;
-        let log = bin.join("starts");
-        let git = Command::new("sh").args(["-c", "command -v git"]).output()?;
-        program_file::program_file(
-            &bin.join("git"),
-            &format!(
-                "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
-                hard_eng::git::shown(&log),
-                String::from_utf8(git.stdout)?.trim()
-            ),
-        )?;
-        let path = format!("{}:{}", hard_eng::git::shown(&bin), std::env::var("PATH")?);
-        let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
-        program
-            .args(["verify", "--base", "origin/main"])
-            .env("PATH", path)
-            .output()?;
-        Ok(fs::read_to_string(log)?
-            .lines()
-            .map(str::to_owned)
-            .collect())
-    };
-    let readme = starts("push-starts-readme", "README.md", "# Shop two\n")?;
-    let package = starts(
+    let readme = verify_starts("push-starts-readme", &[], ("README.md", "# Shop two\n"))?;
+    let package = verify_starts(
         "push-starts-package",
-        "package.json",
-        "{\"name\":\"store\"}\n",
+        &[],
+        ("package.json", "{\"name\":\"store\"}\n"),
     )?;
     assert_eq!(package.len(), readme.len(), "{package:#?}\n{readme:#?}");
+    Ok(())
+}
+
+/// #2008: a criteria file that the local verify passes costs no start of Git beyond the ones of 0.1.47, which
+/// made 4 more for a new JSON file than for the README, and 5 more for a changed one.
+#[test]
+fn the_local_verify_starts_git_no_more_often_to_judge_a_changed_criteria_file() -> Fine {
+    let plan = |outcome: &str| {
+        format!(
+            r#"{{"schema_version":1,"outcome":"{outcome}","scope":"price","undo":"revert","flow":"The same way","criteria":[{{"id":"price","text":"It is one","proof":{{"kind":"pin","file":"tests/test_app.py","test":"test_price"}}}}]}}"#
+        )
+    };
+    let (old, new) = (plan("The price is right"), plan("The price stays"));
+    let file = "features/price/criteria.json";
+    let test = ("tests/test_app.py", "def test_price():\n    assert True\n");
+    let readme = verify_starts("push-starts-plain", &[test], ("README.md", "# Shop two\n"))?;
+    let added = verify_starts("push-starts-added", &[test], (file, &new))?;
+    assert!(added.len() <= readme.len() + 4, "{added:#?}\n{readme:#?}");
+    let changed = verify_starts("push-starts-changed", &[test, (file, &old)], (file, &new))?;
+    // A refusal asks 5 more: the key of a stored pass, and the rows that landed on the default branch.
+    let bad = new.replace("\"test_price\"", "\"test_gone\"");
+    let refused = verify_starts("push-starts-refused", &[test], (file, &bad))?;
+    assert!(refused.len() <= added.len() + 5, "{refused:#?}\n{added:#?}");
+    let is_old_read = |start: &String| start.contains("cat-file blob") && start.ends_with(file);
+    assert!(!changed.iter().any(is_old_read), "{changed:#?}");
+    assert!(
+        changed.len() <= readme.len() + 5,
+        "{changed:#?}\n{readme:#?}"
+    );
     Ok(())
 }
 

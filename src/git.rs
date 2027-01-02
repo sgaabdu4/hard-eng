@@ -1401,6 +1401,7 @@ pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<Vec<
         }
         paths.push(path);
     }
+    crate::base_listing::remember(root, base, &paths);
     let ids: Vec<&str> = manifests.iter().map(|(id, _)| id.as_str()).collect();
     for (blob, (_, path)) in blobs(root, &ids)?.into_iter().zip(&manifests) {
         let target = into.join(path);
