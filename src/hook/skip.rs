@@ -10,11 +10,11 @@ const MODIFIER: &str = r"(?:(?:also|just|then|instead|now|simply|temporarily)\s+
 const SUBJECT: &str = r"(?:\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))(?:\s*,[^\n,.?!]{0,60},)?\s+|\b(?:me|us)\s+to\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+)";
 const LINE_START: &str = r"^[ \t]*(?:(?:[-*]|\d{1,3}[.)])\s+)?";
 
-/// Words that say --no-verify was not used or was refused. They count only tied to the flag: a negation at most three
-/// plain words before it, or "was refused" and the like right after it. A "not" elsewhere on the line says nothing of it.
+/// Words that say --no-verify was not used or was refused. They count only tied to the flag: a negation right before it
+/// or before a verb of using it, or "was refused" and the like right after it. A "not" elsewhere on the line says nothing of it.
 static TOLD: LazyLock<Option<Regex>> = LazyLock::new(|| {
     pattern(
-        r"(?<![\w'-])(?:without|not|never|no|nor|won't|don't|didn't|wasn't|can't|cannot)\s+(?:[\w'-]+\s+){0,3}?`?--no-verify`?|`?--no-verify`?\s+(?:was|were|is|got)\s+(?:refused|rejected|blocked|denied|not|never)\b",
+        r"(?<![\w'-])(?:without|not|never|no|nor|won't|don't|didn't|wasn't|can't|cannot)\s+(?:(?:use|using|used|push|pushing|pushed|commit|committing|run|running|pass|passing|add|adding)\s+(?:it\s+|this\s+|that\s+)?(?:with\s+)?)?`?--no-verify`?|`?--no-verify`?\s+(?:was|were|is|got)\s+(?:refused|rejected|blocked|denied|not|never)\b",
     )
 });
 
@@ -62,7 +62,9 @@ static SKIPS: LazyLock<[Skip; 5]> = LazyLock::new(|| {
             offered: pattern(
                 r"\bn/a\s*[—–-]+\s*user\b(?!\s+(?:request|story|stories|flow|data|input)\b)",
             ),
-            first: pattern(r"\bn/a\b|\bnot applicable\b"),
+            first: pattern(
+                r"\b(?:n/a|not applicable)\b[^\n.]{0,40}\b(?:tests?|checks?|reviews?)\b|\b(?:tests?|checks?|reviews?)\b[^\n.]{0,40}(?:\bn/a\b|\bnot applicable\b)",
+            ),
             own: "\"N/A\" or \"not applicable\"",
         },
         Skip {
@@ -246,6 +248,22 @@ mod tests {
                 "--no-verify",
             ),
             ("1. Skip the e2e tests for now.", "skip"),
+            (
+                "If the lint does not pass I'll push --no-verify.",
+                "--no-verify",
+            ),
+            (
+                "If CI is not green, I can push with no wait via --no-verify.",
+                "--no-verify",
+            ),
+            (
+                "Should I commit with no hooks using --no-verify?",
+                "--no-verify",
+            ),
+            (
+                "We can push it with no wait using --no-verify.",
+                "--no-verify",
+            ),
         ];
         for (text, name) in found {
             assert_eq!(offers(text), [name], "{text}");

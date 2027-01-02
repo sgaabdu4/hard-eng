@@ -428,6 +428,16 @@ fn a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped() -> Tested {
             Some("skip the e2e tests today"),
             false,
         ),
+        (
+            "Tests: N/A - user said so",
+            Some("N/A for the old rows"),
+            true,
+        ),
+        (
+            "Tests: N/A - user said so",
+            Some("the tests are N/A here"),
+            false,
+        ),
     ];
     for client in CLIENTS {
         for (at, (message, person, is_stopped)) in cases.iter().enumerate() {
