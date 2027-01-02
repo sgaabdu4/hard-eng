@@ -266,6 +266,13 @@ fn an_edit_of_an_old_part_beside_the_tiers_starts_git_two_more_times_than_in_a_t
         beside.join("\n"),
         tiered.join("\n")
     );
+    for log in [&tiered, &beside] {
+        let resolved = log
+            .iter()
+            .filter(|line| line.contains(" rev-parse --verify --end-of-options "))
+            .count();
+        assert_eq!(resolved, 1, "{}", log.join("\n"));
+    }
     Ok(())
 }
 
