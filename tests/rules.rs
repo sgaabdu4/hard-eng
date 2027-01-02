@@ -1254,3 +1254,33 @@ fn a_build_mode_that_falls_back_to_production_passes_in_every_form() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn a_missing_site_beside_a_build_mode_check_stops_in_every_language() -> Result<(), String> {
+    let rule = "live-by-default";
+    for (file, source, line) in [
+        (
+            "src/a.ts",
+            "export function site(name?: string) {\n  if (!name && import.meta.env.MODE !== \"test\") return \"production\";\n  return name;\n}\n",
+            2,
+        ),
+        (
+            "src/a.js",
+            "export function site(name) {\n  if (!name && import.meta.env.MODE !== \"test\") return \"production\";\n  return name;\n}\n",
+            2,
+        ),
+        (
+            "lib/a.dart",
+            "String site(String? name) {\n  if (name == null && MODE != 'test') return 'production';\n  return name;\n}\n",
+            2,
+        ),
+        (
+            "app/a.py",
+            "SITE = os.getenv(f\"{MODE}_SITE\", \"production\")\n",
+            1,
+        ),
+    ] {
+        assert_eq!(reported(rule, file, source)?, [line], "{source}");
+    }
+    Ok(())
+}
