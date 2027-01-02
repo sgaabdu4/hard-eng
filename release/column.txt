@@ -1,22 +1,22 @@
-code 081a5e47cbc4feb180d57ce57740852f52ad5a0cb113a6a5dbe71e2fb0b1243b
-| row | 0.1.45 | 0.1.46 |
+code 8c1c7b7cfc21eeb1fc46487bdd912852a40f4465c73d8a811df88437f542cd17
+| row | 0.1.46 | 0.1.47 |
 |---|---|---|
 | cases | 69 | 69 |
-| trial_red | 0 | 0 |
+| trial_red | 69 | 69 |
 | stops | 45 | 45 |
-| seconds_sum | 1291 | 1613 |
-| seconds_median | 14 | 18 |
-| tokens_all | 28728 | 28728 |
-| tokens_median_pass | 94.0 | 94.0 |
+| seconds_sum | 9856 | 7432 |
+| seconds_median | 94 | 85 |
+| tokens_all | 28615 | 28590 |
+| tokens_median_pass | 92.0 | 92.0 |
 | finding_lines | 326 | 326 |
-| program_bytes | 62881368 | 62881368 |
-| program_lines | 219298 | 219298 |
-| cpu_sum | 2098.3 | 2103.2 |
+| program_bytes | 62881368 | 62891960 |
+| program_lines | 219298 | 219908 |
+| cpu_sum | 3680.6 | 3671.7 |
 | caught | 0 | 1 |
-| answers_differ_from_first | 0 | 0 |
-exact: EXACT PASS: 53090a8a0 against df5485058 (69 cases, judged as e5d34bd and 594a906f7, the same tree)
-shadow: SAME dart-decimate 0.0.84 -> 0.0.86: 134 calls over the 69 trial checks, findings and exit codes equal, CPU 863.8 s -> 407.0 s
-told: shadow on other code: dart-decimate 0.0.84 -> 0.0.86 on analyzer_plugin 0.14.21 and analysis_server_plugin 0.3.27: every 0.0.84 finding kept, 4 more unused class members (3 and 1), each read true (nothing in the package calls or reads them); CPU 18.8 s -> 15.4 s and 2.0 s -> 1.6 s
-told: cpu_paired: +11.7 % (95 % range +6.2 % .. +17.4 %)
-told: seconds_paired: +27.2 % (95 % range +15.6 % .. +39.9 %)
-COLUMN PASS: 0.1.46 against 0.1.45
+| answers_differ_from_first | 0 | 1 |
+exact: EXACT PASS: 0f6e9bbc7c503ec6b7108e6e4e6fdd92edac530b against 46060a32664bf2aefb35428c98621dfd2aca8788 (69 cases)
+told: cpu_paired: +3.8 % (95 % range -0.5 % .. +8.1 %)
+told: seconds_paired: -18.8 % (95 % range -28.6 % .. -7.6 %)
+told: program_lines: 219298 -> 219908 (better: tokens_all, caught)
+told: program_bytes: 62881368 -> 62891960 (better: tokens_all, caught)
+COLUMN PASS: 0.1.47 against 0.1.46
