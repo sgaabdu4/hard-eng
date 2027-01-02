@@ -199,7 +199,7 @@ fn a_project_folder_in_a_larger_repository_is_searched_only_in_its_own_history()
 }
 
 #[test]
-fn a_history_key_that_a_file_without_a_finding_still_holds_is_not_named() -> Fine {
+fn a_history_key_that_moved_into_a_file_with_no_finding_is_named() -> Fine {
     let repo = ready("whole-held")?;
     faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     let first = repo.root.join("packages/shared/src/first.ts");
@@ -212,7 +212,12 @@ fn a_history_key_that_a_file_without_a_finding_still_holds_is_not_named() -> Fin
     fs::write(&moved, line)?;
     commit(&repo)?;
     let told = whole(&repo)?;
-    assert!(!told.said.contains(" of the Git history "), "{}", told.said);
+    assert!(
+        told.said
+            .contains("packages/shared/src/first.ts:1 secrets test.planted in commit "),
+        "{}",
+        told.said
+    );
     Ok(())
 }
 

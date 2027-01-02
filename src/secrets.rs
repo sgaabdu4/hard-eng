@@ -847,7 +847,7 @@ pub(crate) fn scan_by(
 const IN_HISTORY: &str = "was committed, so removing the line does not take it out of the history: revoke this key and make a new one";
 
 /// Each key in the Git history of the project folder `root` that no file of `now` holds and whose fingerprint
-/// is not in `revoked`, named one time with a commit that holds it. `now` is all files of the project. The rules and filters are those of the scan of the files.
+/// is not in `revoked`, named one time with a commit that holds it. `now` is the files in which the scan of the files named a key. The rules and filters are those of that scan.
 pub(crate) fn history_by(
     (root, store): (&Path, &Path),
     (now, revoked): (&[String], &[String]),
