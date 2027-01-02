@@ -974,6 +974,11 @@ fn a_prepare_step_stops_before_its_command_when_bun_cannot_be_named() -> Tested 
         .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", &step])
         .output()?;
     assert!(!out.status.success(), "{}", said(&out));
+    let told = String::from_utf8(out.stderr.clone())?;
+    assert!(
+        told.contains("bun") && told.contains("is not installed"),
+        "{told}"
+    );
     assert!(!project.root.join("ran").exists(), "the command ran");
     Ok(())
 }
