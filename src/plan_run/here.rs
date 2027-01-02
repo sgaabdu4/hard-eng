@@ -13,7 +13,12 @@ use crate::service;
 use crate::stored_proof;
 use crate::work::CheckError;
 use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
+
+/// A settings file that names one of these can make the bytes on the disk other than the ones of the commit.
+const CHANGES_BYTES: [&str; 3] = ["filter=", "ident", "working-tree-encoding"];
 
 pub(crate) struct Here<'a> {
     root: PathBuf,
@@ -38,7 +43,8 @@ impl<'a> Here<'a> {
         let root = root.canonicalize().map_err(crate::work::io)?;
         let base_files = plain(read_already::files(&root, start)?);
         let is_there = |file: &&String| {
-            git::name_of(file).is_some_and(|name| git::is_project_file(&root, &name))
+            git::name_of(file)
+                .is_some_and(|name| git::is_project_file(&root, &name) || is_link(&root, &name))
         };
         let head_files = base_files.union(changed).filter(is_there).cloned();
         let head_files = head_files.collect();
@@ -54,7 +60,8 @@ impl<'a> Here<'a> {
         })
     }
 
-    /// The bytes of a file at `start`. Git is asked only for a file that the work changes.
+    /// The bytes of a file at `start`. Git is asked only for a file that the work changes, or whose bytes on the
+    /// disk can be other than the committed ones.
     pub(super) fn at_start(&self, file: &str) -> Result<Option<Vec<u8>>, CheckError> {
         if !self.base_files.contains(file) {
             return Ok(None);
@@ -63,8 +70,23 @@ impl<'a> Here<'a> {
         if self.changed.contains(file) {
             Ok(Some(git::blob_at(&self.root, self.start, &name)?))
         } else {
-            Ok(git::read_project_file(&self.root, &name))
+            self.untouched(&name)
         }
+    }
+
+    /// Git holds a link as the text that it names. A checkout with other line ends puts a carriage return on the disk.
+    fn untouched(&self, name: &str) -> Result<Option<Vec<u8>>, CheckError> {
+        if is_link(&self.root, name) {
+            let named = fs::read_link(self.root.join(name)).map_err(crate::work::io)?;
+            return Ok(Some(named.into_os_string().into_vec()));
+        }
+        let Some(bytes) = git::read_project_file(&self.root, name) else {
+            return Ok(None);
+        };
+        if bytes.contains(&b'\r') || may_be_converted(&self.root, name)? {
+            return Ok(Some(git::blob_at(&self.root, self.start, name)?));
+        }
+        Ok(Some(bytes))
     }
 
     /// The first line of the refusal of a changed criteria file that the host prints with no test run. A row that
@@ -205,6 +227,31 @@ impl<'a> Here<'a> {
     pub(super) fn changed(&self) -> &BTreeSet<String> {
         self.changed
     }
+}
+
+/// A link that stands under folders only.
+fn is_link(root: &Path, name: &str) -> bool {
+    let is_one =
+        |path: &Path| fs::symlink_metadata(root.join(path)).is_ok_and(|found| found.is_symlink());
+    let path = Path::new(name);
+    let mut folders = path.ancestors().skip(1);
+    is_one(path) && !folders.any(|folder| !folder.as_os_str().is_empty() && is_one(folder))
+}
+
+/// Whether a `.gitattributes` on the way to the file, or the one of the clone, names a conversion.
+fn may_be_converted(root: &Path, name: &str) -> Result<bool, CheckError> {
+    let top = git::repository(root)?;
+    let place = root.join(name);
+    let folders = place.ancestors().skip(1);
+    let settings = folders
+        .take_while(|folder| folder.starts_with(&top))
+        .map(|folder| folder.join(".gitattributes"))
+        .chain([top.join(".git/info/attributes")]);
+    Ok(settings.filter_map(|file| fs::read(file).ok()).any(|text| {
+        CHANGES_BYTES
+            .iter()
+            .any(|word| text.windows(word.len()).any(|part| part == word.as_bytes()))
+    }))
 }
 
 #[test]
