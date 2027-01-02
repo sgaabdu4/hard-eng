@@ -23,7 +23,6 @@ pub(super) fn is_git_command(name: &str) -> bool {
     if name.is_empty() || name != name.to_ascii_lowercase() || name.contains(['/', '\\']) {
         return false;
     }
-    // One command can name the same alias many times, and the files stay the same while the guard reads it.
     thread_local! {
         static FOUND: std::cell::RefCell<HashMap<String, bool>> = std::cell::RefCell::default();
     }

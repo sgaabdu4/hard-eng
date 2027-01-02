@@ -194,7 +194,6 @@ pub(super) fn alias_texts(
     };
     let mut given = None;
     let mut carried = String::new();
-    // Git runs the alias in the folder and repository that the command names.
     let (mut place, mut shell_place) = (String::new(), String::new());
     for option in &options {
         let Argument::Value(name, value) = option else {
@@ -225,7 +224,6 @@ pub(super) fn alias_texts(
             }
         }
     }
-    // With another work tree Git hands the alias a repository that the guard does not follow.
     if options
         .iter()
         .any(|option| matches!(option, Argument::Value(name, _) if &**name == "--work-tree"))
@@ -279,7 +277,6 @@ pub(super) fn alias_texts(
     if aliases.iter().any(|alias| alias.contains(RUN_TIME)) {
         return Err(Refusal::Hidden("the command of the Git alias"));
     }
-    // Git runs a shell alias from the top of the work tree where it runs.
     let is_shell = |alias: &String| alias.trim_start().starts_with('!');
     if aliases.iter().any(is_shell)
         && let Some(top) = super::aliases::shell_start(&options, folder)
@@ -493,7 +490,6 @@ pub(super) fn pushed_from(
         Ok(texts) => (texts, false),
         Err(_) => (Vec::new(), true),
     };
-    // The texts of the aliases carry the folder and repository of the command, so they run from where it starts.
     let Some((subcommand, rest)) = words.get(at..).and_then(<[Word]>::split_first) else {
         return (None, texts, cwd.to_owned());
     };
@@ -544,7 +540,6 @@ pub(super) fn texts(words: &[Word]) -> Vec<String> {
     let Some(subcommand) = words.get(at) else {
         return Vec::new();
     };
-    // Git runs these in clones that the guard does not read.
     if let Some([text]) = for_each(subcommand, rest) {
         return vec![format!("cd '{RUN_TIME}' && {}", text.text)];
     }

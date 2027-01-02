@@ -151,7 +151,6 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let mut thrown = Vec::new();
             guard::refusal_in(command, &place, Some(&event.cwd), &mut thrown)
                 .or_else(|| {
-                    // Only a command that names Git can push, so other commands are not read twice.
                     if !guard::may_push(command) {
                         return None;
                     }

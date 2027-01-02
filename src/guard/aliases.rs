@@ -3,8 +3,9 @@
 //! Git reads them.
 
 use super::options::{Argument, scan};
-use super::shell::{Call, Word};
+use super::shell::{Call, Reading, Word};
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -194,7 +195,6 @@ fn clone_files(folder: &Path, git_dir: Option<&str>) -> Vec<PathBuf> {
         add(&folder.join(dir));
         return files;
     }
-    // Git finds its clone from the real folder, past links.
     let real = real_folder(folder);
     let starts = std::iter::once(folder).chain(real.as_deref().filter(|real| *real != folder));
     for above in starts.flat_map(Path::ancestors) {
@@ -413,7 +413,6 @@ impl Beside {
 
     /// Whether a redirect of the command can write a file that the aliases of `folder` come from, or one in a folder
     /// of settings that the git call moves.
-    /// `git_folder` is where the git call runs, after its `-C`.
     pub(super) fn writes_read(
         &self,
         (folder, git_folder): (Option<&Path>, Option<&Path>),
@@ -433,14 +432,12 @@ impl Beside {
             .map(|(_, moved)| real(&folder.join(moved)))
             .collect();
         self.targets.iter().any(|target| {
-            // Only the known end of the name is compared, with a file of the same name that was read.
             let end = target.text.rsplit('/').next().unwrap_or_default();
             let same_end = read.iter().any(|file| {
                 file.file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| could_be(end, name))
             });
-            // A relative name can be written from another folder than the one git runs in.
             if !target.is_known() || same_end && !target.text.starts_with('/') {
                 return same_end;
             }
@@ -571,10 +568,8 @@ fn reads_only(command: &str) -> bool {
     writes_none && reading.writes.iter().all(to_other_file)
 }
 
-/// Whether one git call with an alias is the only program of the command that can change a file before Git reads its
-/// settings: beside it stand only `git config`, moves of the folder, `export`, `echo`, `mktemp` and readers that start
-/// no program, with no text that runs.
-pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
+/// Whether one git call with an alias is the only program that can change a file before Git reads its settings.
+pub(super) fn alone(command: &str, reading: &Reading) -> bool {
     // `<>` writes, a work tree moves where Git reads, xargs adds words and a pattern picks its file as it runs.
     let patterned = |w: &Call| {
         w.words
@@ -585,21 +580,23 @@ pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
         return false;
     }
     let moved = command.contains("PATH") || command.contains("env");
-    let mut gits = 0;
-    let all = reading.calls.iter().all(|call| {
+    let (mut gits, mut alias_at, mut others) = (0, 0, Vec::new());
+    for call in &reading.calls {
+        let at = call.at;
         let mut call = call.clone();
         let mut texts = Vec::new();
         super::unwrap(&mut call, &mut texts);
         let quiet =
             texts.is_empty() && call.words.iter().chain(&call.assignments).all(runs_nothing);
         let Some((first, words)) = call.words.split_first() else {
-            return quiet;
+            others.extend((!quiet).then_some(at));
+            continue;
         };
         let plain = call.assignments.is_empty();
-        quiet
+        let reads = quiet
             && match super::program(&first.text) {
                 "git" if super::git::alias_used_in(words, moved).is_some() => {
-                    gits += 1;
+                    (gits, alias_at) = (gits + 1, at);
                     true
                 }
                 // A setting that names a program runs only in a later git, after the alias is read.
@@ -625,19 +622,26 @@ pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
                             .is_none_or(|word| !word.text.starts_with("-v"))
                 }
                 "cd" | "pushd" | "popd" | "echo" | "mktemp" | "head" | "tail" | "grep" | "wc"
-                | "cat" | "cut" | "tr" => plain,
+                | "cat" | "cut" | "tr" | "true" | ":" => plain,
+                "sort" => plain && !words.iter().any(sort_writes),
                 _ => false,
-            }
-    });
-    all && gits == 1
+            };
+        others.extend((!reads).then_some(at));
+    }
+    gits == 1 && others.iter().all(|at| after(reading, alias_at, *at))
+}
+
+/// Whether the call at `at` starts after the one at `first` ends: later, in no loop, function, background or pipeline.
+fn after(reading: &Reading, first: usize, at: usize) -> bool {
+    let simple =
+        reading.loops.is_empty() && reading.functions.is_empty() && reading.background.is_empty();
+    let piped =
+        |pipe: &(Range<usize>, Range<usize>)| pipe.1.contains(&at) && pipe.0.contains(&first);
+    simple && at > first && !reading.pipes.iter().any(piped)
 }
 
 /// Whether a name that `carrier` starts stays no alias: nothing writes a file or gives settings, the rest only reads.
-pub(super) fn launched_alone(
-    command: &str,
-    reading: &super::shell::Reading,
-    carrier: &Call,
-) -> bool {
+pub(super) fn launched_alone(command: &str, reading: &Reading, carrier: &Call) -> bool {
     let to_null = |w: &Call| w.words.get(1).is_some_and(|to| to.text == "/dev/null");
     let starts = |word: &&Word| matches!(&*word.text, "-exec" | "-execdir" | "-ok" | "-okdir");
     let writes = |word: &Word| {
@@ -652,7 +656,9 @@ pub(super) fn launched_alone(
         return false;
     }
     reading.calls.iter().all(|call| {
-        let carries = std::ptr::eq(carrier, call);
+        if std::ptr::eq(carrier, call) || after(reading, carrier.at, call.at) {
+            return true;
+        }
         let (mut call, mut texts) = (call.clone(), Vec::new());
         super::unwrap(&mut call, &mut texts);
         let Some((first, words)) = call.words.split_first() else {
@@ -660,23 +666,33 @@ pub(super) fn launched_alone(
         };
         let with = |flags: &[&str]| words.iter().any(|word| names_start(&word.text, flags));
         texts.is_empty()
+            && call.assignments.is_empty()
             && match super::program(&first.text) {
-                _ if carries => true,
                 "git" => only_reads_files(words),
-                "sort" => !with(&["-o", "--output", "--compress"]),
+                "sort" => !words.iter().any(sort_writes),
                 "less" => !with(&["-o", "-O", "--log"]),
-                "mkdir" | "ls" | "find" => true,
+                "rg" => !with(&["--pre"]),
+                "find" => !words.iter().any(|word| starts(&word) || writes(word)),
+                "mkdir" => true,
                 name => super::record::only_reads(name),
             }
     })
 }
 
-/// Whether a text holds one of the parts.
+/// Whether a word of sort writes a file or starts a program, also shortened or in a row of short options.
+fn sort_writes(word: &Word) -> bool {
+    let text = &*word.text;
+    let long =
+        |name: &str| text.len() > 3 && name.starts_with(text.split('=').next().unwrap_or_default());
+    long("--output")
+        || long("--compress-program")
+        || !text.starts_with("--") && text.starts_with('-') && text.contains('o')
+}
+
 fn names(text: &str, parts: &[&str]) -> bool {
     parts.iter().any(|part| text.contains(part))
 }
 
-/// Whether a text starts with one of the flags.
 fn names_start(text: &str, flags: &[&str]) -> bool {
     flags.iter().any(|flag| text.starts_with(flag))
 }
@@ -767,7 +783,6 @@ pub(super) fn call_folder(options: &[Argument], folder: Option<&Path>) -> Option
 pub(super) fn shell_start(options: &[Argument], folder: Option<&Path>) -> Option<PathBuf> {
     let here = call_folder(options, folder)?;
     let here = real_folder(&here).unwrap_or(here);
-    // A bare repository or a Git folder found first has no work tree above it that Git uses.
     let is_git_folder =
         |above: &Path| above.join("HEAD").is_file() && above.join("objects").is_dir();
     let top = here

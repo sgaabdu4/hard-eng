@@ -129,7 +129,6 @@ pub(crate) fn refusal_in(
         if reading.kept.iter().any(git::carries_hooks_path) {
             return Some(git::override_refusal("").text());
         }
-        // The git calls of the text, also behind a program that only starts the one after it.
         let gits: Vec<std::borrow::Cow<Call>> = reading
             .calls
             .iter()
@@ -152,7 +151,6 @@ pub(crate) fn refusal_in(
             .iter()
             .any(|call| git::alias_used(after_git(call)).is_some());
         let adds = gits.iter().any(|call| git::adds_settings(after_git(call)));
-        // An alias that a part of the command sets counts in its inner shells too.
         all_set.extend(git::set_aliases(gits.iter().map(|call| after_git(call))));
         drop(gits);
         // A text that an alias or another program starts holds its own programs beside the alias.
@@ -397,13 +395,11 @@ pub(crate) fn may_push(text: &str) -> bool {
 pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Option<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut texts = vec![(command.to_owned(), cwd.to_owned())];
-    // An alias may name itself; Git stops that, the reading stops after as many texts as the guard reads.
     let mut left = values::MOST;
     let mut all_set = Vec::new();
     let aliased = installed::Expanded::default();
     let mut seen = HashSet::new();
     while let Some((text, mut here)) = texts.pop() {
-        // An inner text that names no Git starts no push; the caller looked at the whole command.
         if left < values::MOST && !may_push(&text) || !seen.insert((text.clone(), here.clone())) {
             continue;
         }
@@ -935,7 +931,6 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) -> Vec<Argument> {
             given_at_run_time(&mut call.words, replaced.as_deref());
         }
     }
-    // Git's own programs run by their own name, in any capitals on some disks, as `git <name>` does.
     let dashed = started
         .get(..4)
         .is_some_and(|start| start.eq_ignore_ascii_case("git-"));
@@ -944,9 +939,8 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) -> Vec<Argument> {
         installed::is_git_command(&name).then_some(name)
     });
     if let Some(sent) = sent {
-        let rest = call.words.split_off(1);
-        call.words = vec![Word::plain("git"), Word::plain(&sent)];
-        call.words.extend(rest);
+        call.words
+            .splice(..1, [Word::plain("git"), Word::plain(&sent)]);
     }
     of_env
 }
