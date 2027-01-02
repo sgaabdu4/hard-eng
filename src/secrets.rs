@@ -846,8 +846,8 @@ pub(crate) fn scan_by(
 
 const IN_HISTORY: &str = "was committed, so removing the line does not take it out of the history: revoke this key and make a new one";
 
-/// Each key in the whole Git history of `store` that no file of `now` holds and whose fingerprint
-/// is not in `revoked`, named one time with a commit that holds it. The rules and filters are those of the scan of the files.
+/// Each key in the Git history of the project folder `root` that no file of `now` holds and whose fingerprint
+/// is not in `revoked`, named one time with a commit that holds it. `now` is all files of the project. The rules and filters are those of the scan of the files.
 pub(crate) fn history_by(
     (root, store): (&Path, &Path),
     (now, revoked): (&[String], &[String]),
@@ -877,6 +877,8 @@ fn history(
     let report = fs::read_to_string(temp.path().join(REPORT)).unwrap_or_default();
     let run = ran(&report, code)?;
     completed(&run.properties.repository_audit)?;
+    // The history names each file from the top folder, and the project can be a folder in it.
+    let prefix = git::prefix(root).map_err(|error| error.0)?;
     // One text of one file of one commit, so it is read one time.
     let mut texts: BTreeMap<(String, String, String), Vec<Finding>> = BTreeMap::new();
     for finding in run.results {
@@ -885,6 +887,9 @@ fn history(
             let Some(of) = &place.properties.git_metadata else {
                 continue;
             };
+            if !of.file.path.starts_with(&prefix) {
+                continue;
+            }
             let at = (
                 of.commit.date.clone(),
                 of.commit.id.clone(),
@@ -896,9 +901,10 @@ fn history(
             });
         }
     }
-    let held: Vec<String> = now
-        .iter()
-        .filter_map(|path| fs::read_to_string(root.join(path)).ok())
+    // The files are read only where the history names a key.
+    let files = now.iter().filter(|_| !texts.is_empty());
+    let held: Vec<String> = files
+        .filter_map(|path| git::project_text(root, path))
         .collect();
     let mut told = BTreeSet::new();
     let mut locations = Vec::new();
@@ -916,7 +922,7 @@ fn history(
             region.end_line += 1;
         }
         let file = File {
-            path,
+            path: path.strip_prefix(&prefix).unwrap_or(&path).to_owned(),
             size: 0,
             named: false,
             added: Some(added),

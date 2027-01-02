@@ -166,6 +166,57 @@ fn a_history_key_listed_as_revoked_is_not_named_and_one_in_a_file_still_is() -> 
 }
 
 #[test]
+fn a_project_folder_in_a_larger_repository_is_searched_only_in_its_own_history() -> Fine {
+    let mut repo = ready("whole-inner")?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let top = repo.root.clone();
+    repo.root = top.join("web");
+    fs::create_dir(&repo.root)?;
+    for entry in fs::read_dir(&top)? {
+        let name = entry?.file_name();
+        if name != ".git" && name != "web" {
+            fs::rename(top.join(&name), repo.root.join(&name))?;
+        }
+    }
+    fs::create_dir(top.join("other"))?;
+    fs::write(top.join("other/live.py"), "KEY = \"PLANTED-away-key\"\n")?;
+    let gone = repo.root.join("packages/shared/src/gone.ts");
+    fs::write(&gone, "export const gone = \"PLANTED-gone-key\";\n")?;
+    commit(&repo)?;
+    fs::remove_file(&gone)?;
+    commit(&repo)?;
+    let told = whole(&repo)?;
+    let found: Vec<&str> = told
+        .said
+        .lines()
+        .filter(|line| line.contains(" of the Git history "))
+        .filter_map(|line| line.split_once(" secrets "))
+        .map(|(place, _)| place)
+        .collect();
+    assert_eq!(found, ["packages/shared/src/gone.ts:1"], "{}", told.said);
+    assert!(!told.said.contains("live.py"), "{}", told.said);
+    Ok(())
+}
+
+#[test]
+fn a_history_key_that_a_file_without_a_finding_still_holds_is_not_named() -> Fine {
+    let repo = ready("whole-held")?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let first = repo.root.join("packages/shared/src/first.ts");
+    let moved = repo.root.join("packages/shared/src/moved.ts");
+    fs::write(&first, "export const key = \"PLANTED-moved-key\";\n")?;
+    commit(&repo)?;
+    fs::remove_file(&first)?;
+    // The stand-in scanner drops this line from the files, as a filter of the real one can.
+    let line = "export const key = \"PLANTED-moved-key\"; // filtered-from-files\n";
+    fs::write(&moved, line)?;
+    commit(&repo)?;
+    let told = whole(&repo)?;
+    assert!(!told.said.contains(" of the Git history "), "{}", told.said);
+    Ok(())
+}
+
+#[test]
 fn a_history_that_cannot_be_searched_keeps_the_findings_of_the_files() -> Fine {
     let repo = ready("whole-no-history")?;
     faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
