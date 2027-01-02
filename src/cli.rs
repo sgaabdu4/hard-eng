@@ -667,7 +667,10 @@ fn parse_named(
 pub(crate) const PROOFS_FROM_CI: &str = "--proofs-from-ci";
 
 /// Takes a flag with no value out of the words. The value of another flag is left where it is.
-fn take_switch<'a>(words: &[&'a str], name: &str) -> Result<(bool, Vec<&'a str>), String> {
+pub(crate) fn take_switch<'a>(
+    words: &[&'a str],
+    name: &str,
+) -> Result<(bool, Vec<&'a str>), String> {
     let mut is_given = false;
     let mut rest = Vec::new();
     let mut words = words.iter();
@@ -719,6 +722,15 @@ pub(crate) fn parse_witnessed(
     command: &str,
 ) -> Result<(decide::Config, Option<gitlab::Address>), String> {
     let (proofs_from_ci, words) = take_switch(words, PROOFS_FROM_CI)?;
+    parse_switched(&words, command, proofs_from_ci)
+}
+
+/// The same for words from which the switch is taken.
+pub(crate) fn parse_switched(
+    words: &[&str],
+    command: &str,
+    proofs_from_ci: bool,
+) -> Result<(decide::Config, Option<gitlab::Address>), String> {
     let mut address = None;
     let mut rest = Vec::new();
     for pair in words.chunks(2) {
@@ -794,7 +806,7 @@ fn run_decide(words: &[&str]) -> ExitCode {
                     outcome.jobs.len(),
                     outcome.jobs.join(", "),
                     outcome.settled.review,
-                    outcome.settled.proof,
+                    outcome.settled.proof_line(),
                     outcome.settled.eval
                 );
                 ExitCode::SUCCESS

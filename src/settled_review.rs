@@ -30,12 +30,57 @@ pub struct Settled {
     pub unsettled: Vec<Reason>,
     pub is_read: bool,
     pub review: String,
-    pub proof: String,
+    /// The criteria files that this machine verified.
+    pub proof_here: usize,
+    /// The ones with no stored run here, for which the host job stands in.
+    pub proof_host: usize,
+    /// The rows whose test no command of hard-eng runs, each as "row N (id) of file".
+    pub not_run: Vec<String>,
+    /// The sentences that follow the proofs in the answer of `decide`.
+    pub proof_notes: Vec<String>,
     /// Empty when the change touches no feature with an eval.
     pub eval: String,
     pub is_eval_waived: bool,
-    /// Empty unless the host job stood in for a stored proof run.
-    pub proof_from_host: String,
+}
+
+impl Settled {
+    /// The proof part of the line that `decide` allows with.
+    pub(crate) fn proof_line(&self) -> String {
+        let mut told = vec![self.proof_told(true)];
+        told.extend_from_slice(&self.proof_notes);
+        told.join(" ")
+    }
+
+    /// What `decide` and `merge` tell of the proofs. `with_here`: also how many files this machine verified,
+    /// which a merge leaves to the decision. Empty when there is nothing to tell.
+    pub(crate) fn proof_told(&self, with_here: bool) -> String {
+        let files = |count: usize, one: &str, many: &str| match count {
+            1 => format!("1 criteria file of this change {one}"),
+            _ => format!("{count} criteria files of this change {many}"),
+        };
+        let mut told = Vec::new();
+        // With a row that nobody ran, no file is called verified.
+        if with_here && self.proof_here > 0 && self.not_run.is_empty() {
+            told.push(files(self.proof_here, "is verified.", "are verified."));
+        }
+        if self.proof_host > 0 {
+            let by_host = format!("judged by the host job {}.", jobs::VERIFY_HOST);
+            let (one, many) = (format!("was {by_host}"), format!("were {by_host}"));
+            told.push(files(self.proof_host, &one, &many));
+        }
+        if !self.not_run.is_empty() {
+            let no = if told.is_empty() { "no" } else { "No" };
+            let rows = self.not_run.join(", ");
+            told.push(format!("{no} command of hard-eng ran the test of {rows}."));
+        }
+        if told.is_empty() {
+            if !with_here {
+                return String::new();
+            }
+            told.push("this change has no criteria file.".into());
+        }
+        format!("Proof: {}", told.join(" "))
+    }
 }
 
 pub(crate) fn settle(
@@ -64,64 +109,30 @@ pub(crate) fn settle(
     if let Some(what) = design::unsettled(root, &start, head, branch)? {
         settled.unsettled.push(place.design(what)?);
     }
-    let mut not_run = Vec::new();
-    let mut judged = stored_proof::judge(root, base, &start, head, &mut not_run)?;
+    let mut judged = stored_proof::judge(root, base, &start, head, &mut settled.not_run)?;
     // A decision that allows needs the green host job, and that job judges each criteria file of the head.
     let is_verify = |job: &String| jobs::host_job(job) == Some(jobs::VERIFY_HOST);
-    let mut from_host = 0;
     if host_proofs.is_some_and(|expected| expected.iter().any(is_verify)) {
         for (_, fault) in &mut judged {
             if matches!(fault, Some(Fault::NotRun)) {
                 *fault = None;
-                from_host += 1;
+                settled.proof_host += 1;
             }
         }
     }
     let is_verified =
         |(_, fault): &&(String, Option<Fault>)| !matches!(fault, Some(Fault::TestGone(_)));
-    let here = judged.iter().filter(is_verified).count() - from_host;
-    let mut told = Vec::new();
-    match here {
-        0 => {}
-        1 => told.push("1 criteria file of this change is verified.".to_owned()),
-        many => told.push(format!(
-            "{many} criteria files of this change are verified."
-        )),
-    }
-    let by_host = format!("judged by the host job {}", jobs::VERIFY_HOST);
-    match from_host {
-        0 => {}
-        1 => told.push(format!("1 criteria file of this change was {by_host}.")),
-        many => told.push(format!(
-            "{many} criteria files of this change were {by_host}."
-        )),
-    }
-    if told.is_empty() {
-        told.push("this change has no criteria file.".into());
-    }
-    settled.proof = format!("Proof: {}", told.join(" "));
-    if from_host > 0 {
-        let files = if from_host == 1 { "file" } else { "files" };
-        settled.proof_from_host = format!(
-            "Proof: the host job {} stood in for the stored proof run of {from_host} criteria {files}.",
-            jobs::VERIFY_HOST
-        );
-    }
-    if !not_run.is_empty() {
-        let rows = not_run.join(", ");
-        settled.proof = format!("Proof: no command of hard-eng ran the test of {rows}.");
-    }
+    settled.proof_here = judged.iter().filter(is_verified).count() - settled.proof_host;
     let evals = place.evals(&start, &edits)?;
     if let Some(why) = plan_owed::missing(root, (&start, head), edits)? {
         let next = plan_owed::NEXT.into();
         settled.unsettled.push(Reason::PlanMissing { why, next });
     }
     for line in taken_proofs::lines(root, &start, head)? {
-        settled.proof.push_str(&format!(" {line}."));
+        settled.proof_notes.push(format!("{line}."));
     }
-    for line in handed::told(root, &start, head).map_err(CheckError)? {
-        settled.proof.push_str(&format!(" {line}"));
-    }
+    let handed = handed::told(root, &start, head).map_err(CheckError)?;
+    settled.proof_notes.extend(handed);
     for (file, fault) in judged {
         let Some(fault) = fault else { continue };
         let words = stored_proof::words(base, &file);
