@@ -7,6 +7,7 @@ use crate::host::{Host, Next, PAGE, is_repo_name};
 use crate::host_write::{Login, only_writer, url_path, writers_path};
 use crate::jobs;
 use contexts::Seen;
+use globset::GlobBuilder;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -602,10 +603,72 @@ struct Listed {
     name: String,
     target: String,
     enforcement: String,
+    source_type: Option<String>,
+    source: Option<String>,
 }
 
-/// Tells each ruleset of a branch that is not active, and gives the step of each.
-fn off_rulesets(report: &mut Report, host: &Host, repo: &str, default: &str) -> Vec<String> {
+#[derive(Deserialize)]
+struct Covers {
+    conditions: Option<Conditions>,
+}
+
+#[derive(Deserialize)]
+struct Conditions {
+    ref_name: Option<RefNames>,
+}
+
+#[derive(Deserialize)]
+struct RefNames {
+    include: Vec<String>,
+    exclude: Vec<String>,
+}
+
+/// The first of the judged branches that the ruleset is for. `judged` starts with the default branch.
+fn covered<'a>(
+    host: &Host,
+    repo: &str,
+    id: u64,
+    judged: &[&'a str],
+) -> Result<Option<&'a str>, Unread> {
+    let path = format!("/repos/{repo}/rulesets/{id}");
+    let set: Covers = found(host, &path)?;
+    let Some(names) = set.conditions.and_then(|conditions| conditions.ref_name) else {
+        return Ok(None);
+    };
+    let mut hit = None;
+    for (at, branch) in judged.iter().enumerate() {
+        let full = format!("refs/heads/{branch}");
+        let holds = |patterns: &[String]| -> Result<bool, Unread> {
+            for pattern in patterns {
+                let matched = match pattern.as_str() {
+                    "~ALL" => true,
+                    "~DEFAULT_BRANCH" => at == 0,
+                    other => GlobBuilder::new(other)
+                        .literal_separator(true)
+                        .build()
+                        .map_err(|error| Unread::Why(format!("GET {path}: {error}")))?
+                        .compile_matcher()
+                        .is_match(&full),
+                };
+                if matched {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        if holds(&names.include)? && !holds(&names.exclude)? {
+            hit = Some(*branch);
+            break;
+        }
+    }
+    Ok(hit)
+}
+
+/// Tells each ruleset that is not active, and gives the step of each that the repository can repair
+/// and that is for a judged branch.
+fn off_rulesets(report: &mut Report, host: &Host, repo: &str, judged: &[&str]) -> Vec<String> {
+    let default = judged.first().copied().unwrap_or_default();
+    let shown = default.escape_default().to_string();
     let path = format!("/repos/{repo}/rulesets?includes_parents=true&per_page={PAGE}");
     let listed = get(host, &path).and_then(|got| match got {
         Got::Found(body, Next::No) => {
@@ -617,39 +680,65 @@ fn off_rulesets(report: &mut Report, host: &Host, repo: &str, default: &str) -> 
         }
         Got::Found(..) => Err(cut(&path)),
         Got::Missing(message) => Err(Unread::Why(format!(
-            "GET {path}: the host answered 404 {message:?}; {ADMIN}"
+            "GET {path}: the host answered 404 {message:?}"
         ))),
     });
     let sets = match listed {
         Ok(sets) => sets,
         Err(Unread::Plan(_)) => return Vec::new(),
         Err(Unread::Why(why)) => {
-            report.fault("not-checked", default, &why);
+            let why = why.replace(ADMIN, "the list needs the right Metadata: read");
+            report.fault("not-checked", &shown, &why);
             return Vec::new();
         }
     };
     let off = sets
         .into_iter()
         .filter(|set| set.target == "branch" && set.enforcement != "active");
-    off.map(|set| {
-        let Listed {
-            id,
-            name,
-            enforcement,
-            ..
-        } = set;
-        let step = "read its rules; turn it on if they still hold, or delete it";
-        report.fault(
-            "ruleset-off",
-            default,
-            &format!(
-                "ruleset {id} {name:?} is {}, so it holds nothing. Next step: {step}",
-                enforcement.escape_default()
-            ),
+    let mut steps = Vec::new();
+    for set in off {
+        let told = format!(
+            "ruleset {} {:?} is {}, so it holds nothing",
+            set.id,
+            set.name,
+            set.enforcement.escape_default()
         );
-        format!("ruleset {id} {name:?}: {step}")
-    })
-    .collect()
+        let mut note = |why: &str| {
+            report.lines.push(format!("note: {shown}: {told}; {why}"));
+        };
+        if let Some(owner) = set
+            .source_type
+            .as_deref()
+            .filter(|kind| *kind != "Repository")
+        {
+            let name = set.source.as_deref().unwrap_or_default();
+            note(&format!(
+                "it belongs to the {} {}, and only that owner can change it",
+                owner.escape_default(),
+                name.escape_default()
+            ));
+        } else if set.enforcement == "evaluate" {
+            note("it is in trial, and records what it would stop");
+        } else {
+            match covered(host, repo, set.id, judged) {
+                Ok(Some(branch)) => {
+                    let step = "read its rules; turn it on if they still hold, or delete it";
+                    let branch = branch.escape_default().to_string();
+                    report.fault(
+                        "ruleset-off",
+                        &branch,
+                        &format!("{told}. Next step: {step}"),
+                    );
+                    steps.push(format!("ruleset {} {:?}: {step}", set.id, set.name));
+                }
+                Ok(None) => note("it is for no judged branch"),
+                Err(Unread::Plan(why) | Unread::Why(why)) => {
+                    report.fault("not-checked", &shown, &why);
+                }
+            }
+        }
+    }
+    steps
 }
 
 fn cut(path: &str) -> Unread {
@@ -929,7 +1018,8 @@ fn run(config: &Config, host: &Host) -> Result<Report, String> {
         commands: Vec::new(),
         by_hand: Vec::new(),
     };
-    let off = off_rulesets(&mut report, host, repo, &shown(&default_branch));
+    let judged: Vec<&str> = wanted.iter().map(|(name, _)| *name).collect();
+    let off = off_rulesets(&mut report, host, repo, &judged);
     repairs.by_hand.extend(off);
     let mut source = None;
     let alone = Alone::new();

@@ -45,6 +45,8 @@ struct World {
     required: Vec<&'static str>,
     ruled: bool,
     enforcement: &'static str,
+    /// A second ruleset: the kind of its owner, its enforcement and the branches that it is for.
+    spare: Option<(&'static str, &'static str, &'static str)>,
     heads: Vec<Head>,
     site: &'static str,
     ci: &'static str,
@@ -63,6 +65,7 @@ fn standard() -> World {
         required: vec!["check", "verify"],
         ruled: true,
         enforcement: "active",
+        spare: None,
         heads: vec![head(&["check", "verify", NAME]); 3],
         site: "on: pull_request\n",
         ci: JOBS,
@@ -200,12 +203,23 @@ fn answer(world: &World, target: &str) -> Reply {
         "" => Reply::json(&json!({"default_branch": "main"})),
         "/collaborators" => Reply::json(&json!([])),
         "/rules/branches/main" => Reply::json(&rules(world)),
-        "/rulesets" => Reply::json(&json!([
-            {"id": 1, "name": "keep main", "target": "branch", "enforcement": world.enforcement},
-        ])),
-        "/rulesets/1" => Reply::json(
-            &json!({"enforcement": world.enforcement, "bypass_actors": [], "current_user_can_bypass": "never"}),
-        ),
+        "/rulesets" => {
+            let mut sets = vec![
+                json!({"id": 1, "name": "keep main", "target": "branch", "enforcement": world.enforcement, "source_type": "Repository"}),
+            ];
+            sets.extend(world.spare.map(|(owner, enforcement, _)| {
+                json!({"id": 2, "name": "spare", "target": "branch", "enforcement": enforcement, "source_type": owner, "source": "acme"})
+            }));
+            Reply::json(&json!(sets))
+        }
+        "/rulesets/1" => Reply::json(&json!({
+            "enforcement": world.enforcement, "bypass_actors": [], "current_user_can_bypass": "never",
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        })),
+        "/rulesets/2" => {
+            let refs = world.spare.map(|(.., refs)| refs);
+            Reply::json(&json!({"conditions": {"ref_name": {"include": [refs], "exclude": []}}}))
+        }
         "/branches/main/protection" => told(404, &json!({"message": "Branch not protected"})),
         "/pulls" => {
             let pulls: Vec<Value> = (0..world.heads.len())
@@ -661,5 +675,37 @@ fn a_required_check_that_left_the_newest_requests_and_the_tip_is_a_fault() -> Te
     host.set(|world| world.heads[2].checks.push(("old name", "completed", CI)))?;
     let answer = host.ask()?;
     assert!(!answer.has("check-never-made: "), "{}", answer.out);
+    Ok(())
+}
+
+#[test]
+fn an_off_ruleset_that_is_not_for_the_branch_to_repair_is_a_note() -> Tested {
+    let world = World {
+        spare: Some(("Repository", "disabled", "refs/heads/release/*")),
+        ..plain()
+    };
+    let host = host("contexts-elsewhere", world)?;
+    let told = "note: main: ruleset 2 \"spare\" is disabled, so it holds nothing; it is for no judged branch";
+    let answer = host.ask()?;
+    answer.passes();
+    assert!(answer.has(told), "{}", answer.out);
+
+    for (owner, enforcement, why) in [
+        (
+            "Organization",
+            "disabled",
+            "it belongs to the Organization acme",
+        ),
+        ("Repository", "evaluate", "it is in trial"),
+    ] {
+        host.set(|world| world.spare = Some((owner, enforcement, "~ALL")))?;
+        let answer = host.ask()?;
+        answer.passes();
+        assert!(answer.out.contains(why), "{}", answer.out);
+    }
+
+    host.set(|world| world.spare = Some(("Repository", "disabled", "refs/heads/ma*")))?;
+    host.ask()?
+        .fails("ruleset-off: main: ruleset 2 \"spare\" is disabled");
     Ok(())
 }
