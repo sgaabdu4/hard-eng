@@ -129,22 +129,38 @@ pub(crate) fn refusal_in(
         if reading.kept.iter().any(git::carries_hooks_path) {
             return Some(git::override_refusal("").text());
         }
-        let is_git = |call: &&shell::Call| {
-            call.words
-                .first()
-                .is_some_and(|first| program(&first.text) == "git")
-        };
-        let mut gits = reading.calls.iter().filter(is_git);
+        // The git calls of the text, also behind a program that only starts the one after it.
+        let gits: Vec<std::borrow::Cow<Call>> = reading
+            .calls
+            .iter()
+            .filter_map(|call| {
+                let first = program(&call.words.first()?.text);
+                if first == "git" {
+                    return Some(std::borrow::Cow::Borrowed(call));
+                }
+                let names_git = call.words.iter().any(|word| program(&word.text) == "git");
+                let mut call = wrapper(first).filter(|_| names_git).map(|_| call.clone())?;
+                unwrap(&mut call, &mut Vec::new());
+                let is_git = call.words.first().is_some_and(|first| first.text == "git");
+                is_git.then_some(std::borrow::Cow::Owned(call))
+            })
+            .collect();
+        fn after_git(call: &Call) -> &[Word] {
+            call.words.get(1..).unwrap_or_default()
+        }
         let uses_alias = gits
-            .clone()
-            .any(|call| git::alias_used(call.words.get(1..).unwrap_or_default()).is_some());
-        let adds = gits.any(|call| git::adds_settings(call.words.get(1..).unwrap_or_default()));
+            .iter()
+            .any(|call| git::alias_used(after_git(call)).is_some());
+        let adds = gits.iter().any(|call| git::adds_settings(after_git(call)));
+        // An alias that a part of the command sets counts in its inner shells too.
+        all_set.extend(git::set_aliases(gits.iter().map(|call| after_git(call))));
+        drop(gits);
         // A text that an alias or another program starts holds its own programs beside the alias.
         if uses_alias && text == command {
             beside
                 .others_read
-                .get_or_init(|| aliases::alone(&text, &reading, None));
-        } else if uses_alias && !aliases::alone(&text, &reading, None) {
+                .get_or_init(|| aliases::alone(&text, &reading));
+        } else if uses_alias && !aliases::alone(&text, &reading) {
             return Some(ALONE.to_owned());
         }
         // Folders of settings exported before every call count as if they stood in front of each git.
@@ -161,14 +177,7 @@ pub(crate) fn refusal_in(
                 first.is_some_and(|name| SHELLS.contains(&name))
                     && call.assignments.iter().any(git::moves_settings)
             });
-        // An alias that a part of the command sets counts in its inner shells too.
-        all_set.extend(git::set_aliases(
-            reading
-                .calls
-                .iter()
-                .filter(is_git)
-                .map(|call| call.words.get(1..).unwrap_or_default()),
-        ));
+        let settings_moved = moved_before;
         let set = all_set.clone();
         let effects = request::Effects::of(&reading);
         let whole = before.at(&effects, usize::MAX, cwd);
@@ -248,13 +257,13 @@ pub(crate) fn refusal_in(
                     &mut inner,
                     (&set, &aliased, &beside, &|_| beside.others_read()),
                 );
-                // A name that the words of another program start is refused when it is an alias; another name, that a
-                // part of the command could make one, only beside more than that program.
-                let (one, carried_alone) = (one_tail(&carried), OnceCell::new());
+                // A name that the words of another program start is refused when it is an alias; another name only
+                // where the command could make it one.
+                let (one, carried_alone) = (one_tail(&carried) && !settings_moved, OnceCell::new());
                 let carried_alone = |defined: bool| {
                     !defined
                         && *carried_alone
-                            .get_or_init(|| one && aliases::alone(&text, &reading, Some(call)))
+                            .get_or_init(|| one && aliases::launched_alone(&text, &reading, call))
                 };
                 let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
                 for carried in carried {
@@ -368,7 +377,7 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
 }
 
 /// Why a push is refused when the command holds more shell texts than the guard reads.
-pub(crate) const UNREAD_PUSH: &str = "The guard reads 1000 shell texts of a command, and a text past them can push. Next step: split the command into shorter ones.";
+pub(crate) const UNREAD_PUSH: &str = "The guard reads 1000 inner shell texts that name Git, and a text past them can push. Next step: split the command into shorter ones.";
 
 /// Whether a text names Git or a push. Quotes and backslashes can split a name, so they are taken out first; a disk
 /// can read any capitals.

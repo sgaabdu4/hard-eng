@@ -409,8 +409,7 @@ impl Beside {
     /// readers.
     pub(super) fn others_read(&self) -> bool {
         *self.others_read.get_or_init(|| {
-            super::shell::read(&self.command)
-                .is_ok_and(|reading| alone(&self.command, &reading, None))
+            super::shell::read(&self.command).is_ok_and(|reading| alone(&self.command, &reading))
         })
     }
 
@@ -576,12 +575,8 @@ fn reads_only(command: &str) -> bool {
 
 /// Whether one git call with an alias is the only program of the command that can change a file before Git reads its
 /// settings: beside it stand only `git config`, moves of the folder, `export`, `echo`, `mktemp` and readers that start
-/// no program, with no text that runs. A `carrier` that starts the git call stands in its place.
-pub(super) fn alone(
-    command: &str,
-    reading: &super::shell::Reading,
-    carrier: Option<&Call>,
-) -> bool {
+/// no program, with no text that runs.
+pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
     // A read and write redirect writes a file too, a work tree moves where Git reads, and xargs adds words at run time.
     if ["<>", "GIT_WORK_TREE", "xargs"]
         .iter()
@@ -602,24 +597,6 @@ pub(super) fn alone(
     let moved = command.contains("PATH") || command.contains("env");
     let mut gits = 0;
     let all = reading.calls.iter().all(|call| {
-        if carrier.is_some_and(|carrier| std::ptr::eq(carrier, call)) {
-            gits += 1;
-            // The carrier starts the git call once, in this folder, and starts or writes nothing else; no variable
-            // can give Git settings.
-            let inner = call.words.get(1..call.words.len().saturating_sub(1));
-            let writes = |word: &Word| {
-                let text = &*word.text;
-                [";", "+", "-delete", "-execdir"].contains(&text)
-                    || ["-fprint", "-fls", "-ok"]
-                        .iter()
-                        .any(|flag| text.starts_with(flag))
-            };
-            return !["GIT_", "HOME", "XDG_"]
-                .iter()
-                .any(|name| command.contains(name))
-                && !inner.unwrap_or_default().iter().any(writes)
-                && call.words.iter().chain(&call.assignments).all(runs_nothing);
-        }
         let mut call = call.clone();
         let mut texts = Vec::new();
         super::unwrap(&mut call, &mut texts);
@@ -650,7 +627,10 @@ pub(super) fn alone(
                     words.get(at).is_some_and(|name| name.text == "config")
                         && !words.get(at..).unwrap_or_default().iter().any(edits)
                 }
-                "export" => words.iter().all(|word| super::is_assignment(&word.text)),
+                "export" => words.iter().all(|word| {
+                    super::is_assignment(&format!("{}=", word.text.trim_end_matches('=')))
+                        || super::is_assignment(&word.text)
+                }),
                 "printf" => {
                     plain
                         && words
@@ -663,6 +643,67 @@ pub(super) fn alone(
             }
     });
     all && gits == 1
+}
+
+/// Whether a name that is no alias yet, which the words of `carrier` start, stays none: nothing in the command writes a
+/// file or gives Git settings, and the carrier starts that git call once, in this folder, and nothing else.
+pub(super) fn launched_alone(
+    command: &str,
+    reading: &super::shell::Reading,
+    carrier: &Call,
+) -> bool {
+    let to_null = |write: &Call| {
+        write
+            .words
+            .get(1)
+            .is_some_and(|target| target.text == "/dev/null")
+    };
+    let starts = |word: &&Word| matches!(&*word.text, "-exec" | "-execdir" | "-ok" | "-okdir");
+    let writes = |word: &Word| {
+        matches!(&*word.text, "-execdir" | "-okdir" | "-delete")
+            || ["-fprint", "-fls"]
+                .iter()
+                .any(|flag| word.text.starts_with(flag))
+    };
+    if ["GIT_", "HOME", "XDG_", "<>"]
+        .iter()
+        .any(|name| command.contains(name))
+        || !reading.writes.iter().all(to_null)
+        || carrier.words.iter().filter(starts).count() > 1
+        || carrier.words.iter().any(writes)
+    {
+        return false;
+    }
+    reading.calls.iter().all(|call| {
+        let carries = std::ptr::eq(carrier, call);
+        let mut call = call.clone();
+        let mut texts = Vec::new();
+        super::unwrap(&mut call, &mut texts);
+        let Some((first, words)) = call.words.split_first() else {
+            return texts.is_empty();
+        };
+        let with = |flags: &[&str]| {
+            words
+                .iter()
+                .any(|word| flags.iter().any(|flag| word.text.starts_with(flag)))
+        };
+        texts.is_empty()
+            && match super::program(&first.text) {
+                _ if carries => true,
+                "git" => only_reads_files(words),
+                "sort" => !with(&["-o", "--output", "--compress"]),
+                "less" => !with(&["-o", "-O", "--log"]),
+                "uniq" => {
+                    words
+                        .iter()
+                        .filter(|word| !word.text.starts_with('-'))
+                        .count()
+                        < 2
+                }
+                "mkdir" | "ls" | "find" => true,
+                name => super::record::only_reads(name),
+            }
+    })
 }
 
 /// Whether the shell runs no program to fill in a word: plain variables and `$(mktemp -d)` alone.

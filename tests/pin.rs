@@ -2331,7 +2331,7 @@ fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
     assert!(told.contains("pre-push hook of your own"), "{near}: {told}");
     for (from, push) in [(&project, &hidden), (&start, &far)] {
         let told = from.guard(push)?;
-        for part in ["\"deny\"", "1000 shell texts", "Next step: "] {
+        for part in ["\"deny\"", "1000 inner shell texts", "Next step: "] {
             assert!(told.contains(part), "{push}: {told}");
         }
     }
