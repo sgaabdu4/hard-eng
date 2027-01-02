@@ -809,7 +809,23 @@ fn a_bar_that_stands_past_the_edge_of_the_screen_is_new() -> Fine {
             ("/long", &long),
         ],
         words,
-    )
+    )?;
+    // A page a bit longer than the screen, with a footer or a bar after its text, is no app shell.
+    let short = |bar: &str, height: &str| {
+        format!(
+            "<main style='height:800px'><h1>Home</h1></main><{bar} style='height:{height};display:block;background:#eee'>{links}</{bar}>"
+        )
+    };
+    assert_no_line(
+        &["390"],
+        &[
+            ("/footer", &short("footer", "150px")),
+            ("/after", &short("nav", "56px")),
+        ],
+        words,
+    )?;
+    // At 768 px and more the page is no phone page.
+    assert_no_line(&["1280"], &[("/fixed", &fixed("-7px"))], words)
 }
 
 #[test]
