@@ -31,9 +31,5 @@
         "test": "an_action_is_judged_and_a_workflow_that_breaks_with_it_too"
       }
     }
-  ],
-  "flow": [
-    "flowchart TD\n  A[\"A project job\"] --> B[\"zizmor 1.33.1\"]",
-    "flowchart TD\n  A[\"A project job\"] --> B[\"zizmor 1.34.0\"]"
   ]
 }

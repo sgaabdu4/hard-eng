@@ -31,9 +31,5 @@
         "test": "an_equal_start_an_equal_list_of_parameters_and_an_equal_test_are_no_copies"
       }
     }
-  ],
-  "flow": [
-    "flowchart TD\n  A[\"A project job\"] --> B[\"jscpd 5.4.4\"]",
-    "flowchart TD\n  A[\"A project job\"] --> B[\"jscpd 5.5.0\"]"
   ]
 }
