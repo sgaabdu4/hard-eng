@@ -64,7 +64,7 @@ pub(super) fn missing(run: &Run<'_>, workflows: &[String]) -> Result<Vec<Locatio
     Ok(found)
 }
 
-/// The jobs with no limit that the base had in the workflows that the change touched or deleted, but for those in `new`.
+/// The jobs with no limit that left a workflow that the change touched or deleted, but for those in `new`: the base had them there, and they stand there no longer.
 fn left_jobs(run: &Run<'_>, new: &BTreeSet<String>) -> Result<Vec<(String, Value)>, CheckError> {
     let held = read_already(run);
     let mut texts = Vec::new();
@@ -76,17 +76,26 @@ fn left_jobs(run: &Run<'_>, new: &BTreeSet<String>) -> Result<Vec<(String, Value
         }
         let read = run.old_workflows.and_then(|read| read.get(path));
         if let Some(bytes) = held.as_ref().and_then(|texts| texts.held.get(path)) {
-            texts.extend(String::from_utf8(bytes.clone()).ok());
+            let was = String::from_utf8(bytes.clone()).ok();
+            texts.extend(was.map(|was| (path.clone(), was)));
         } else if let Some(Some(was)) = read {
-            texts.push(was.clone());
+            texts.push((path.clone(), was.clone()));
         } else {
             unread.push(path.clone());
         }
     }
-    let more = git::texts_at(run.root, run.base, &unread)?;
-    let more = more.into_iter();
-    texts.extend(more.filter_map(|(_, bytes)| String::from_utf8(bytes).ok()));
-    Ok(texts.iter().flat_map(|text| unlimited(text)).collect())
+    for (path, bytes) in git::texts_at(run.root, run.base, &unread)? {
+        texts.extend(String::from_utf8(bytes).ok().map(|was| (path, was)));
+    }
+    let mut left = Vec::new();
+    for (path, was) in texts {
+        let stands = text_of(run.root, &path).map_or_else(Vec::new, |now| jobs(&now));
+        let gone = unlimited(&was)
+            .into_iter()
+            .filter(|job| !stands.iter().any(|(had, _)| had == job));
+        left.extend(gone);
+    }
+    Ok(left)
 }
 
 /// The text at the base of each changed workflow, None for a new one, and which of them the base had not at their path.
@@ -174,8 +183,15 @@ fn old_of(run: &Run<'_>, files: &[String]) -> Result<Old, CheckError> {
     Ok((found, new))
 }
 
-/// The name and the steps of each job that runs on a machine and names no limit. A job that calls another workflow takes the limits of that one.
+/// The name and the steps of each job that runs on a machine and names no limit.
 fn unlimited(text: &str) -> Vec<(String, Value)> {
+    let jobs = jobs(text).into_iter();
+    jobs.filter_map(|(job, has_limit)| (!has_limit).then_some(job))
+        .collect()
+}
+
+/// Each job that runs on a machine, with its name, its steps and whether it names a limit. A job that calls another workflow takes the limits of that one.
+fn jobs(text: &str) -> Vec<((String, Value), bool)> {
     let Ok(value) = yaml(text) else {
         return Vec::new();
     };
@@ -185,9 +201,10 @@ fn unlimited(text: &str) -> Vec<(String, Value)> {
         let (Some(name), Some(job)) = (name.as_str(), job.as_mapping()) else {
             continue;
         };
-        if !job.contains_key("uses") && !job.contains_key("timeout-minutes") {
+        if !job.contains_key("uses") {
             let steps = job.get("steps").cloned().unwrap_or(Value::Null);
-            found.push((name.to_owned(), steps));
+            let has_limit = job.contains_key("timeout-minutes");
+            found.push(((name.to_owned(), steps), has_limit));
         }
     }
     found

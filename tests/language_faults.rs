@@ -962,6 +962,30 @@ fn a_job_moved_unchanged_into_a_new_workflow_stays_old() -> Tested {
     Ok(())
 }
 
+/// A job that is copied, and still stands in the workflow it came from, is a new job.
+#[test]
+fn a_job_copied_into_a_new_workflow_is_a_new_one() -> Tested {
+    let head = "name: C\non: push\npermissions: {}\njobs:\n";
+    let test = "  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo test\n";
+    let old = format!("{head}{test}");
+    let repo = project("faults-job-copied", &[(".github/workflows/ci.yml", &old)])?;
+    let edited = old.replace("on: push", "on: pull_request");
+    write(&repo.root, ".github/workflows/ci.yml", &edited)?;
+    write(&repo.root, ".github/workflows/nightly.yml", &old)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["nightly.yml:5 job-time-limit: "],
+    );
+    // A limit on the job that stays does not make the copy an old one.
+    let limited = format!("{edited}    timeout-minutes: 5\n");
+    write(&repo.root, ".github/workflows/ci.yml", &limited)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["nightly.yml:5 job-time-limit: "],
+    );
+    Ok(())
+}
+
 /// A workflow moved aside for a new one at its path keeps its old jobs old.
 #[test]
 fn a_workflow_moved_aside_for_a_new_one_keeps_its_old_jobs_old() -> Tested {
