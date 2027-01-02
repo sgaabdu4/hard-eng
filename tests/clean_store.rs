@@ -295,6 +295,10 @@ fn a_tool_version_goes_after_30_days_with_no_use_and_the_pin_stays() -> Tested {
     let [young, _] = version("0.0.2", Some(29))?;
     let [new, new_stamp] = version("0.0.3", None)?;
     let [pinned, _] = version(pin, Some(100))?;
+    let beside = |name: &str| world.folder(&format!("tools/agent-browser/{name}"), DAY, 10);
+    let (with_old, with_young) = (beside("bin-0.0.1")?, beside("bin-0.0.2")?);
+    // An earlier release removes a version and knows nothing of the folder beside it.
+    let orphan = beside("bin-7.7.7")?;
     let notes = world.folder("tools/agent-browser/notes", 100 * DAY, 10)?;
     let outside = world.top.join("outside");
     fs::create_dir_all(&outside)?;
@@ -304,6 +308,8 @@ fn a_tool_version_goes_after_30_days_with_no_use_and_the_pin_stays() -> Tested {
     world.check()?;
     let all = [&old, &old_stamp, &young, &new, &pinned, &notes, &link];
     assert_eq!(gone(&all), [old, old_stamp]);
+    assert!(!with_old.exists() && with_young.exists());
+    assert!(!orphan.exists(), "its version went another way");
     assert!(outside.join("work").exists());
     assert!(age(&new_stamp)? < Duration::from_secs(60), "no stamp");
     set_time(&new_stamp, 31 * DAY)?;
