@@ -717,6 +717,21 @@ fn a_read_of_the_environment_outside_the_settings_files_is_named() -> Tested {
         ),
         (
             "src/bad.py",
+            "from os import *\nKEY = getenv(\"KEY\")\n",
+            Some(2),
+        ),
+        (
+            "src/bad.py",
+            "from os import *\nKEY = environ[\"KEY\"]\n",
+            Some(2),
+        ),
+        (
+            "src/bad.py",
+            "from os import path, \\\n    getenv\nKEY = getenv(\"KEY\")\n",
+            Some(3),
+        ),
+        (
+            "src/bad.py",
             "from app import getenv\nKEY = getenv(\"KEY\")\n",
             None,
         ),

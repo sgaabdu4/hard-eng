@@ -4,6 +4,7 @@ use crate::project::{self, Project};
 use crate::recordings::Finding;
 use crate::{added_places, design_library};
 use ast_grep_core::tree_sitter::LanguageExt as _;
+use ast_grep_core::{Doc, Node};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -51,18 +52,22 @@ fn is_bare(words: &[Cow<'_, str>], at: usize, is_os: bool) -> bool {
     }
 }
 
-/// Whether `from os import` names `getenv` or `environ`, also over lines in brackets.
-fn imports_environment(text: &str) -> bool {
-    text.split("from os import").skip(1).any(|rest| {
-        let rest = rest.trim_start();
-        let names = match rest.strip_prefix('(') {
-            Some(inner) => inner.split(')').next(),
-            None => rest.lines().next(),
-        };
-        let mut words = names
-            .unwrap_or_default()
-            .split(|sign: char| !sign.is_alphanumeric() && sign != '_');
-        words.any(|word| word == "getenv" || word == "environ")
+/// Whether a `from os import` takes `getenv` or `environ`, by name or by `*`.
+fn imports_environment<D: Doc>(root: Node<'_, D>) -> bool {
+    let imports = root
+        .dfs()
+        .filter(|node| node.kind() == "import_from_statement")
+        .filter(|node| {
+            node.field("module_name")
+                .is_some_and(|name| name.text() == "os")
+        });
+    let mut parts = imports.flat_map(|node| node.children().collect::<Vec<_>>());
+    parts.any(|part| {
+        // The name of an `as` import is in front of the `as`.
+        let name = part
+            .field("name")
+            .map_or_else(|| part.text(), |name| name.text());
+        part.kind() == "wildcard_import" || matches!(&*name, "getenv" | "environ")
     })
 }
 
@@ -119,7 +124,7 @@ pub(crate) fn reads_outside(
         let tree = language.ast_grep(text);
         let tokens: Vec<_> = tree.root().dfs().filter(|node| node.is_leaf()).collect();
         let words: Vec<_> = tokens.iter().map(|node| node.text()).collect();
-        let is_os = path.ends_with(".py") && imports_environment(text);
+        let is_os = path.ends_with(".py") && imports_environment(tree.root());
         let mut places: Vec<usize> = (0..words.len())
             .filter(|at| is_bare(&words, *at, is_os))
             .collect();
