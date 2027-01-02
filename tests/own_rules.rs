@@ -2314,6 +2314,45 @@ fn a_test_that_waits_real_seconds_is_a_finding_of_check_and_one_with_a_fake_of_t
 }
 
 #[test]
+fn a_patched_sleep_of_one_python_test_leaves_the_wait_of_another_a_finding_of_check() -> Fine {
+    let repo = ready("own-patched-waits")?;
+    let tests = [
+        "import asyncio",
+        "import time",
+        "from unittest import mock",
+        "",
+        "",
+        "@mock.patch(\"time.sleep\")",
+        "def test_retry(sleep):",
+        "    time.sleep(3)",
+        "",
+        "",
+        "@mock.patch.object(asyncio, \"sleep\")",
+        "async def test_polls(sleep):",
+        "    await asyncio.sleep(3)",
+        "",
+        "",
+        "def test_slow():",
+        "    time.sleep(3)",
+        "",
+        "",
+        "async def test_idle():",
+        "    await asyncio.sleep(3)",
+        "",
+        "",
+        "def test_block():",
+        "    with mock.patch(\"time.sleep\"):",
+        "        time.sleep(3)",
+    ];
+    put(&repo, "tests/test_waits.py", tests.join("\n") + "\n")?;
+    let wanted = [
+        at("tests/test_waits.py", 17, "real-second-waits"),
+        at("tests/test_waits.py", 21, "real-second-waits"),
+    ];
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
 fn journeys_that_run_in_order_on_left_data_are_a_finding_of_check() -> Fine {
     let repo = ready("own-serial-journeys")?;
     let journeys = "import { test } from \"@playwright/test\";\n\ntest.describe.serial(\"orders\", () => {\n  test(\"adds\", async ({ page }) => {\n    await page.goto(\"/orders\");\n  });\n});\n";
