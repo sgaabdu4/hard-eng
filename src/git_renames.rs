@@ -1,7 +1,9 @@
+use crate::forms;
 use crate::git::{DIFF_OPTIONS, GitError, blobs, git, split_nul};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 struct Rename {
     id: String,
@@ -9,13 +11,40 @@ struct Rename {
     to: String,
 }
 
-/// The files that Git calls renamed from `base` to `tree`. Git is asked once, when a rule first needs it.
+/// The answer for one folder and one pair of trees. Its lock is held while Git is asked, so jobs that run side by side
+/// wait for one answer.
+type Answer = Arc<Mutex<Option<Arc<Vec<Rename>>>>>;
+
+/// A commit and a tree never change, so each answer holds for the whole run. A name such as a branch can move, so only
+/// what is asked by id is kept.
+static ANSWERS: Mutex<BTreeMap<(PathBuf, String, String), Answer>> = Mutex::new(BTreeMap::new());
+
+fn shared(root: &Path, base: &str, tree: &str) -> Result<Arc<Vec<Rename>>, GitError> {
+    if !forms::is_object_id(base) || !forms::is_object_id(tree) {
+        return Ok(Arc::new(asked(root, base, tree)?));
+    }
+    let folder = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let key = (folder, base.to_owned(), tree.to_owned());
+    let answer = {
+        let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(answers.entry(key).or_default())
+    };
+    let mut answer = answer.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = answer.as_ref() {
+        return Ok(Arc::clone(found));
+    }
+    let found = Arc::new(asked(root, base, tree)?);
+    *answer = Some(Arc::clone(&found));
+    Ok(found)
+}
+
+/// The files that Git calls renamed from `base` to `tree`. Git is asked once in a run, when a rule first needs it.
 pub(crate) struct Renames<'a> {
     root: &'a Path,
     base: &'a str,
     /// The tree of the work tree. With none, nothing is renamed.
     tree: Option<&'a str>,
-    found: OnceCell<Vec<Rename>>,
+    found: OnceCell<Arc<Vec<Rename>>>,
 }
 
 impl<'a> Renames<'a> {
@@ -35,7 +64,7 @@ impl<'a> Renames<'a> {
         let Some(tree) = self.tree else {
             return Ok(&[]);
         };
-        let found = asked(self.root, self.base, tree)?;
+        let found = shared(self.root, self.base, tree)?;
         Ok(self.found.get_or_init(|| found))
     }
 
