@@ -1,5 +1,9 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
+## New in 0.1.48
+
+- **Refused before CI:** on a machine with no run of the whole project, check refuses an old findings file that does not count a request which owes, that raises a first count, or that stays as it was while the program moves.
+
 ## New in 0.1.47
 
 - **GitLab login token:** `decide` and `merge` on GitLab send the token as a Bearer token, so the login token of glab works as well as a personal, project or group token.
@@ -13,7 +17,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Fixes on test rows:** a test, journey or pin row may keep `fixes` and `same_cause`, checked as on a regression row; they never prove the row.
 - **Reason of a case:** the step for `--reason` asks for the command that showed the fault and what it gave before and after the repair.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.47/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.48/text/pages/update.md).
 
 ## What it does
 
@@ -52,7 +56,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.47-linux-x64.gz` and `hard-eng-0.1.47-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.48-linux-x64.gz` and `hard-eng-0.1.48-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program

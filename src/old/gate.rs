@@ -1,8 +1,8 @@
 //! The question of `hard-eng check`: does this request clear enough of the old findings?
 
 use super::{
-    Asked, FILE, NONE_LEFT, Start, asked_kind_owes, here, is_ground_known, known, lowered,
-    set_aside, started, tell,
+    Asked, FILE, NONE_LEFT, Start, asked_kind_owes, before_last, here, is_ground_known, known,
+    lowered, moved_and_not_known, not_of_base, set_aside, started, tell,
 };
 use crate::check::Options;
 use crate::debt::{Cohort, Fault};
@@ -174,7 +174,9 @@ pub(crate) fn checked(
     let Some(needs) = needs(&early.root, &asked, &early)? else {
         return Ok(summary);
     };
-    let Early { root, from, .. } = early;
+    let Early {
+        root, from, tip, ..
+    } = early;
     let is_host = origin::in_ci(&origin::current()?, std::env::var_os("CI"));
     let base = git::tree_of(&root, &from)?;
     let present = TreeHasher::new(&root).hash()?;
@@ -196,6 +198,10 @@ pub(crate) fn checked(
             continue;
         }
         if !is_host {
+            let lines = from_files(&root, (&from, &tip), &asked)?;
+            if !lines.is_empty() {
+                return Ok(refused(OLD, lines));
+            }
             return Ok(with(summary, vec![not_known(&asked)]));
         }
         let is_moved = of_base && !needs.is_first;
@@ -247,6 +253,57 @@ pub(crate) fn checked(
             })
             .collect(),
     ))
+}
+
+/// The refusals of the host that the committed files alone show, so no run of the whole project is needed.
+fn from_files(
+    root: &Path,
+    (from, tip): (&str, &str),
+    asked: &Asked,
+) -> Result<Vec<String>, CheckError> {
+    let tree = TreeHasher::new(root).hash()?;
+    let (Start::Here(cohorts) | Start::Moved(_, cohorts)) = started(root, from, tip, &tree)? else {
+        return Ok(Vec::new());
+    };
+    let Some(present) = here(root)? else {
+        return Ok(Vec::new());
+    };
+    match pin::is_moved(root, from) {
+        Ok(false) => {}
+        Ok(true) => {
+            let is_as_base = git::read_project_file(root, FILE) == git::file_at(root, from, FILE)?;
+            let is_not_known = known(root, &git::tree_of(root, from)?)?.is_none();
+            let step = pin::step(&asked.base, &git::root_flag(&asked.root));
+            let lines = (is_as_base && is_not_known).then(|| moved_and_not_known(&step));
+            return Ok(lines.unwrap_or_default());
+        }
+        Err(_) => return Ok(Vec::new()),
+    }
+    let (kept, _) = set_aside(&cohorts, &present);
+    let raised = kept.iter().filter_map(|now| {
+        let of_base = cohorts.iter().find(|one| one.rule == now.rule);
+        let first = of_base.map_or(0, |one| one.first);
+        let rule = crate::plain::one_line(&now.rule);
+        (now.first > first).then(|| {
+            format!(
+                "{rule}: the first count is {}, and that of the base commit is {first}",
+                now.first
+            )
+        })
+    });
+    let mut lines: Vec<String> = raised.collect();
+    if !lines.is_empty() {
+        lines.push(not_of_base(&asked.count_step()));
+        return Ok(lines);
+    }
+    let is_counted = before_last(&lowered(cohorts, Some(&present)), &kept, false).is_some();
+    if is_counted || !asked_kind_owes(root, asked, from, &tree)? {
+        return Ok(Vec::new());
+    }
+    Ok(vec![
+        format!("This request owes old findings, and {FILE} does not count it"),
+        format!("Next step: {}", asked.count_step()),
+    ])
 }
 
 fn not_known(asked: &Asked) -> String {

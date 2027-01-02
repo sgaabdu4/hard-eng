@@ -230,6 +230,14 @@ impl Asked {
         }
     }
 
+    fn count_step(&self) -> String {
+        format!(
+            "hard-eng old count{}{}",
+            self.base_flag(),
+            git::root_flag(&self.root)
+        )
+    }
+
     fn base_flag(&self) -> String {
         format!(" --base {}", shell_word(Path::new(&self.base)))
     }
@@ -751,19 +759,26 @@ fn renewal(
             Set::default(),
             format!("take {FILE} from the base commit {}", short(base)),
         ),
-        None => {
-            return Ok(Renewal::NotKnown(vec![
-                format!(
-                    "{} moves the program, and it is not known what this version finds on the base commit",
-                    LOCK
-                ),
-                format!("Next step: {step}"),
-            ]));
-        }
+        None => return Ok(Renewal::NotKnown(moved_and_not_known(&step))),
     };
     let of_present = known(root, &TreeHasher::new(root).hash()?)?;
     let judged = judge(cohorts, &of_base, of_present.as_ref()).map_err(CheckError)?;
     Ok(Renewal::Known(judged, step))
+}
+
+fn moved_and_not_known(step: &str) -> Vec<String> {
+    vec![
+        format!(
+            "{LOCK} moves the program, and it is not known what this version finds on the base commit"
+        ),
+        format!("Next step: {step}"),
+    ]
+}
+
+fn not_of_base(count: &str) -> String {
+    format!(
+        "{FILE} is not that of the base commit, and it does not count one request more. This command writes it from the base commit: {count}"
+    )
 }
 
 /// A complete set has no finding of a rule that it does not name.
@@ -1157,7 +1172,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     let is_counted = raised.is_some();
     let is_one_more = raised.as_ref() == Some(&cohorts);
     let cohorts = with_aside(raised.unwrap_or(cohorts), &aside);
-    let count = format!("hard-eng old count{}{flag}", asked.base_flag());
+    let count = asked.count_step();
     let is_kept = is_same || is_counted;
     let over = of_present.as_ref().and_then(|now| {
         let rows = estimated(&cohorts, now).rows;
@@ -1182,9 +1197,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         });
     }
     if !is_kept {
-        lines.push(format!(
-            "{FILE} is not that of the base commit, and it does not count one request more. This command writes it from the base commit: {count}"
-        ));
+        lines.push(not_of_base(&count));
         lines.extend(to_lower(
             &of_file,
             &given,
