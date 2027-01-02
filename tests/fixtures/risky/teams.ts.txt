@@ -1,0 +1,84 @@
+const ifThere = (e: any) => { if (e.code !== 409) throw e; };
+const plain = (e) => { if (e.code != 409) throw e; };
+const ifGone = (e: any) => { if (e.code !== 404) throw e; };
+const onlyTaken = (e: any) => { if (e.code === 409) throw e; };
+const refuse = (e: any) => { if (e.code === 409) throw new Error("taken"); throw e; };
+function typed(e: any) { if (!isTaken(e)) throw e; }
+function untyped(e) { if (!alreadyThere(e)) throw e; }
+export async function named(s: any, userId: string) {
+  await s.teams.create({ teamId: userId, name: "x" }).catch(ifThere); // found-team-as-own
+  await s.teams.create({ teamId: userId, name: "x" }).catch(plain); // found-team-as-own
+  await s.teams.create({ teamId: userId, name: "x" }).catch(typed); // found-team-as-own
+  await s.teams.create({ teamId: userId, name: "x" }).catch(untyped); // found-team-as-own
+}
+export async function inline(teams: any, user: any) {
+  await teams.create({ teamId: user.$id, name: "x" }).catch((e: any) => { if (e.code !== 409) throw e; }); // found-team-as-own
+  await teams.create({ teamId: user.$id, name: "x" }).catch((e) => { if (e.code !== 409) throw e; }); // found-team-as-own
+}
+export async function tried(teams: any, userId: string) {
+  try {
+    await teams.create({ teamId: userId, name: "x" }); // found-team-as-own
+  } catch (e) {
+    if (!isTaken(e)) throw e;
+  }
+}
+export async function made(s: any, row: any) {
+  await s.teams.create({ teamId: ID.unique(), name: "x" }).catch(ifThere);
+  const teamId = row.teamId ?? ID.unique();
+  await s.teams.create({ teamId, name: "x" }).catch(ifThere);
+  await s.teams.create({ teamId: row.teamId, name: "x" }).catch(ifThere);
+  await s.teams.create({ teamId: "staff", name: "x" }).catch(ifThere);
+}
+export async function refused(s: any, userId: string) {
+  await s.teams.create({ teamId: userId, name: "x" });
+  await s.teams.create({ teamId: userId, name: "x" }).catch(refuse);
+  await s.teams.create({ teamId: userId, name: "x" }).catch(onlyTaken);
+  await s.teams.create({ teamId: userId, name: "x" }).catch(ifGone);
+}
+export async function looked(s: any, userId: string) {
+  await s.teams.create({ teamId: userId, name: "x" }).catch(ifThere);
+  const { memberships } = await s.teams.listMemberships({ teamId: userId });
+  if (memberships.some((one: any) => one.userId !== userId)) throw new Error("taken");
+}
+export async function triedAndLooked(teams: any, userId: string) {
+  try {
+    await teams.create({ teamId: userId, name: "x" });
+  } catch (e) {
+    if (!isTaken(e)) throw e;
+  }
+  const { memberships } = await teams.listMemberships({ teamId: userId });
+  if (memberships.some((one: any) => one.userId !== userId)) throw new Error("taken");
+}
+export async function lookedElsewhere(teams: any, userId: string) {
+  await teams.create({ teamId: userId, name: "x" }).catch(ifThere); // found-team-as-own
+  await teams.listMemberships({ teamId: "staff" });
+}
+export async function triedElsewhere(teams: any, userId: string) {
+  try {
+    await teams.create({ teamId: userId, name: "x" }); // found-team-as-own
+  } catch (e) {
+    if (!isTaken(e)) throw e;
+  }
+  await teams.listMemberships({ teamId: "staff" });
+}
+export async function lookedByPlace(teams: any, userId: string) {
+  await teams.create({ teamId: userId, name: "x" }).catch(ifThere);
+  await teams.listMemberships(userId);
+}
+export async function triedByPlace(teams: any, userId: string) {
+  try {
+    await teams.create({ teamId: userId, name: "x" });
+  } catch (e) {
+    if (!isTaken(e)) throw e;
+  }
+  await teams.listMemberships(userId, []);
+}
+export async function lookedByPlaceElsewhere(teams: any, userId: string) {
+  await teams.create({ teamId: userId, name: "x" }).catch(ifThere); // found-team-as-own
+  await teams.listMemberships("staff");
+}
+export async function others(db: any, input: any, userId: string) {
+  await db.createRow({ rowId: userId, data: {} }).catch(ifThere);
+  await db.teams.create({ data: { ownerId: userId } }).catch(ifThere);
+  await db.teams.create(input).catch(ifThere);
+}
