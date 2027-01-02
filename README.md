@@ -187,13 +187,13 @@ A release, a deletion and a change of live data still wait for a person's yes: t
 | A strict check stops good work | the rules are tried on bad **and** good code, and each part on more than 70 cases from real projects | 0 wrong stops in 36 runs of correct work |
 | A strict check is slow | only what the change reaches, and nothing twice that has passed | about 2 seconds at the end of a turn |
 | A Git command throws away unsaved work | before it runs, changed and untracked files, secrets too, are copied to Hard Eng's data folder, up to 2,000 files and 100 MB; a copy goes at the first copy or check after 14 days | the command runs, and in Claude Code and Codex one line says where the copy is |
-| An agent goes around the check | a guard reads each shell command, also inside `sh -c`, `eval`, `python -c` and `node -e`, and `decide` takes only proofs from GitHub's own run | `--no-verify`, a new hooks path, a new `gh` alias, a merge through `gh pr merge` or `gh api` are refused |
+| An agent goes around the check | a guard reads each shell command, also inside `sh -c`, `eval`, `python -c` and `node -e`, and `decide` takes only proofs from GitHub's own run | `--no-verify`, a hooks path outside the project, a new `gh` alias, a merge through `gh pr merge` or `gh api` are refused |
 | A green test that tests nothing | mutation testing: `.he/hard-eng faults` plants small faults in TypeScript and JavaScript and runs the tests | each planted fault that no test finds is named by file and line |
 | Old code has thousands of findings | they are counted once, and only new ones stop a change | the count goes down with each ordinary request |
 
 **How this was measured:** [`evals/`](evals/) has 24 tasks for an agent: half are correct work, half hide a fault. Each one ran three times, and code graded the answers. 69 of 72 were right (25 December 2026).
 
-**How Hard Eng holds itself:** each new feature in its release notes needs a new test that fails on the last public version and passes on the new one. A version goes into main only after a run beside the last public one on the same real cases, with no row worse. Tests hold this page to the code too: its job table, tools, builds, counts of code and drawings.
+**How Hard Eng holds itself:** each new feature in its release notes needs a new test that fails on the last public version and passes on the new one. A version goes into main only after a run beside the last public one on the same real cases, with its pass written down. Tests hold this page to the code too: its job table, tools, builds, counts of code and drawings.
 
 **What stands behind it:** more than 200,000 lines of Rust in the program, and 5,000 tests that hold it.
 

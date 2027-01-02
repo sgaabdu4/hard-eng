@@ -139,13 +139,14 @@ fn the_readme_stays_small() {
     );
 }
 
-fn part(heading: &str) -> Result<&'static str, Box<dyn Error>> {
-    let (_, after) = README
-        .split_once(&format!("\n## {heading}\n"))
-        .ok_or_else(|| format!("no part ## {heading}"))?;
-    Ok(after
+fn part(heading: &str, faults: &mut Vec<String>) -> &'static str {
+    let Some((_, after)) = README.split_once(&format!("\n## {heading}\n")) else {
+        faults.push(format!("no part ## {heading}"));
+        return "";
+    };
+    after
         .split_once("\n## ")
-        .map_or(after, |(inside, _)| inside))
+        .map_or(after, |(inside, _)| inside)
 }
 
 /// The number that stands right before the words, as digits with commas or as a word.
@@ -220,7 +221,7 @@ fn the_numbers_of_the_readme_follow_the_code() -> Tested {
         ));
     }
     same("the first figure", first, jobs::ALL.len(), &mut faults);
-    let parts = part("Checks")?
+    let parts = part("Checks", &mut faults)
         .lines()
         .filter(|line| line.starts_with("| **"))
         .count();
@@ -352,7 +353,8 @@ fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
         .iter()
         .filter_map(|cells| cells.get(2).copied())
         .collect();
-    let stacks = part("Stacks and tools")?
+    let mut faults = Vec::new();
+    let stacks = part("Stacks and tools", &mut faults)
         .lines()
         .filter(|line| line.starts_with("| **"));
     cells.extend(stacks.flat_map(|line| line.trim_matches('|').split('|').skip(1)));
@@ -361,10 +363,12 @@ fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
         .flat_map(names)
         .filter(|name| !is_own(name) && !pinned(name))
         .collect();
-    assert!(
-        unknown.is_empty(),
-        "not in tools.lock.json and not your own: {unknown:?}"
+    faults.extend(
+        unknown
+            .iter()
+            .map(|name| format!("{name}: not in tools.lock.json and not your own")),
     );
+    assert!(faults.is_empty(), "{faults:#?}");
     Ok(())
 }
 
@@ -383,9 +387,9 @@ const PLATFORMS: [(&str, &str); 2] = [
 
 #[test]
 fn the_limits_name_each_build_and_each_tool_that_misses_one() -> Tested {
-    let limits = part("Limits")?;
-    let told: Vec<&str> = PLATFORMS.iter().map(|(name, _)| *name).collect();
     let mut faults = Vec::new();
+    let limits = part("Limits", &mut faults);
+    let told: Vec<&str> = PLATFORMS.iter().map(|(name, _)| *name).collect();
     for (file, script) in [
         ("fetch.sh", include_str!("../release/fetch.sh")),
         ("launch.sh", include_str!("../release/launch.sh")),
