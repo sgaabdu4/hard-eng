@@ -367,7 +367,11 @@ fn holds_for(text: &str) -> (Vec<(u32, &str)>, bool) {
         }
         if let Some(told) = told {
             // The status is the first word of its line, behind a list mark or a date. "Not yet accepted" accepts nothing.
-            let first = after_date(&told)
+            // Struck text no longer holds, and of states joined by an arrow the last one does.
+            let kept: String = told.split("~~").step_by(2).collect();
+            let last = kept.rsplit("->").next().unwrap_or_default();
+            let last = last.rsplit('→').next().unwrap_or_default();
+            let first = after_date(last.trim_start())
                 .split(|c: char| !c.is_ascii_alphabetic())
                 .find(|word| !word.is_empty())
                 .unwrap_or_default();

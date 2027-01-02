@@ -1271,6 +1271,31 @@ fn a_decision_is_only_proposed_when_no_line_of_its_status_accepts_it() -> Tested
     Ok(())
 }
 
+/// A struck state is over, and of states joined by an arrow the last one holds.
+#[test]
+fn a_status_with_struck_or_joined_states_is_read_by_the_state_that_holds() -> Tested {
+    let page = |status: &str| {
+        format!("# Two people\n\nStatus: {status}\n\nApplies to: `src/pay/`\n\nTwo people.\n")
+    };
+    let struck = page("~~Proposed~~ Accepted");
+    let arrow = page("Proposed → Accepted");
+    let plain = page("Proposed -> Accepted 2026-01-20");
+    let dropped = page("~~Accepted~~ Proposed");
+    let back = page("Accepted → Proposed");
+    let named = decisions_named(
+        "review-decision-joined",
+        &[
+            ("0001-struck", &struck),
+            ("0002-arrow", &arrow),
+            ("0003-plain", &plain),
+            ("0004-dropped", &dropped),
+            ("0005-back", &back),
+        ],
+    )?;
+    assert_eq!(named, ["0001-struck", "0002-arrow", "0003-plain"]);
+    Ok(())
+}
+
 /// The names of the decisions in `pages` that a change in src/pay/ is told of.
 fn decisions_named(name: &str, pages: &[(&str, &str)]) -> Result<Vec<String>, Box<dyn Error>> {
     let lab = Lab::new(name)?;
