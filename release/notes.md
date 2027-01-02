@@ -21,7 +21,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Screens in requests:** `request write` shows each clearly changed screen before and after, with a red box around the change; a small change is only counted. It takes the pictures of `look` and the pictures that tests keep, also beside a Flutter test.
 - **How it works:** a request whose new plan draws how the program works is refused until its body carries the drawing.
 - **Skips with a reason:** a Playwright test may skip only while a value that the workflow, the job or the Playwright step itself sets is missing, and the reason names that value. A test that returns at its start with no check is a switch-off; a step of a test that returns early is not.
-- **Skip offers:** a turn end whose last message offers to skip a test, check or review, override a guard or push with --no-verify is stopped, unless the person used that word first.
+- **Skip offers:** a turn end whose last message offers to skip a test, check or review, override a guard, disable a hook or check, or push with --no-verify is stopped, unless the person used that word first.
 - **Codex rules:** install writes Codex rules that refuse a direct merge, and --no-verify or a changed hooks path in their usual first words, also before the hooks are trusted. The command guard holds every other form once the hooks are trusted.
 - **Marks for every file:** a linguist mark that hits every file of a kind no longer switches off file length, format and dead code; a mark on a folder, a generator's name or one file still counts.
 - **Plain replies:** install selects short plain replies for Claude Code where the project names no style, and the block tells Codex and Antigravity the same.

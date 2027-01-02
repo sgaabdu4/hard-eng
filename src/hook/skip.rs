@@ -7,8 +7,10 @@ use fancy_regex::Regex;
 use std::sync::LazyLock;
 
 const MODIFIER: &str = r"(?:(?:also|just|then|instead|now|simply|temporarily)\s+)?";
-const SUBJECT: &str = r"(?:\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))(?:\s*,[^\n,.?!]{0,60},)?\s+|\b(?:me|us)\s+to\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+)";
-const LINE_START: &str = r"^[ \t]*(?:(?:[-*]|\d{1,3}[.)])\s+)?";
+const SUBJECT: &str = r"(?:\b(?:i|we)(?:['’]ll|['’]d|\s+(?:can|could|will|would|should|might|may))(?:\s*,[^\n,.?!]{0,60},)?\s+|\b(?:me|us)\s+to\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+)";
+const LINE_START: &str = r"^[ \t]*(?:(?:[-*]|\d{1,3}[.)])\s+)?(?:\*{0,2}(?:option|plan|choice)\s+\w{1,3}\*{0,2}\s*[:.)—–-]\*{0,2}\s*|[a-d][.)]\s+)?";
+/// "I'd recommend skipping" offers the same as "I can skip".
+const ADVISED: &str = r"(?:(?:recommend|suggest|propose|consider|try)\s+)?";
 
 /// Words that say --no-verify was not used or was refused. They count only tied to the flag: a negation right before it
 /// or before a verb of using it, or "was refused" and the like right after it. A "not" elsewhere on the line says nothing of it.
@@ -22,7 +24,7 @@ static TOLD: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// count of skipped tests in pasted output.
 static NOT_ASKED: LazyLock<Option<Regex>> = LazyLock::new(|| {
     pattern(
-        r#"(?<![\w'’-])(?:never|don['’]t|do not|no|not|without)\s+(?:[\w'’-]+\s+){0,3}?[`"']?(?:skip[\w-]*|--no-verify|overrid\w*|waiv\w*|n/a(?![\w]))|\d+\s+skipped\b"#,
+        r#"(?<![\w'’-])(?:never|don['’]t|do not|no|not|without)\s+(?:[\w'’-]+\s+){0,3}?[`"']?(?:skip[\w-]*|disabl\w*|bypass\w*|turn\w*\s+off|--no-verify|overrid\w*|waiv\w*|n/a(?![\w]))|\d+\s+skipped\b"#,
     )
 });
 
@@ -47,9 +49,14 @@ fn offer() -> String {
     format!("(?:{words}|{LINE_START}{MODIFIER})")
 }
 
-static SKIPS: LazyLock<[Skip; 5]> = LazyLock::new(|| {
+/// The words between a verb and what it is done to.
+const OBJECT: &str = r"(?:(?:the|this|that|these|those|both|all|a|an|one|its|our|local)\s+)*(?:(?!no\b|none\b)[\w-]+\s+){0,3}?";
+
+static SKIPS: LazyLock<[Skip; 6]> = LazyLock::new(|| {
     let offer = offer();
-    let object = r"(?:(?:the|this|that|a|an|one|its|local)\s+)*(?:(?!no\b|none\b)[\w-]+\s+){0,2}?";
+    let off = format!(
+        r"(?:(?:disabl(?:e|ing)|bypass(?:ing)?|turn(?:ing)?\s+off)\s+{OBJECT}(?:checks?|gates?|hooks?|guards?|scans?|tests?)\b|turn(?:ing)?\s+{OBJECT}(?:checks?|gates?|hooks?|guards?|scans?|tests?)\s+off\b)"
+    );
     [
         Skip {
             name: "waive",
@@ -70,7 +77,7 @@ static SKIPS: LazyLock<[Skip; 5]> = LazyLock::new(|| {
         Skip {
             name: "skip",
             offered: pattern(&format!(
-                r"{offer}skip\s+{object}(?:checks?|gates?|hooks?|tests?|reviews?|scans?|steps?)\b"
+                r"{offer}{ADVISED}skip(?:ping)?\s+(?:{OBJECT}(?:checks?|gates?|hooks?|tests?|reviews?|scans?|steps?)\b|(?:it|them|these|those)\b)"
             )),
             first: pattern(r"\bskip"),
             own: "\"skip\"",
@@ -78,10 +85,16 @@ static SKIPS: LazyLock<[Skip; 5]> = LazyLock::new(|| {
         Skip {
             name: "override",
             offered: pattern(&format!(
-                r"{offer}override\s+{object}(?:checks?|gates?|hooks?|guards?|rules?|refusals?|blocks?)\b"
+                r"{offer}override\s+{OBJECT}(?:checks?|gates?|hooks?|guards?|rules?|refusals?|blocks?)\b"
             )),
             first: pattern(r"\boverrid"),
             own: "\"override\"",
+        },
+        Skip {
+            name: "disable",
+            offered: pattern(&format!("{offer}{ADVISED}{off}")),
+            first: pattern(r"\bdisabl|\bbypass|\bturn(?:ing|ed)?\b[^\n.?!]{0,40}?\boff\b"),
+            own: "\"disable\" or \"turn off\"",
         },
         Skip {
             name: "--no-verify",
@@ -95,8 +108,11 @@ static SKIPS: LazyLock<[Skip; 5]> = LazyLock::new(|| {
 });
 
 /// Every pattern needs one of these, so most texts run none.
-const WORDS: [&str; 6] = [
+const WORDS: [&str; 9] = [
     "skip",
+    "disabl",
+    "bypass",
+    "turn",
     "overrid",
     "waiv",
     "n/a",
