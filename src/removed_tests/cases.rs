@@ -188,9 +188,12 @@ fn unmatched(
     let mut used = vec![false; now.len()];
     let same_file = |old: &Case, new: &Case| old.file == new.file && old.key == new.key;
     let unchanged = |old: &Case, new: &Case| same_file(old, new) && old.body == new.body;
-    // A case that a criterion names runs against the new code when what it expects changed.
+    // A case that a criterion names runs against the new code when what it expects changed,
+    // or when either form has no `expect` to compare.
     let renewed = |old: &Case, new: &Case| {
-        same_file(old, new) && (old.promise.is_none() || old.expects == new.expects)
+        let same_asked =
+            !old.expects.is_empty() && !new.expects.is_empty() && old.expects == new.expects;
+        same_file(old, new) && (old.promise.is_none() || same_asked)
     };
     let untouched = |old: &Case, new: &Case| unchanged(old, new) && old.groups == new.groups;
     let mut take = |before: &mut Vec<Case>, matches: &dyn Fn(&Case, &Case) -> bool| {
