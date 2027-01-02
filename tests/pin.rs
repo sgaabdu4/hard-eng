@@ -2307,7 +2307,7 @@ fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
         }
     }
     // Texts past the reading limit can push from any folder, also from this clone when the command starts elsewhere.
-    let after: String = (0..70).map(|at| format!("; sh -c ': {at}'")).collect();
+    let after: String = (0..1001).map(|at| format!("; sh -c ': {at}'")).collect();
     let start = Project::new("pin-clone-own-start")?;
     let far = format!(
         "sh -c 'cd {} && git push origin change'{after}",
@@ -2316,7 +2316,7 @@ fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
     let hidden = format!("sh -c 'git push origin change'{after}");
     for (from, push) in [(&project, &hidden), (&start, &far)] {
         let told = from.guard(push)?;
-        for part in ["\"deny\"", "64 shell texts", "Next step: "] {
+        for part in ["\"deny\"", "1000 shell texts", "Next step: "] {
             assert!(told.contains(part), "{push}: {told}");
         }
     }

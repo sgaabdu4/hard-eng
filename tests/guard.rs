@@ -989,7 +989,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ),
         ("git -c alias.zq=status -C \"$D\" zq".to_owned(), None),
     ];
-    let reads: Vec<String> = (1..=40).map(|at| format!("git st -- f{at}")).collect();
+    let reads: Vec<String> = (1..=80).map(|at| format!("git st -- f{at}")).collect();
     let reads = reads.join("; ");
     let mut rows: Vec<(&str, Option<&str>)> = moved
         .iter()

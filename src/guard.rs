@@ -352,15 +352,15 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
 }
 
 /// Why a push is refused when the command holds more shell texts than the guard reads.
-pub(crate) const UNREAD_PUSH: &str = "The guard reads 64 shell texts of a command, and a text past them can push. Next step: run the push in a command of its own.";
+pub(crate) const UNREAD_PUSH: &str = "The guard reads 1000 shell texts of a command, and a text past them can push. Next step: run the push in a command of its own.";
 
 /// The folder of each `git push` in the command that sends something, as far as plain words name it. Nothing when
 /// the command holds more texts than the guard reads, because one left unread can push from any folder.
 pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Option<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut texts = vec![(command.to_owned(), cwd.to_owned())];
-    // An alias may name itself; Git stops that, the reading stops after so many texts.
-    let mut left = 64_u8;
+    // An alias may name itself; Git stops that, the reading stops after as many texts as the guard reads.
+    let mut left = values::MOST;
     let mut all_set = Vec::new();
     let aliased = installed::Expanded::default();
     let mut seen = HashSet::new();
