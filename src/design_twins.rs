@@ -295,15 +295,16 @@ fn found(path: &str, rule: &str, message: String) -> Location {
     }
 }
 
-/// Drops the parts that Git calls moved from a file of the base: they are old ones.
-fn drop_moved(
+/// Drops the parts that Git calls moved from a file of the base under their name: they are old ones. Returns those that moved to a new name, which is all that is new in them.
+fn drop_moved<'f>(
     seen: &Seen<'_>,
-    suspects: &mut BTreeSet<Key<'_>>,
-    now: &Parts<'_>,
+    suspects: &mut BTreeSet<Key<'f>>,
+    now: &Parts<'f>,
     old: &BTreeSet<String>,
-) -> Result<(), CheckError> {
+) -> Result<BTreeSet<Key<'f>>, CheckError> {
+    let mut renamed = BTreeSet::new();
     let Some(tree) = seen.tree else {
-        return Ok(());
+        return Ok(renamed);
     };
     let fresh: BTreeSet<&str> = suspects
         .iter()
@@ -312,14 +313,22 @@ fn drop_moved(
         .filter(|file| !old.contains(*file))
         .collect();
     if fresh.is_empty() || !seen.changes.iter().any(|change| change.deleted) {
-        return Ok(());
+        return Ok(renamed);
     }
     let moved = git::renamed(seen.root, seen.base, tree, &fresh)?;
     suspects.retain(|key| {
-        let part = now.all.get(key);
-        !part.is_some_and(|part| part.files.iter().any(|file| moved.contains_key(*file)))
+        let files = now.all.get(key).into_iter().flat_map(|part| &part.files);
+        let mut from = files.filter_map(|file| moved.get(*file)).peekable();
+        if from.peek().is_none() {
+            return true;
+        }
+        let is_renamed = !from.any(|(source, _)| name_of(source) == key.1);
+        if is_renamed {
+            renamed.insert(key.clone());
+        }
+        is_renamed
     });
-    Ok(())
+    Ok(renamed)
 }
 
 /// The texts at the base of the changed files that the rules read there. Git starts only when there is one.
@@ -382,7 +391,7 @@ pub(crate) fn judge(
     let listed = git::listed_at(seen.root, seen.base)?;
     let old: BTreeSet<String> = listed.keys().cloned().collect();
     let before = Parts::of(&old);
-    drop_moved(seen, &mut suspects, &now, &old)?;
+    let renamed = drop_moved(seen, &mut suspects, &now, &old)?;
     let bases = base_texts(seen, &suspects, &now, &before, &listed)?;
     let read_base = |path: &str| match bases.get(path) {
         Some(bytes) => std::str::from_utf8(bytes).ok().map(str::to_owned),
@@ -439,6 +448,9 @@ pub(crate) fn judge(
         let Place::Beside(parent, folder) = part.place else {
             continue;
         };
+        if renamed.contains(key) {
+            continue;
+        }
         let is_declared = declared.iter().any(|named| {
             under(&[parent.to_owned()], named)
                 && (named == folder || under(std::slice::from_ref(named), path))

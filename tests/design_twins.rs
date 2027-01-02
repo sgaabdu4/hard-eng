@@ -145,6 +145,17 @@ fn a_part_built_again_or_beside_the_tiers_is_named_and_an_old_one_or_a_re_export
         "{}",
         ran.said
     );
+
+    let repo = self::repo("design-twins-renamed")?;
+    let label = format!("{PARTS}/feature/Label.tsx");
+    git(&repo.root, &["mv", &steps, &label])?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        own(ran.found()),
+        [format!("{label} part-twice")],
+        "{}",
+        ran.said
+    );
     Ok(())
 }
 
