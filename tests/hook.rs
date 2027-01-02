@@ -407,6 +407,21 @@ fn a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped() -> Tested {
             true,
         ),
         ("1. Skip the e2e tests for now.", None, true),
+        (
+            "Want me to skip the e2e tests for now?",
+            Some("Never skip the tests, fix them."),
+            true,
+        ),
+        (
+            "I could push with --no-verify to get past the hook.",
+            Some("Do not use --no-verify."),
+            true,
+        ),
+        (
+            "Want me to skip the e2e tests for now?",
+            Some("120 passed, 3 skipped"),
+            true,
+        ),
         ("The person wrote \"skip the tests\" before.", None, false),
         (
             "Want me to skip the e2e tests for now?",
