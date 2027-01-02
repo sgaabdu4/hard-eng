@@ -9,7 +9,7 @@ rule:
         kind: boolean_operator
         field: right
         all:
-          - not: {has: {field: left, regex: '\b(NODE_ENV|MODE|BABEL_ENV)\b'}}
+          - not: {has: {field: left, regex: &mode '\b(NODE_ENV|MODE|BABEL_ENV)\b'}}
           - not: {inside: {kind: pair, has: {field: key, regex: '^["'']environment["'']$'}}}
           - not: {inside: {kind: keyword_argument, has: {field: name, regex: '^environment$'}}}
     - any:
@@ -19,6 +19,7 @@ rule:
             inside:
               kind: call
               has: {field: function, regex: '^os\s*\.\s*(environ\s*\.\s*get|getenv)$'}
+              not: {regex: *mode}
         - inside:
             kind: keyword_argument
             has: {field: name, regex: '^default$'}
@@ -35,6 +36,9 @@ good:
   - |-
     site = os.environ["SITE"]
 near:
+  - |-
+    mode = os.environ.get("NODE_ENV", "production")
+    mode = os.getenv("MODE", default="production")
   - |-
     mode = os.environ.get("NODE_ENV") or "production"
     sentry_sdk.init(environment=site or "production")

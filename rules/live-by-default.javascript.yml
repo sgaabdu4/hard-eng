@@ -9,10 +9,10 @@ rule:
         kind: binary_expression
         field: right
         all:
-          - not: {has: {field: left, regex: '\b(NODE_ENV|MODE|BABEL_ENV)\b'}}
+          - not: {has: {field: left, regex: &mode '\b(NODE_ENV|MODE|BABEL_ENV)\b'}}
           - not: {inside: {kind: pair, has: {field: key, regex: '^["'']?environment["'']?$'}}}
-    - inside: {kind: object_assignment_pattern, field: right}
-    - inside: {kind: assignment_pattern, field: right}
+    - inside: {kind: object_assignment_pattern, field: right, not: {has: {field: left, regex: *mode}}}
+    - inside: {kind: assignment_pattern, field: right, not: {has: {field: left, regex: *mode}}}
     - inside:
         kind: return_statement
         any:
@@ -22,6 +22,7 @@ rule:
               has:
                 field: condition
                 regex: '!\s*[\w$(]|(^|[^!=])===?\s*(null|undefined)\b|\b(null|undefined)\s*===?[^=]|\.isEmpty\b'
+                not: {regex: *mode}
           - inside:
               kind: statement_block
               inside: *missing
@@ -37,6 +38,11 @@ good:
   - |-
     const site = name?.trim() || "local";
 near:
+  - |-
+    const { MODE = "production" } = import.meta.env;
+    export function mode() {
+      if (!process.env.BABEL_ENV) return "production";
+    }
   - |-
     const mode = process.env.NODE_ENV || "production";
     posthog.init(key, { environment: site ?? "production" });

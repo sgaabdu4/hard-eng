@@ -9,12 +9,12 @@ rule:
         kind: binary_expression
         field: right
         all:
-          - not: {has: {field: left, regex: '\b(NODE_ENV|MODE|BABEL_ENV)\b'}}
+          - not: {has: {field: left, regex: &mode '\b(NODE_ENV|MODE|BABEL_ENV)\b'}}
           - not: {inside: {kind: pair, has: {field: key, regex: '^["'']?environment["'']?$'}}}
-    - inside: {kind: object_assignment_pattern, field: right}
-    - inside: {kind: assignment_pattern, field: right}
-    - inside: {kind: required_parameter, field: value}
-    - inside: {kind: optional_parameter, field: value}
+    - inside: {kind: object_assignment_pattern, field: right, not: {has: {field: left, regex: *mode}}}
+    - inside: {kind: assignment_pattern, field: right, not: {has: {field: left, regex: *mode}}}
+    - inside: {kind: required_parameter, field: value, not: {has: {field: pattern, regex: *mode}}}
+    - inside: {kind: optional_parameter, field: value, not: {has: {field: pattern, regex: *mode}}}
     - inside:
         kind: return_statement
         any:
@@ -24,6 +24,7 @@ rule:
               has:
                 field: condition
                 regex: '!\s*[\w$(]|(^|[^!=])===?\s*(null|undefined)\b|\b(null|undefined)\s*===?[^=]|\.isEmpty\b'
+                not: {regex: *mode}
           - inside:
               kind: statement_block
               inside: *missing
@@ -54,6 +55,12 @@ good:
       return value;
     }
 near:
+  - |-
+    const { NODE_ENV = "production" } = process.env;
+    export function mode(MODE = "production") {
+      if (!process.env.NODE_ENV) return "production";
+      return MODE;
+    }
   - |-
     const mode = process.env.NODE_ENV || "production";
     const built = import.meta.env.MODE ?? "production";

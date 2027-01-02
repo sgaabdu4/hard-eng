@@ -8,7 +8,7 @@ rule:
       inside:
         kind: if_null_expression
         all:
-          - not: {regex: '\b(NODE_ENV|MODE|BABEL_ENV)\b'}
+          - not: {regex: &mode '\b(NODE_ENV|MODE|BABEL_ENV)\b'}
           - not: {inside: {kind: map_element, has: {field: key, regex: '^["'']environment["'']$'}}}
           - not: {inside: {kind: named_argument, has: {kind: label, regex: '^environment\s*:'}}}
     - inside: {kind: optional_formal_parameters, field: default_value}
@@ -17,7 +17,7 @@ rule:
         has: {kind: label, regex: '^defaultValue\s*:'}
         inside:
           kind: arguments
-          inside: {regex: '^(const\s+)?String\s*\.\s*fromEnvironment\b'}
+          inside: {regex: '^(const\s+)?String\s*\.\s*fromEnvironment\b', not: {regex: *mode}}
     - inside:
         kind: return_statement
         any:
@@ -27,6 +27,7 @@ rule:
               has:
                 field: condition
                 regex: '!\s*[\w$(]|(^|[^!=])==\s*null\b|\bnull\s*==[^=]|\.isEmpty\b'
+                not: {regex: *mode}
           - inside:
               kind: block
               inside: *missing
@@ -45,6 +46,12 @@ good:
   - |-
     const fromBuild = String.fromEnvironment('SITE', defaultValue: 'local');
 near:
+  - |-
+    const mode = String.fromEnvironment('MODE', defaultValue: 'production');
+    String pick(String? MODE) {
+      if (MODE == null) return 'production';
+      return MODE;
+    }
   - |-
     final labels = {'environment': site ?? 'production'};
     final options = SentryOptions(environment: site ?? 'production');
