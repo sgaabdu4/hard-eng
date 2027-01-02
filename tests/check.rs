@@ -3538,3 +3538,29 @@ fn a_skip_counts_only_a_step_that_runs_this_test_file_for_a_change() -> Result<(
     );
     Ok(())
 }
+
+/// GitHub fills its own values and each comparison, so such a value is never empty.
+#[test]
+fn a_value_that_github_always_fills_allows_a_skip() -> Result<(), Box<dyn Error>> {
+    let workflow = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bunx playwright test\n        env:\n          SHA_FAKE: ${{ github.sha }}\n          MAIN_FAKE: ${{ github.ref == 'refs/heads/main' }}\n          EVENT_FAKE: ${{ github.event_name }}\n          OTHER_FAKE: ${{ vars.MODE != 'off' }}\n          ELSE_FAKE: ${{ vars.SHA || github.run_id }}\n          HEAD_FAKE: ${{ github.head_ref }}\n          PR_FAKE: ${{ github.event.pull_request.number }}\n          GUARDED_FAKE: ${{ github.ref == 'refs/heads/main' && secrets.KEY }}\n          QUOTED_FAKE: ${{ vars['a>b'] }}\n";
+    let refused = refused_skips(
+        "check-filled-skip",
+        &[(".github/workflows/e2e.yml", workflow)],
+        &[
+            "SHA_FAKE",
+            "MAIN_FAKE",
+            "EVENT_FAKE",
+            "OTHER_FAKE",
+            "ELSE_FAKE",
+            "HEAD_FAKE",
+            "PR_FAKE",
+            "GUARDED_FAKE",
+            "QUOTED_FAKE",
+        ],
+    )?;
+    assert_eq!(
+        refused,
+        ["HEAD_FAKE", "PR_FAKE", "GUARDED_FAKE", "QUOTED_FAKE"]
+    );
+    Ok(())
+}

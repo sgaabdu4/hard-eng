@@ -498,6 +498,43 @@ fn is_never(level: &yaml_serde::Value) -> bool {
     }
 }
 
+/// The values of the `github` context that each run has. `head_ref`, `base_ref` and the `event` can be empty.
+const GITHUB_FILLS: [&str; 16] = [
+    "actor",
+    "api_url",
+    "event_name",
+    "job",
+    "ref",
+    "ref_name",
+    "ref_type",
+    "repository",
+    "repository_owner",
+    "run_attempt",
+    "run_id",
+    "run_number",
+    "server_url",
+    "sha",
+    "token",
+    "workflow",
+];
+
+/// Whether a part of an expression is never empty: a literal with text, a value that GitHub always fills, or a
+/// comparison, which is `true` or `false`.
+fn is_filled(part: &str) -> bool {
+    let is_text = part.len() > 2 && part.starts_with('\'') && part.ends_with('\'');
+    // A sign inside a text compares nothing.
+    let code: String = part.split('\'').step_by(2).collect();
+    is_text
+        || matches!(part, "true" | "false")
+        || part.parse::<f64>().is_ok()
+        || part
+            .strip_prefix("github.")
+            .is_some_and(|name| GITHUB_FILLS.contains(&name))
+        || ["==", "!=", "<", ">"]
+            .iter()
+            .any(|sign| code.contains(sign))
+}
+
 /// A text with `x` for each `${{ }}` expression, and whether it holds a value even where each expression that can be
 /// empty is empty.
 fn filled_in(text: &str) -> (String, bool) {
@@ -507,9 +544,7 @@ fn filled_in(text: &str) -> (String, bool) {
     {
         // The last choice of `a || b` is what stands where all before it are empty.
         let last = inner.rsplit("||").next().unwrap_or_default().trim();
-        let is_text = last.len() > 2 && last.starts_with('\'') && last.ends_with('\'');
-        let is_literal = is_text || matches!(last, "true" | "false") || last.parse::<f64>().is_ok();
-        holds |= !before.is_empty() || is_literal;
+        holds |= !before.is_empty() || last.split("&&").all(|part| is_filled(part.trim()));
         plain.push_str(before);
         plain.push('x');
         rest = tail;
