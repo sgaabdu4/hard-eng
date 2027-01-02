@@ -1,12 +1,14 @@
 //! A GitHub job with no time limit can run for 6 hours, and the host then cancels it with no word.
 
 use super::before::{Texts, old_texts, read_already};
-use super::{Run, text_of};
+use super::{Run, is_workflow, text_of};
 use crate::deploy_start::{line_of, yaml};
 use crate::git;
 use crate::report::Location;
 use crate::work::CheckError;
-use std::collections::BTreeMap;
+use crate::work::has_modules_folder;
+use std::collections::{BTreeMap, BTreeSet};
+use yaml_serde::Value;
 
 pub(super) const RULE: &str = "job-time-limit";
 const MESSAGE: &str = "this job has no `timeout-minutes`; GitHub waits 6 hours";
@@ -29,7 +31,9 @@ pub(super) fn missing(run: &Run<'_>, workflows: &[String]) -> Result<Vec<Locatio
         .map(|(file, ..)| (*file).clone())
         .filter(|file| run.changes.iter().any(|change| change.path == *file))
         .collect();
-    let bases = old_of(run, &changed)?;
+    let (bases, new) = old_of(run, &changed)?;
+    // The jobs with no limit of each workflow that the change touched or deleted, read only when a new one asks.
+    let mut left: Option<Vec<(String, Value)>> = None;
     let mut found = Vec::new();
     for (file, text, now) in asked {
         let was = if changed.contains(file) {
@@ -38,7 +42,17 @@ pub(super) fn missing(run: &Run<'_>, workflows: &[String]) -> Result<Vec<Locatio
             Some(text.clone())
         };
         let old = was.map(|old| unlimited(&old)).unwrap_or_default();
-        for name in now.iter().filter(|name| !old.contains(name)) {
+        let is_old = |name: &str| old.iter().any(|(had, _)| had == name);
+        let mut fresh: Vec<&(String, Value)> =
+            now.iter().filter(|(name, _)| !is_old(name)).collect();
+        // A job that moved unchanged into a new workflow is old.
+        if !fresh.is_empty() && new.contains(file.as_str()) {
+            if left.is_none() {
+                left = Some(left_jobs(run, &new)?);
+            }
+            fresh.retain(|job| !left.iter().flatten().any(|had| had == *job));
+        }
+        for (name, _) in fresh {
             found.push(Location {
                 file: file.clone(),
                 line: Some(line_of(&text, name, file)),
@@ -50,10 +64,39 @@ pub(super) fn missing(run: &Run<'_>, workflows: &[String]) -> Result<Vec<Locatio
     Ok(found)
 }
 
-/// The text at the base of each changed workflow, None for a new one. The check read them for its added lines; elsewhere only these files are read, unless another job read all changed files already, or a file may have moved.
-fn old_of(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, Option<String>>, CheckError> {
+/// The jobs with no limit that the base had in the workflows that the change touched or deleted, but for those in `new`.
+fn left_jobs(run: &Run<'_>, new: &BTreeSet<String>) -> Result<Vec<(String, Value)>, CheckError> {
+    let held = read_already(run);
+    let mut texts = Vec::new();
+    let mut unread = Vec::new();
+    for change in run.changes {
+        let path = &change.path;
+        if !is_workflow(path) || has_modules_folder(path) || new.contains(path) {
+            continue;
+        }
+        let read = run.old_workflows.and_then(|read| read.get(path));
+        if let Some(bytes) = held.as_ref().and_then(|texts| texts.held.get(path)) {
+            texts.extend(String::from_utf8(bytes.clone()).ok());
+        } else if let Some(Some(was)) = read {
+            texts.push(was.clone());
+        } else {
+            unread.push(path.clone());
+        }
+    }
+    let more = git::texts_at(run.root, run.base, &unread)?;
+    let more = more.into_iter();
+    texts.extend(more.filter_map(|(_, bytes)| String::from_utf8(bytes).ok()));
+    Ok(texts.iter().flat_map(|text| unlimited(text)).collect())
+}
+
+/// The text at the base of each changed workflow, None for a new one, and which of them the base had not at their path.
+type Old = (BTreeMap<String, Option<String>>, BTreeSet<String>);
+
+/// The check read them for its added lines; elsewhere only these files are read, unless another job read all changed files already, or a file may have moved.
+fn old_of(run: &Run<'_>, files: &[String]) -> Result<Old, CheckError> {
+    let mut new = BTreeSet::new();
     if files.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok((BTreeMap::new(), new));
     }
     let text = |bytes: &Vec<u8>| String::from_utf8(bytes.clone()).ok();
     let from = |texts: &Texts, file: &String| {
@@ -75,21 +118,31 @@ fn old_of(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, Option<Str
                 // The check holds an empty text for a file that is new at its path.
                 Some(Some(was)) if !was.is_empty() => Some(was.clone()),
                 // A file the base lacks is new, unless an old one moved here or aside for it.
-                _ => match read_already(run) {
-                    Some(texts) => from(&texts, file),
-                    None if may_have_moved => from(&*old_texts(run)?, file),
-                    None => None,
-                },
+                _ => {
+                    new.insert(file.clone());
+                    match read_already(run) {
+                        Some(texts) => from(&texts, file),
+                        None if may_have_moved => from(&*old_texts(run)?, file),
+                        None => None,
+                    }
+                }
             };
             found.insert(file.clone(), was);
         }
-        return Ok(found);
+        return Ok((found, new));
     }
     if let Some(texts) = read_already(run) {
-        return Ok(files
+        new.extend(
+            files
+                .iter()
+                .filter(|file| !texts.held.contains_key(*file))
+                .cloned(),
+        );
+        let found = files
             .iter()
             .map(|file| (file.clone(), from(&texts, file)))
-            .collect());
+            .collect();
+        return Ok((found, new));
     }
     let held: BTreeMap<String, Vec<u8>> = git::texts_at(run.root, run.base, files)?
         .into_iter()
@@ -101,7 +154,13 @@ fn old_of(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, Option<Str
     } else {
         None
     };
-    Ok(files
+    new.extend(
+        files
+            .iter()
+            .filter(|file| !held.contains_key(*file))
+            .cloned(),
+    );
+    let found = files
         .iter()
         .map(|file| {
             let was = match (&all, held.get(file)) {
@@ -111,23 +170,25 @@ fn old_of(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, Option<Str
             };
             (file.clone(), was)
         })
-        .collect())
+        .collect();
+    Ok((found, new))
 }
 
-/// The names of the jobs that run on a machine and name no limit. A job that calls another workflow takes the limits of that one.
-fn unlimited(text: &str) -> Vec<String> {
+/// The name and the steps of each job that runs on a machine and names no limit. A job that calls another workflow takes the limits of that one.
+fn unlimited(text: &str) -> Vec<(String, Value)> {
     let Ok(value) = yaml(text) else {
         return Vec::new();
     };
     let jobs = value.get("jobs").and_then(|jobs| jobs.as_mapping());
-    let mut names = Vec::new();
+    let mut found = Vec::new();
     for (name, job) in jobs.into_iter().flatten() {
         let (Some(name), Some(job)) = (name.as_str(), job.as_mapping()) else {
             continue;
         };
         if !job.contains_key("uses") && !job.contains_key("timeout-minutes") {
-            names.push(name.to_owned());
+            let steps = job.get("steps").cloned().unwrap_or(Value::Null);
+            found.push((name.to_owned(), steps));
         }
     }
-    names
+    found
 }

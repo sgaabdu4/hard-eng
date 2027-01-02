@@ -918,6 +918,50 @@ fn a_new_job_with_no_time_limit_stops_and_an_old_one_or_a_called_workflow_does_n
     Ok(())
 }
 
+/// A job with no limit that only moved into a new workflow is no new job.
+#[test]
+fn a_job_moved_unchanged_into_a_new_workflow_stays_old() -> Tested {
+    let head = "name: C\non: push\npermissions: {}\njobs:\n";
+    let lint = "  lint:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo lint\n";
+    let build = "  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo build\n";
+    let old = format!("{head}{lint}{build}");
+    let repo = project("faults-job-split", &[(".github/workflows/ci.yml", &old)])?;
+    write(
+        &repo.root,
+        ".github/workflows/ci.yml",
+        &format!("{head}{lint}"),
+    )?;
+    write(
+        &repo.root,
+        ".github/workflows/build.yml",
+        &format!("{head}{build}"),
+    )?;
+    let heard = said(&repo, "check", 0)?;
+    assert!(!heard.contains("job-time-limit"), "{heard}");
+    // The whole old file moved away, and a new one stands at its path.
+    fs::remove_file(repo.root.join(".github/workflows/build.yml"))?;
+    write(&repo.root, ".github/workflows/old.yml", &old)?;
+    let new = "name: New\non: pull_request\npermissions:\n  contents: read\njobs:\n  n:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo n\n";
+    write(&repo.root, ".github/workflows/ci.yml", new)?;
+    let heard = said(&repo, "check", 0)?;
+    assert!(!heard.contains("job-time-limit"), "{heard}");
+    // A job of the same name with other steps is a new one.
+    fs::remove_file(repo.root.join(".github/workflows/old.yml"))?;
+    write(
+        &repo.root,
+        ".github/workflows/ci.yml",
+        &format!("{head}{lint}"),
+    )?;
+    let other = build.replace("echo build", "echo other");
+    write(
+        &repo.root,
+        ".github/workflows/build.yml",
+        &format!("{head}{other}"),
+    )?;
+    has(&said(&repo, "check", 1)?, &["build.yml:5 job-time-limit: "]);
+    Ok(())
+}
+
 /// A workflow moved aside for a new one at its path keeps its old jobs old.
 #[test]
 fn a_workflow_moved_aside_for_a_new_one_keeps_its_old_jobs_old() -> Tested {
