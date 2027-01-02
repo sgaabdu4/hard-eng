@@ -1,6 +1,6 @@
 //! A branch in a stack: the setting that `gh pr create` reads names the branch below it.
 
-use super::{AGAIN, Branch, Default, Push, Work, is_proto};
+use super::{AGAIN, Branch, Default, Push, Update, Work, is_proto};
 use crate::git::{self, shell_word};
 use crate::stack_base;
 use crate::work::CheckError;
@@ -23,6 +23,53 @@ fn may_name_a_base(root: &Path) -> bool {
 /// Whether `commit` holds `older`.
 fn holds(root: &Path, commit: &str, older: &str) -> Result<bool, CheckError> {
     stack_base::holds(root, commit, older).map_err(CheckError)
+}
+
+/// Why a push of the checked-out branch would be refused for the branch below it in a stack, asked before a check runs.
+/// A clone with no such setting starts no Git for it. Anything that cannot be read is left to the run and the push.
+pub(crate) fn refused_here(root: &Path) -> Option<String> {
+    let full = root.canonicalize().ok()?;
+    if !may_name_a_base(&full) {
+        return None;
+    }
+    let notes = git::request_bases(&full).ok()?;
+    let local = git::branch(&full).ok()??;
+    let (_, below) = notes.iter().find(|(name, _)| *name == local)?;
+    let below = below.clone();
+    if is_proto(&local) {
+        return None;
+    }
+    let commit = git::resolve(&full, "HEAD").ok()?;
+    // The same push can bring the branch below of this clone too, as after a rebase of the whole stack.
+    let own = git::resolve(&full, &format!("refs/heads/{below}")).ok();
+    let own = own.filter(|own| holds(&full, &commit, own).is_ok_and(|held| held));
+    let default = git::origin_default(&full).ok()?;
+    let work = match &default {
+        Some(default) => Work::of(&full, default).ok()?,
+        None => None,
+    };
+    let push = Push {
+        root,
+        top: git::repository(&full).ok()?,
+        default: Default::of(&full, "origin", false).ok()?,
+        work,
+        pushed: own.map(|own| (below, own)).into_iter().collect(),
+        full,
+        remote: "origin",
+        request_bases: notes.into(),
+    };
+    let named = format!("refs/heads/{local}");
+    let update = Update {
+        local: &named,
+        commit: &commit,
+        remote: &named,
+        remote_commit: &commit,
+    };
+    let branch = Branch {
+        update: &update,
+        name: &local,
+    };
+    push.behind_its_stack(&branch, &commit).ok()?
 }
 
 impl Push<'_> {

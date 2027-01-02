@@ -1332,6 +1332,46 @@ fn a_branch_in_a_stack_is_pushed_only_on_the_newest_branch_below_it() -> Fine {
     Ok(())
 }
 
+/// `check` judges the stack of the branch as the push does, and stops before any job when the push would be refused.
+#[test]
+fn check_stops_before_its_run_when_the_push_would_refuse_the_stack() -> Fine {
+    let mut project = plain("push-stack-check")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let run = |args: &[&str]| -> Fine {
+        git(&project.root, args)?;
+        Ok(())
+    };
+    run(&["switch", "-q", "-c", "lower"])?;
+    project.commit("docs/lower.md", "# Lower\n")?;
+    run(&["push", "-q", "origin", "lower"])?;
+    run(&["switch", "-q", "-c", "upper"])?;
+    project.commit("docs/upper.md", "# Upper\n")?;
+    run(&["config", "branch.upper.gh-merge-base", "lower"])?;
+    let check = || -> Result<Output, Box<dyn Error>> {
+        let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        Ok(program.args(["check", "--base", "origin/main"]).output()?)
+    };
+    let words = "`git fetch origin` and `git rebase origin/lower`";
+    let out = check()?;
+    assert!(!said(&out).contains(words), "{}", said(&out));
+    // The stack was rebased here, and one push can bring both branches, so the check runs.
+    run(&["switch", "-q", "lower"])?;
+    run(&["commit", "-q", "--amend", "-m", "lower again"])?;
+    run(&["switch", "-q", "upper"])?;
+    run(&["rebase", "-q", "--onto", "lower", "upper~1"])?;
+    let out = check()?;
+    assert!(!said(&out).contains("stands on lower"), "{}", said(&out));
+    run(&["switch", "-q", "lower"])?;
+    project.commit("docs/lower.md", "# Lower\n\nMore.\n")?;
+    run(&["push", "-q", "--force", "origin", "lower"])?;
+    run(&["switch", "-q", "upper"])?;
+    let out = check()?;
+    has(&out, false, &["stands on lower in a stack", words]);
+    assert!(!said(&out).contains("Records:"), "{}", said(&out));
+    Ok(())
+}
+
 /// A branch below that is rebased onto a newer default branch has not landed, and a line of the same commit pushed first
 /// under another name does not let this branch through.
 #[test]
