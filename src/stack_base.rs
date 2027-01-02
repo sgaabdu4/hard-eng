@@ -34,15 +34,23 @@ pub(crate) fn stands_on(
 
 /// Whether the base branch at `landed` holds every change of the branch below at `below`, as after it landed by a
 /// squash: a merge of the two gives the tree of the base branch. A rebase onto a newer base leaves its changes out.
+/// A later commit of the base branch can edit the same lines, so then each commit of it since the two parted is asked.
 pub(crate) fn has_landed(root: &Path, below: &str, landed: &str) -> Result<bool, String> {
     let error = |error: git::GitError| error.0;
     let objects = ObjectGit::open(root).map_err(error)?;
     let empty = git::empty_tree(root).map_err(error)?;
-    match objects
+    let at_tip = objects
         .join_parents(&empty, [landed, below])
-        .map_err(error)?
+        .map_err(error)?;
+    if matches!(at_tip, TreeJoin::Tree(tree) if tree == git::tree_of(root, landed).map_err(error)?)
     {
-        TreeJoin::Tree(tree) => Ok(tree == git::tree_of(root, landed).map_err(error)?),
-        TreeJoin::Conflict => Ok(false),
+        return Ok(true);
     }
+    let since = git::first_parent_trees(root, below, landed).map_err(error)?;
+    let commits: Vec<&str> = since.iter().map(|(commit, _)| commit.as_str()).collect();
+    let joined = objects.join_each(&empty, below, &commits).map_err(error)?;
+    Ok(joined
+        .iter()
+        .zip(&since)
+        .any(|(tree, (_, held))| tree.as_ref() == Some(held)))
 }
