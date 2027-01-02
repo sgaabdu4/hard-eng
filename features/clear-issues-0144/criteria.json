@@ -24,7 +24,7 @@
     },
     {
       "id": "asked-for",
-      "text": "Round one asks whether each new thing a person sees was asked for. The first brief is 1 line longer (324 characters, about 80 tokens; a real brief grew from 5505 to 5830 bytes); later briefs are the same.",
+      "text": "Round one asks whether each new thing a person sees was asked for. The first brief gets one line of 324 characters; later briefs are the same.",
       "proof": {
         "kind": "test",
         "file": "tests/review_run.rs",
