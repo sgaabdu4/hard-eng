@@ -204,6 +204,8 @@ mod planted_run;
 mod printed;
 #[path = "../private_names.rs"]
 mod private_names;
+#[path = "../proof_key_fork_point.rs"]
+mod proof_key_fork_point;
 #[path = "../proved.rs"]
 mod proved;
 #[path = "../push.rs"]

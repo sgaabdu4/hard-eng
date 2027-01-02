@@ -43,16 +43,28 @@ struct Proof {
 impl Proof {
     fn of(root: &Path, base: &str, head: &str, file: &str) -> Result<Proof, CheckError> {
         let (base, head) = (git::resolve(root, base)?, git::resolve(root, head)?);
-        let text = git::file_at(root, &head, &git::name_of(file).unwrap_or_default())?;
+        let start = git::merge_base(root, &base, &head).unwrap_or_else(|_| base.clone());
+        Proof::of_start(root, (&base, &start), &head, file)
+    }
+
+    /// `start`: where the head left the base, so each name of the base gives the same record. The commits that
+    /// the file names are read against `base` itself, as the run reads them.
+    fn of_start(
+        root: &Path,
+        (base, start): (&str, &str),
+        head: &str,
+        file: &str,
+    ) -> Result<Proof, CheckError> {
+        let text = git::file_at(root, head, &git::name_of(file).unwrap_or_default())?;
         let text = text.and_then(|text| String::from_utf8(text).ok());
-        let named = named_commits::read(root, &base, &head, file, &text.unwrap_or_default());
+        let named = named_commits::read(root, base, head, file, &text.unwrap_or_default());
         let key = serde_json::json!({
-            "format": 6,
+            "format": 7,
             "program": env!("PROGRAM_BUILD"),
             "project": git::prefix(root)?,
             "file": file,
-            "base": base,
-            "tree": git::tree_of(root, &head)?,
+            "base": start,
+            "tree": git::tree_of(root, head)?,
             // The files stay the same when a commit that the file names goes or lands.
             "commits": [named.lost, named.own],
         });
@@ -287,7 +299,7 @@ fn judge_in(
             continue;
         }
         let stored = if reads_store {
-            Proof::of(root, base, head, &file)?.stored(root)
+            Proof::of_start(root, (base, start), head, &file)?.stored(root)
         } else {
             None
         };
@@ -427,14 +439,14 @@ fn plans_with_a_gone_test(
 }
 
 /// What the push hook tells of the changed criteria files that a merge would refuse. `bases` are the commits that a
-/// pull request can be compared with: the first one judges, and a stored proof for any of them is enough. No test and
-/// no checkout starts here, so nothing is told while the files on the disk are not the ones of `head`.
+/// pull request can be compared with: the first one judges. No test and no checkout starts here, so nothing is told
+/// while the files on the disk are not the ones of `head`.
 pub(crate) fn owed_at_push(
     root: &Path,
     bases: &[String],
     head: &str,
 ) -> Result<Vec<String>, CheckError> {
-    let Some((base, others)) = bases.split_first() else {
+    let Some(base) = bases.first() else {
         return Ok(Vec::new());
     };
     let start = git::merge_base(root, base, head)
@@ -464,7 +476,6 @@ pub(crate) fn owed_at_push(
                 };
                 format!("{file} does not hold: {what}. Next step: {step}")
             }
-            Some(_) if is_stored_for_one(root, others, head, &file) => continue,
             Some(Fault::NotRun) => format!(
                 "no stored run proves the regression rows of {file}. A merge needs it. {next}"
             ),
@@ -476,12 +487,6 @@ pub(crate) fn owed_at_push(
         lines.push(format!("not proved yet: {line}"));
     }
     Ok(lines)
-}
-
-fn is_stored_for_one(root: &Path, bases: &[String], head: &str, file: &str) -> bool {
-    bases.iter().any(|base| {
-        Proof::of(root, base, head, file).is_ok_and(|proof| proof.stored(root).is_some())
-    })
 }
 
 /// The words of `hard-eng plan` for one file, without the root.
