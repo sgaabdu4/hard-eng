@@ -102,6 +102,13 @@ impl World {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &self.dir)
             .env("XDG_DATA_HOME", self.dir.join("data"));
+        // The program runs as on the machine of a writer, also when the tests run in a job of a host.
+        command.env_remove("CI").env_remove("GITLAB_CI");
+        for (name, _) in std::env::vars_os() {
+            if name.as_encoded_bytes().starts_with(b"GITHUB_") {
+                command.env_remove(name);
+            }
+        }
         for (key, value) in [("NAME", "fixture"), ("EMAIL", "fixture@example.invalid")] {
             command.env(format!("GIT_AUTHOR_{key}"), value);
             command.env(format!("GIT_COMMITTER_{key}"), value);
