@@ -139,7 +139,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "journeys-share-data",
-        "these journeys run in order on data an earlier one left, so one fault fails the rest. Give each its own data, made in a fixture or a beforeEach",
+        "these journeys run in order, so one fault fails or skips the rest. Give each its own data, made in a fixture or a beforeEach, so each runs alone",
     ),
     (
         "no-local-backend",
