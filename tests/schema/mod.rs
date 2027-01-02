@@ -82,6 +82,7 @@ pub fn check(repo: &Repo) -> Result<Ran, Box<dyn Error>> {
     })
 }
 
+#[track_caller]
 pub fn assert_found(repo: &Repo, wanted: &[&str]) -> Result<Ran, Box<dyn Error>> {
     let ran = check(repo)?;
     let mut found = ran.findings();
