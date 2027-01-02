@@ -32,3 +32,5 @@ Paths of round one	review_run::a_clean_first_reply_names_a_changed_line_for_each
 Deno replay	review_run::a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case, plan_run::a_regression_row_may_name_a_deno_test_with_settings, plan_run::a_deno_test_runs_on_the_old_code_with_the_import_map_that_the_head_names
 Fixes on test rows	plan_run::a_test_row_keeps_its_fixes_and_same_cause
 Reason of a case	review_run::a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case
+jscpd 5.5.0	tools::the_program_asks_for_jscpd_5_5_0
+zizmor 1.34.0	tools::the_program_asks_for_zizmor_1_34_0

@@ -806,21 +806,21 @@
       }
     },
     "zizmor": {
-      "version": "1.33.1",
+      "version": "1.34.0",
       "platforms": {
         "linux-x64": {
-          "url": "https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz",
-          "sha256": "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43",
+          "url": "https://github.com/zizmorcore/zizmor/releases/download/v1.34.0/zizmor-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "00033f081cb32597a3b65c1eb127d463fa2ea3a568ff3f0c0a0b7eeb4c0fed50",
           "root": "",
           "binary": "zizmor",
-          "content_sha256": "d7253951ed6e43d05155de46a5368b63e728ab581aaeb840ecd692a8b2207195"
+          "content_sha256": "9ecf94733569d0bbdacc55360fbfc5c918757dab78823ba78f6094ae010c4724"
         },
         "darwin-arm64": {
-          "url": "https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-aarch64-apple-darwin.tar.gz",
-          "sha256": "68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011",
+          "url": "https://github.com/zizmorcore/zizmor/releases/download/v1.34.0/zizmor-aarch64-apple-darwin.tar.gz",
+          "sha256": "11900d0d5422481b8991367e94ae4951f351060948e3ba8cd5d7436c6bc8ae0d",
           "root": "",
           "binary": "zizmor",
-          "content_sha256": "d5687d179f6ae999b1f2c92e71fcea334fc38d9f3898858ad49977604f3ac10f"
+          "content_sha256": "189e3d5ad56ba2bb59bf43fa64ddfb01569f44c34dcd7d562d0d98abe5b60f61"
         }
       }
     },
@@ -928,21 +928,21 @@
       }
     },
     "jscpd": {
-      "version": "5.4.4",
+      "version": "5.5.0",
       "platforms": {
         "linux-x64": {
-          "url": "https://registry.npmjs.org/jscpd-linux-x64-musl/-/jscpd-linux-x64-musl-5.4.4.tgz",
-          "sha256": "ef07b354791ca5c47ec466c46a30d83a8ae0e78ea39d53e4db561bc1c987b07a",
+          "url": "https://registry.npmjs.org/jscpd-linux-x64-musl/-/jscpd-linux-x64-musl-5.5.0.tgz",
+          "sha256": "336e989323f17c1de2261985da04d634083d45481d1020222459429927768a13",
           "root": "package/",
           "binary": "bin/jscpd",
-          "content_sha256": "7196396650544a9c67d4bff879a067c658a4891e6f45747f9f875db32b1b8fda"
+          "content_sha256": "bf5fc42542c33b049790f0e4c05d194f2a02c016a4b2f220e98fac0fc9dfffb6"
         },
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/jscpd-darwin-arm64/-/jscpd-darwin-arm64-5.4.4.tgz",
-          "sha256": "4b3490cbb0ea42731e814dc3483e5e272fd3858128854d8db635f2fe4afa25fc",
+          "url": "https://registry.npmjs.org/jscpd-darwin-arm64/-/jscpd-darwin-arm64-5.5.0.tgz",
+          "sha256": "4b3aba7730c45a42c2551acfd1b9a1a875e92f2974cebe740d6f99f59f910f46",
           "root": "package/",
           "binary": "bin/jscpd",
-          "content_sha256": "9ca26714c9fbdb695e27353d16cb82e525183620a3e6452d6d5555d72742cd81"
+          "content_sha256": "453a3280965cc2b4d93fcda052b65a0ac245569b9d05653e77e684063c95dcc5"
         }
       }
     },
