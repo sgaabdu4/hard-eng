@@ -205,6 +205,8 @@ pub(super) struct Reading {
     pub writes: Vec<Call>,
     /// Assignments that stay for later commands.
     pub kept: Vec<Word>,
+    /// Each name that the shell unsets, empties or no longer exports for the commands that follow, with the place.
+    pub emptied: Vec<(usize, String)>,
     pub unset_unknown: bool,
     /// Words in the parts that the grammar cannot read.
     pub unread: Vec<String>,
@@ -742,6 +744,9 @@ impl Reader<'_> {
                 }
                 if front.is_none() {
                     let assignment = self.assignment(node);
+                    if let Some(name) = assignment.text.strip_suffix('=') {
+                        self.empty(node, name);
+                    }
                     self.reading.kept.push(assignment);
                 }
             }
@@ -765,6 +770,13 @@ impl Reader<'_> {
                     self.reading.locals.extend(names);
                 }
                 let is_export = parts.iter().any(|(_, word)| word.text == "export");
+                if is_export && parts.iter().any(|(_, word)| word.text == "-n") {
+                    for (_, word) in &parts {
+                        if !word.text.starts_with('-') && word.text != "export" {
+                            self.empty(node, start(&word.text));
+                        }
+                    }
+                }
                 for (is_word, word) in parts {
                     if is_export && word.text.starts_with("GH_REPO=") {
                         let at = node.start_byte();
@@ -787,6 +799,7 @@ impl Reader<'_> {
                     let usual = (word.text == "IFS").then(|| vec![Word::plain(SPACE)]);
                     self.reading.unset_unknown |= !word.is_known() || word.text.contains('{');
                     if word.is_known() {
+                        self.empty(node, &word.text);
                         self.assign_named(word.text, Some(node), usual);
                     }
                 }
@@ -805,6 +818,11 @@ impl Reader<'_> {
             _ if node.is_error() => self.unread(node),
             _ => {}
         }
+    }
+
+    fn empty(&mut self, node: Node<'_>, name: &str) {
+        let at = node.start_byte();
+        self.reading.emptied.push((at, name.to_owned()));
     }
 
     /// Notes the values that a variable gets at a place; none when the text does not give them.

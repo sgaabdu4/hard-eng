@@ -39,7 +39,7 @@ use shell::{Call, Word};
 use staging::{Staging, Starter};
 pub(crate) use started::{Started, started};
 use std::cell::OnceCell;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Why a command is refused, with the step to take.
@@ -293,6 +293,72 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
             {
                 texts.extend(shell_text(rest, &call.input));
             }
+        }
+    }
+    found
+}
+
+/// A command of a shell text, with what the text does before it to the environment that the command gets.
+#[derive(Clone, Default)]
+pub(crate) struct Ran {
+    /// The words of the command, and without a program that only starts it.
+    pub words: Vec<Vec<String>>,
+    /// The names that the text unsets or empties for this command.
+    pub gone: BTreeSet<String>,
+    /// Whether the command gets an empty environment, as after `env -i`.
+    pub is_cleared: bool,
+}
+
+/// Each program that a shell text starts, also inside a text that it gives to a shell.
+pub(crate) fn commands_run(command: &str) -> Vec<Ran> {
+    let mut found = Vec::new();
+    let mut texts = vec![(command.to_owned(), Ran::default())];
+    while let Some((text, before)) = texts.pop() {
+        let Ok(mut reading) = shell::read(&text) else {
+            continue;
+        };
+        for mut call in std::mem::take(&mut reading.calls) {
+            // What one part does holds for a later command of the same shell, not outside a shell of its own.
+            let reaches = |from: usize| {
+                let mut own = reading.subshells.iter().filter(|part| part.contains(&from));
+                from < call.at && own.all(|part| part.contains(&call.at))
+            };
+            let mut here = before.clone();
+            let emptied = reading.emptied.iter().filter(|(at, _)| reaches(*at));
+            here.gone.extend(emptied.map(|(_, name)| name.clone()));
+            let words = |words: &[Word]| -> Vec<String> {
+                words.iter().map(|word| word.text.clone()).collect()
+            };
+            let mut all = vec![words(&call.words)];
+            let length = call.words.len();
+            let mut inner = Vec::new();
+            for option in unwrap(&mut call, &mut inner) {
+                match option {
+                    Argument::Flag(flag) if flag == "-i" || flag == "--ignore-environment" => {
+                        here.is_cleared = true;
+                    }
+                    Argument::Value(flag, value) if flag == "-u" || flag == "--unset" => {
+                        here.gone.insert(value.text);
+                    }
+                    _ => {}
+                }
+            }
+            for assignment in &call.assignments {
+                here.is_cleared |= assignment.text == "-";
+                let name = assignment.text.strip_suffix('=');
+                here.gone.extend(name.map(str::to_owned));
+            }
+            if call.words.len() < length {
+                all.push(words(&call.words));
+            }
+            if let Some((first, rest)) = call.words.split_first()
+                && SHELLS.contains(&program(&first.text))
+            {
+                inner.extend(shell_text(rest, &call.input));
+            }
+            texts.extend(inner.into_iter().map(|text| (text, here.clone())));
+            here.words = all;
+            found.push(here);
         }
     }
     found

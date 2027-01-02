@@ -299,7 +299,7 @@ fn of_a_test<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l 
             && !honest_skip(code, member).is_some_and(|name| {
                 runs.get_or_init(|| playwright_runs(root))
                     .iter()
-                    .any(|run| run.set.contains(name) && run.runs(&file))
+                    .any(|run| run.allows(name, &file))
             })
         {
             rows.insert(word.start_position().row);
@@ -373,16 +373,28 @@ struct Run {
     set: BTreeSet<String>,
     /// The folder in which the step runs.
     folder: PathBuf,
-    /// The words behind each `playwright test` of the step.
-    tests: Vec<Vec<String>>,
+    /// Each `playwright test` of the step.
+    tests: Vec<Test>,
+}
+
+/// One `playwright test` of a step.
+struct Test {
+    /// The words behind it.
+    words: Vec<String>,
+    /// The names that the command unsets or empties before it starts.
+    gone: BTreeSet<String>,
+    /// Whether the command gives it an empty environment.
+    is_cleared: bool,
 }
 
 impl Run {
     /// Whether the step runs this test file: the file lies in its folder, and a command that names spec files names it.
-    fn runs(&self, file: &Path) -> bool {
-        file.starts_with(&self.folder)
-            && self.tests.iter().any(|words| {
-                let mut specs = named_specs(words).peekable();
+    fn allows(&self, name: &str, file: &Path) -> bool {
+        let holds = |test: &Test| !test.is_cleared && !test.gone.contains(name);
+        self.set.contains(name)
+            && file.starts_with(&self.folder)
+            && self.tests.iter().filter(|test| holds(test)).any(|test| {
+                let mut specs = named_specs(&test.words).peekable();
                 specs.peek().is_none() || specs.any(|spec| is_named(file, spec))
             })
     }
@@ -554,34 +566,39 @@ fn filled_in(text: &str) -> (String, bool) {
 /// Scripts that start other scripts are followed this far.
 const SCRIPT_DEPTH: usize = 4;
 
-/// The words behind each command of the text that starts the tests of Playwright, itself or through a script of a
-/// package.
-fn starts_playwright(folder: &Path, text: &str, depth: usize) -> Vec<Vec<String>> {
+/// Each command of the text that starts the tests of Playwright, itself or through a script of a package.
+fn starts_playwright(folder: &Path, text: &str, depth: usize) -> Vec<Test> {
     let mut folder = folder.to_owned();
     let mut found = Vec::new();
-    for words in crate::guard::programs(text) {
-        if let [first, .., to] | [first @ to] = words.as_slice()
-            && first == "cd"
-        {
-            folder.push(to);
-            continue;
+    for command in crate::guard::commands_run(text) {
+        for words in &command.words {
+            if let [first, .., to] | [first @ to] = words.as_slice()
+                && first == "cd"
+            {
+                folder.push(to);
+                continue;
+            }
+            let first = words.first().map_or("", String::as_str);
+            // These put their own words before the command that they start.
+            let wrapped = matches!(first, "xvfb-run" | "cross-env").then(|| 1..words.len());
+            let behind = words.iter().position(|word| word == "--");
+            let starts = std::iter::once(0)
+                .chain(wrapped.into_iter().flatten())
+                .chain(behind.map(|at| at + 1));
+            let tests = starts
+                .map(|at| command_starts(&folder, words.get(at..).unwrap_or_default(), depth))
+                .find(|tests| !tests.is_empty());
+            found.extend(tests.into_iter().flatten().map(|mut test| {
+                test.gone.extend(command.gone.iter().cloned());
+                test.is_cleared |= command.is_cleared;
+                test
+            }));
         }
-        let first = words.first().map_or("", String::as_str);
-        // These put their own words before the command that they start.
-        let wrapped = matches!(first, "xvfb-run" | "cross-env").then(|| 1..words.len());
-        let behind = words.iter().position(|word| word == "--");
-        let starts = std::iter::once(0)
-            .chain(wrapped.into_iter().flatten())
-            .chain(behind.map(|at| at + 1));
-        let tests = starts
-            .map(|at| command_starts(&folder, words.get(at..).unwrap_or_default(), depth))
-            .find(|tests| !tests.is_empty());
-        found.extend(tests.into_iter().flatten());
     }
     found
 }
 
-fn command_starts(folder: &Path, words: &[String], depth: usize) -> Vec<Vec<String>> {
+fn command_starts(folder: &Path, words: &[String], depth: usize) -> Vec<Test> {
     let Some((first, rest)) = words.split_first() else {
         return Vec::new();
     };
@@ -598,7 +615,7 @@ fn command_starts(folder: &Path, words: &[String], depth: usize) -> Vec<Vec<Stri
 }
 
 /// `playwright test`, also by the file of its package.
-fn is_test_run(words: &[String]) -> Option<Vec<String>> {
+fn is_test_run(words: &[String]) -> Option<Test> {
     let (first, rest) = words.split_first()?;
     if first == "node" {
         return is_test_run(rest);
@@ -610,11 +627,15 @@ fn is_test_run(words: &[String]) -> Option<Vec<String>> {
         || first.ends_with("playwright/test/cli.js");
     let told = rest.iter().position(|word| !word.starts_with('-'))?;
     let (told, behind) = rest.get(told..)?.split_first()?;
-    (is_it && told == "test").then(|| behind.to_vec())
+    (is_it && told == "test").then(|| Test {
+        words: behind.to_vec(),
+        gone: BTreeSet::new(),
+        is_cleared: false,
+    })
 }
 
 /// A package manager starts Playwright itself, or a script of a package whose text does.
-fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -> Vec<Vec<String>> {
+fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -> Vec<Test> {
     let mut folder = folder.to_owned();
     let mut package = None;
     let mut words = words.iter();

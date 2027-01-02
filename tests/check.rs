@@ -1278,6 +1278,49 @@ fn a_skip_counts_only_a_step_whose_command_starts_playwright() -> Result<(), Box
     Ok(())
 }
 
+/// A step whose own command drops the value before Playwright starts skips its test with no word from the run.
+#[test]
+fn a_skip_counts_no_step_whose_command_drops_the_value() -> Result<(), Box<dyn Error>> {
+    let cases = [
+        ("UNSET_FAKE", "unset UNSET_FAKE; bunx playwright test"),
+        ("ENV_U_FAKE", "env -u ENV_U_FAKE bunx playwright test"),
+        ("ENV_LONG_FAKE", "env --unset=ENV_LONG_FAKE bunx playwright test"),
+        ("PREFIX_FAKE", "PREFIX_FAKE= bunx playwright test"),
+        ("EMPTY_TEXT_FAKE", "EMPTY_TEXT_FAKE=\"\" bunx playwright test"),
+        ("EXPORT_FAKE", "export EXPORT_FAKE=; bunx playwright test"),
+        ("BARE_FAKE", "BARE_FAKE=; bunx playwright test"),
+        ("EXPORT_N_FAKE", "export -n EXPORT_N_FAKE; bunx playwright test"),
+        ("CLEARED_FAKE", "env -i PATH=\"$PATH\" bunx playwright test"),
+        ("DASH_FAKE", "env - bunx playwright test"),
+        ("SCRIPT_FAKE", "unset SCRIPT_FAKE && cd packages && npm run e2e"),
+        ("SHELL_FAKE", "unset SHELL_FAKE; bash -c \"bunx playwright test\""),
+        ("OTHER_FAKE", "unset NOT_IT; env -u NOT_IT bunx playwright test"),
+        ("LATER_FAKE", "bunx playwright test; unset LATER_FAKE"),
+        ("APART_FAKE", "(unset APART_FAKE); bunx playwright test"),
+        ("SET_FAKE", "SET_FAKE=1 bunx playwright test"),
+    ];
+    let steps: String = cases
+        .iter()
+        .map(|(name, run)| {
+            format!("      - run: |\n          {run}\n        env:\n          {name}: \"1\"\n")
+        })
+        .collect();
+    let workflow =
+        format!("on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n{steps}");
+    let package = "{\"name\":\"web\",\"scripts\":{\"e2e\":\"playwright test\"}}\n";
+    let names: Vec<&str> = cases.iter().map(|(name, _)| *name).collect();
+    let refused = refused_skips(
+        "check-skip-dropped",
+        &[
+            (".github/workflows/e2e.yml", &workflow),
+            ("packages/package.json", package),
+        ],
+        &names,
+    )?;
+    assert_eq!(refused, names.get(..12).unwrap_or_default());
+    Ok(())
+}
+
 #[test]
 fn an_expression_that_can_be_empty_allows_no_skip() -> Result<(), Box<dyn Error>> {
     let workflow = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bunx playwright test\n        env:\n          SECRET_FAKE: ${{ secrets.SECRET_FAKE }}\n          VARS_FAKE: ${{ vars.VARS_FAKE }}\n          EMPTY_FAKE: ${{ '' }}\n          BOTH_FAKE: ${{ secrets.A }}${{ vars.B }}\n          MATRIX_FAKE: ${{ matrix.fake }}\n          TEXT_FAKE: ${{ 'on' }}\n          ELSE_FAKE: ${{ vars.ELSE_FAKE || 'on' }}\n          MIXED_FAKE: http://${{ vars.HOST }}\n          PLAIN_FAKE: \"1\"\n";
