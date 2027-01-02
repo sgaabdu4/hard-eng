@@ -710,6 +710,32 @@ fn two_buttons_beside_each_other_with_the_same_words_are_new() -> Fine {
 }
 
 #[test]
+fn a_row_of_equal_buttons_is_told_once_with_their_count() -> Fine {
+    let button = |words: &str| format!("<button style='padding:8px 16px'>{words}</button>");
+    let row = |words: &[&str]| {
+        let buttons: Vec<String> = words.iter().map(|one| button(one)).collect();
+        format!("<p style='padding:16px'>{}</p>", buttons.join(" "))
+    };
+    let three = row(&["Add", "Add", "Add"]);
+    let first_off = format!(
+        "<p style='padding:16px'><button disabled>Add</button> {0} {0}</p>",
+        button("Add")
+    );
+    let found = compared(&[("/three", &three), ("/first-off", &first_off)])?.new_lines();
+    for route in ["/three", "/first-off"] {
+        let own: Vec<&String> = found
+            .iter()
+            .filter(|line| line.starts_with(&format!("{route} at ")))
+            .collect();
+        assert!(
+            matches!(&*own, [line] if line.contains("beside it, 3 in all")),
+            "{found:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_thick_side_that_bends_around_round_corners_is_new() -> Fine {
     let note = |look: &str| format!("<div style='margin:16px;padding:16px;{look}'>A note</div>");
     let left = note("border-left:4px solid #246;border-radius:8px");

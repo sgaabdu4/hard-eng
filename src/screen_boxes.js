@@ -639,22 +639,32 @@
       }
       return known.get(element);
     };
+    const isOff = (button) => button.matches(`:disabled, [aria-disabled=true], ${CHOICES}`);
+    /** The buttons that say the same in the row of this one, to one side; the row ends after 20 parts without one. */
+    const equals = (button, called, next) => {
+      const rect = box(button);
+      const found = [];
+      for (let at = button[next], left = 20; at && left > 0; at = at[next], left -= 1) {
+        if (!isShownBox.has(at)) continue;
+        const other = box(at);
+        const isBeside = other.bottom > rect.top && other.top < rect.bottom;
+        if (!isBeside || !isButton(at)) break;
+        if (said(at).join("\n") === called) {
+          found.push(at);
+          left = 21;
+        }
+      }
+      return found;
+    };
     for (const button of shown) {
-      if (!isButton(button) || button.matches(`:disabled, [aria-disabled=true], ${CHOICES}`))
-        continue;
+      if (!isButton(button) || isOff(button)) continue;
       const [words, ...names] = said(button);
       if (!/\p{L}{2}/u.test(words) || words.length > 40) continue;
       const called = [words, ...names].join("\n");
-      const rect = box(button);
-      let count = 1;
-      let before = button.previousElementSibling;
-      for (let left = 20; before && left > 0; before = before.previousElementSibling, left -= 1) {
-        if (!isShownBox.has(before)) continue;
-        const other = box(before);
-        const isBeside = other.bottom > rect.top && other.top < rect.bottom;
-        if (!isBeside || !isButton(before)) break;
-        if (said(before).join("\n") === called) count += 1;
-      }
+      const before = equals(button, called, "previousElementSibling");
+      // A row is told once, at its first button that works.
+      if (before.some((one) => !isOff(one))) continue;
+      const count = 1 + before.length + equals(button, called, "nextElementSibling").length;
       if (count > 1) add(button, "sameButton", count);
     }
   };
