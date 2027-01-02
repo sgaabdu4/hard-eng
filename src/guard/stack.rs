@@ -42,17 +42,22 @@ pub(super) fn off_its_stack(root: &Path, base: &str, head: Option<&Word>) -> Opt
         return None;
     }
     let quoted = |text: &str| git::shell_word(Path::new(text));
-    if !holds(root, &commit, &tip).ok()? {
+    let is_behind = !holds(root, &commit, &tip).ok()?;
+    let name = format!("git config {} {}", quoted(&setting), quoted(base));
+    // Both faults go into one refusal, so the command is not refused again after the first step.
+    if is_behind {
+        let unnamed = (!is_named).then(|| {
+            format!(" run `{name}`, so that each push of `{branch}` checks that it holds the newest `{base}`,")
+        });
         return Some(format!(
-            "This request goes into `{base}`, and `{branch}` lacks commits of origin/{base}, so the request would be judged on an old base. Next step: run `git fetch origin` and `git rebase {}` on `{branch}`, push, then run the command again.",
-            quoted(&format!("origin/{base}"))
+            "This request goes into `{base}`, and `{branch}` lacks commits of origin/{base}, so the request would be judged on an old base. Next step: run `git fetch origin` and `git rebase {}` on `{branch}`,{} push, then run the command again.",
+            quoted(&format!("origin/{base}")),
+            unnamed.unwrap_or_default()
         ));
     }
     (!is_named).then(|| {
         format!(
-            "This request stands on `{base}` in a stack. Next step: run `git config {} {}`, so that each push of `{branch}` checks that it holds the newest `{base}`, then run the command again.",
-            quoted(&setting),
-            quoted(base)
+            "This request stands on `{base}` in a stack. Next step: run `{name}`, so that each push of `{branch}` checks that it holds the newest `{base}`, then run the command again."
         )
     })
 }

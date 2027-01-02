@@ -1731,6 +1731,20 @@ fn a_request_in_a_stack_waits_for_the_newest_base_and_the_setting() -> Tested {
     judged(&root, &[("gh pr create -B release2 -F good.md", None)])
 }
 
+/// A branch that is behind its base and lacks the setting hears both in one refusal, not one on each run.
+#[test]
+fn a_request_in_a_stack_names_every_stack_fault_at_once() -> Tested {
+    let root = with_bodies("request-guard-stack-both")?;
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "more"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/lower", "HEAD"])?;
+    git(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    let create = "gh pr create -B lower -F good.md";
+    let rebase = "run `git fetch origin` and `git rebase origin/lower` on `task`";
+    let setting = "`git config branch.task.gh-merge-base lower`";
+    judged(&root, &[(create, Some(rebase))])?;
+    judged(&root, &[(create, Some(setting))])
+}
+
 #[test]
 fn the_guard_takes_the_base_that_gh_takes_and_names_an_unknown_default() -> Tested {
     let root = with_bodies("request-guard-merge-base")?;
