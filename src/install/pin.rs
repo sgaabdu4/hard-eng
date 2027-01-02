@@ -347,7 +347,11 @@ fn ignored<'a>(root: &Path, names: &[&'a str]) -> Result<Option<&'a str>, Instal
     let Ok(top) = git::repository(&place) else {
         return Ok(None);
     };
-    for name in names {
+    // Install writes nothing below a link, and Git refuses the question.
+    for name in names
+        .iter()
+        .filter(|name| !super::is_beyond_link(root, name))
+    {
         if git::is_ignored(&top, &place.join(name)).map_err(failed)? {
             return Ok(Some(name));
         }

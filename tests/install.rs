@@ -1988,6 +1988,43 @@ fn install_sets_plain_replies_for_each_client_and_keeps_the_choice_of_the_projec
 }
 
 #[test]
+fn install_in_a_repository_leaves_out_a_file_below_a_linked_folder_and_passes() -> Tested {
+    for (folder, name) in [
+        (".claude/output-styles", STYLE),
+        (".codex/rules", ".codex/rules/hard-eng.rules"),
+    ] {
+        for to_file in [false, true] {
+            let root = scratch::scratch("install-linked-repository")?;
+            let git = Command::new("git")
+                .args(["init", "--quiet"])
+                .current_dir(&root)
+                .status()?;
+            assert!(git.success());
+            support::write(&root, "shared/keep.md", "kept\n")?;
+            let (parent, _) = folder.rsplit_once('/').ok_or("a folder in a folder")?;
+            fs::create_dir_all(root.join(parent))?;
+            let target = if to_file {
+                "../shared/keep.md"
+            } else {
+                "../shared"
+            };
+            symlink(target, root.join(folder))?;
+            let said = installed(&root)?;
+            let case = format!("{folder} -> {target}: {said}");
+            assert!(said.contains("AGENTS.md"), "{case}");
+            assert!(!said.contains(name), "{case}");
+            assert!(
+                fs::symlink_metadata(root.join(folder))?.is_symlink(),
+                "{case}"
+            );
+            assert_eq!(read(&root, "shared/keep.md")?, "kept\n", "{case}");
+            assert_eq!(fs::read_dir(root.join("shared"))?.count(), 1, "{case}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn install_gives_new_worktrees_the_env_files_and_keeps_a_list_of_the_project() -> Tested {
     let root = scratch::scratch("install-worktree-files")?;
     installed(&root)?;
