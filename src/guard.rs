@@ -114,7 +114,7 @@ pub(crate) fn refusal_in(
     // A call that the words of another program may start is a guess, so its alias is not refused for the programs
     // beside it.
     let beside_carried = aliases::Beside {
-        others_read: (true, false).into(),
+        others_read: true.into(),
         ..beside.clone()
     };
     let mut moved_before = false;
@@ -151,6 +151,10 @@ pub(crate) fn refusal_in(
         let moves = exported || adds;
         if uses_alias && !carried && (moves || moved_before) {
             return Some(git::alias_refusal().text());
+        }
+        // A text that an alias or another program starts holds its own programs beside the alias.
+        if uses_alias && text != command && !aliases::alone(&text) {
+            return Some(ALONE.to_owned());
         }
         // Settings moved by a part of the command, or for a shell that it starts, count in its inner shells too.
         moved_before |= moves
@@ -535,17 +539,10 @@ fn judge(
                     _ => return Some(git::alias_refusal()),
                 }
             };
-            if uses_alias && !beside.others_read() {
-                return Some(Refusal::Named(ALONE.to_owned()));
-            }
             let home = aliases::Home { path_moved, ..home };
             let folder = around.and_then(request::Surroundings::folder);
             match git::alias_texts(words, folder, set, (aliased, &home)) {
-                // An alias called again can have changed the settings for its next call.
-                Ok(aliased)
-                    if beside.alias_again()
-                        && !aliased.iter().all(|text| aliases::runs_only_reads(text)) =>
-                {
+                Ok(_) if uses_alias && !beside.others_read() => {
                     return Some(Refusal::Named(ALONE.to_owned()));
                 }
                 Ok(aliased) => texts.extend(aliased),
@@ -826,10 +823,21 @@ fn wrapper(name: &str) -> Option<Wrapper> {
 /// Takes away each program that only starts the program after it, and gives the options of `env`.
 fn unwrap(call: &mut Call, texts: &mut Vec<String>) -> Vec<Argument> {
     let mut of_env = Vec::new();
-    while let Some((name, found)) = call.words.first().and_then(|first| {
-        let name = program(&first.text).to_owned();
-        wrapper(&name).map(|found| (name, found))
-    }) {
+    // The name of the program that the wrappers start.
+    let mut started = String::new();
+    while let Some((name, found)) = {
+        started.clear();
+        call.words.first().and_then(|first| {
+            let name = program(&first.text).to_owned();
+            match wrapper(&name) {
+                Some(found) => Some((name, found)),
+                None => {
+                    started = name;
+                    None
+                }
+            }
+        })
+    } {
         let words = call.words.split_off(1);
         let (options, mut at) = options::scan(&words, found.form, true);
         let mut replaced = None;
@@ -900,10 +908,12 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) -> Vec<Argument> {
     }
     // Git's own programs run by their own name as `git <name>` does.
     // A disk that reads names in any capitals finds git-push for Git-PUSH.
-    let sent = call.words.first().and_then(|first| {
-        let lowered = program(&first.text).to_ascii_lowercase();
-        let name = lowered.strip_prefix("git-")?;
-        installed::is_git_command(name).then(|| name.to_owned())
+    let dashed = started
+        .get(..4)
+        .is_some_and(|start| start.eq_ignore_ascii_case("git-"));
+    let sent = started.get(4..).filter(|_| dashed).and_then(|name| {
+        let name = name.to_ascii_lowercase();
+        installed::is_git_command(&name).then_some(name)
     });
     if let Some(sent) = sent {
         let rest = call.words.split_off(1);
@@ -938,7 +948,7 @@ fn flock_text(words: &[Word]) -> Option<String> {
         .map(|word| word.text.clone())
 }
 
-fn is_assignment(text: &str) -> bool {
+pub(super) fn is_assignment(text: &str) -> bool {
     text.split_once('=').is_some_and(|(name, _)| {
         name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             && name.starts_with(|c: char| !c.is_ascii_digit())

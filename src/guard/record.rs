@@ -124,11 +124,6 @@ const READERS: [&str; 76] = [
     "wc",
     "zsh",
 ];
-/// Whether a program only reads and starts no text of its own as a shell or `.` does.
-pub(super) fn only_reads(name: &str) -> bool {
-    READERS.contains(&name) && !SHELLS.contains(&name) && !["", ".", "command"].contains(&name)
-}
-
 /// Programs that write only where their words say.
 const WRITERS: [&str; 13] = [
     "chmod", "chown", "dd", "mkdir", "mv", "rm", "rmdir", "shred", "tee", "touch", "trash",

@@ -825,7 +825,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         format!("HOME={other} git lg -3 2>/dev/null"),
         format!("cd {root_text} && HOME={other} git lg -3"),
         format!("HOME={other} git log -1 --format='<%ae>'"),
-        vec!["git st"; 33].join(" && "),
+        "git st | grep M | wc -l".to_owned(),
         format!("HOME={other} git out"),
         format!("HOME={other} git -c alias.x=out x"),
         format!("HOME={other} git x2"),
@@ -837,16 +837,16 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     ];
     // Other reads beside it, and a folder whose name the guard cannot know, where the clone's alias wins.
     let beside = [
-        (format!("HOME={other} git lg -3 && git log -1"), None),
-        (format!("HOME={other} git lg -3 | less"), None),
+        (format!("HOME={other} git lg -3 && git log -1"), Some(ALONE)),
+        (format!("HOME={other} git lg -3 | less"), Some(ALONE)),
         ("HOME=\"$T\" git co develop".to_owned(), None),
         ("HOME=$(mktemp -d) git co develop".to_owned(), None),
         ("HOME=$(mktemp -d) git st".to_owned(), None),
         (format!("HOME={other} git lfs fetch && git status"), None),
         ("HOME=$(mktemp -d) git x2".to_owned(), None),
-        (format!("HOME={other} git lg -3 | sort"), None),
+        (format!("HOME={other} git lg -3 | sort"), Some(ALONE)),
         (format!("HOME={other} git lg -3 > out.txt"), None),
-        (format!("git status; HOME={other} git lg -3"), None),
+        (format!("git status; HOME={other} git lg -3"), Some(ALONE)),
         (format!("env HOME={other} git lg -3"), None),
         (format!("export HOME={other}; git lg -3"), None),
         ("HOME=$PWD/../guard-alias-other git lg -3".to_owned(), None),
@@ -897,7 +897,6 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         format!("echo x > {other}/none/../inc; HOME={other} git lg -3"),
     ];
     let passed = [
-        format!("git log -1 -- .gitconfig && HOME={other} git lg -3"),
         "for f in a b; do git lg > \"$f.log\"; done".to_owned(),
         "PATH=/usr/bin:/bin git -C \"$D\" push origin feature".to_owned(),
         "export PATH=/usr/bin:$PATH; git -C \"$D\" push origin feature".to_owned(),
@@ -908,7 +907,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         cp x {far}/.git/inc.cfg && git -C {far} st\necho x | tee {far}/.git/inc.cfg && git -C {far} st\ngit wz && git st\n\
         git hook run x && git st\nGIT_EDITOR=true git config edit; git st\ngit push origin x && git st\n\
         env -S 'true x' && git st\nflock l -c 'true' && git st\nrg --pre ./x.sh a f.txt && git st\n\
-        LESSOPEN='|./x.sh %s' less f.txt; git st\ngit -p log && git st\ngit cw && git cw"
+        LESSOPEN='|./x.sh %s' less f.txt; git st\ngit -p log && git st\ngit cw && git cw\ngit log -1 -- .gitconfig && HOME={other} git lg -3"
     );
     // Writes beside an alias that Git can read its aliases from.
     let placed = [
@@ -978,7 +977,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
             .map(|command| (command.as_str(), Some(WRITES_READ))),
     );
     rows.extend([
-        (reads.as_str(), None),
+        (reads.as_str(), Some(ALONE)),
         ("git m", Some(MERGE)),
         ("git p", Some(BASE)),
         ("git pp", Some(BASE)),
