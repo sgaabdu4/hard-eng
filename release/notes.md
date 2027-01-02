@@ -2,7 +2,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 ## New in 0.1.48
 
-- **Checked lines:** a clean first review reply that names a deleted file, or a file the change only shortened, in "checked" must name a line the change took out, so a line the file never lost is no longer recorded as walked.
+- **Checked lines:** a clean first review reply that names in "checked" a deleted text file, or a text file the change only shortened, must name a line the change took out, by its number before the change, so a line the file never lost is no longer recorded as walked.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.48/text/pages/update.md).
 
