@@ -1,5 +1,6 @@
 use super::{Change, data};
 use crate::git::{self, Between, GitError};
+use std::collections::BTreeMap;
 
 /// Why a first reply with no finding does not show where it walked the questions of the brief.
 pub(super) fn fault(change: &Change, checked: &[String]) -> Result<Option<String>, GitError> {
@@ -15,16 +16,30 @@ pub(super) fn fault(change: &Change, checked: &[String]) -> Result<Option<String
         .filter_map(|entry| Some(entry.rsplit_once(':')?.0))
         .collect();
     let changed = git::added_between_matching(top, start, head, |path| named.contains(&path))?;
+    let is_edit = |file: &&str| {
+        matches!(changed.get(*file), Some(Between::Added(lines)) if lines.is_empty())
+            || matches!(changed.get(*file), Some(Between::Deleted))
+    };
+    let cut: Vec<&str> = named.iter().copied().filter(is_edit).collect();
+    let removed = if cut.is_empty() {
+        BTreeMap::new()
+    } else {
+        git::removed_between(top, start, head, |path| cut.contains(&path))?
+    };
     let mut wrong = Vec::new();
     for entry in checked {
         let walked = entry
             .rsplit_once(':')
-            .and_then(|(file, line)| Some((changed.get(file)?, line.parse::<u32>().ok()?)))
-            .is_some_and(|(between, line)| match between {
+            .and_then(|(file, line)| Some((file, changed.get(file)?, line.parse::<u32>().ok()?)))
+            .is_some_and(|(file, between, line)| match between {
                 Between::Added(lines) if !lines.is_empty() => {
                     lines.iter().any(|(at, _)| *at == line)
                 }
-                _ => line > 0,
+                Between::Unknown => line == 1,
+                _ => match removed.get(file) {
+                    Some(Some(lines)) if !lines.is_empty() => lines.contains(&line),
+                    _ => line == 1,
+                },
             });
         if !walked {
             wrong.push(data(entry));

@@ -1,9 +1,12 @@
+mod removed;
+
 use crate::booking::{self, Hashing};
 use crate::forms;
 use crate::index_times;
 use crate::private::PrivateFolder;
 use crate::project::Project;
 use crate::secrets::opens_as_packed;
+pub(crate) use removed::removed_between;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
