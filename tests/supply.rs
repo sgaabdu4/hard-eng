@@ -1291,10 +1291,10 @@ fn zipped(
     Ok(zip.finish()?.into_inner())
 }
 
-fn tarred(members: &Entries<'_>) -> Result<Vec<u8>, Box<dyn Error>> {
+fn tarred(members: &Entries<'_>, header: fn() -> tar::Header) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut tar = tar::Builder::new(Vec::new());
     for (name, content) in members {
-        let mut header = tar::Header::new_gnu();
+        let mut header = header();
         header.set_size(content.len() as u64);
         header.set_mode(0o644);
         tar.append_data(&mut header, name, *content)?;
@@ -1307,11 +1307,15 @@ fn packed(name: &str, members: &Entries<'_>) -> Result<Vec<u8>, Box<dyn Error>> 
     Ok(match name.rsplit('.').next() {
         Some("zip") => zipped(members, zip::CompressionMethod::Deflated)?,
         Some("jar") => zipped(members, zip::CompressionMethod::Stored)?,
-        Some("tar") => tarred(members)?,
+        Some("tar") => tarred(members, tar::Header::new_gnu)?,
+        // The first form of a tar file has no mark that names it.
+        Some("v7") => tarred(members, tar::Header::new_old)?,
+        // A file that holds a packed one behind its own bytes.
+        Some("run") => [b"unpack me\n".as_slice(), &packed("x.tgz", members)?].concat(),
         _ => {
             let mut gzip =
                 flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-            gzip.write_all(&tarred(members)?)?;
+            gzip.write_all(&tarred(members, tar::Header::new_gnu)?)?;
             gzip.finish()?
         }
     })
@@ -1337,7 +1341,14 @@ fn a_member_of_an_archive_that_did_not_change_is_no_finding_again() -> Fine {
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gzip.write_all(PLANTED.as_bytes())?;
     let notes = gzip.finish()?;
-    for name in ["guides.zip", "guides.jar", "guides.tar", "guides.tgz"] {
+    for name in [
+        "guides.v7",
+        "guides.run",
+        "guides.zip",
+        "guides.jar",
+        "guides.tar",
+        "guides.tgz",
+    ] {
         git(&repo.root, &["reset", "-q", "--hard", &start])?;
         let mut members: Vec<(&str, &[u8])> = vec![
             ("a.md", old.as_bytes()),
