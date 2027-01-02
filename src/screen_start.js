@@ -29,22 +29,26 @@
     const isHidden = (frame) => frame?.opacity === "0" || frame?.visibility === "hidden";
     kept.intro = (animations) => {
       for (const animation of animations) {
-        const { effect, timeline, playState } = animation;
-        if (!(timeline instanceof DocumentTimeline) || !effect?.target || effect.pseudoElement)
-          continue;
-        const { delay, duration, endTime, fill, direction } = effect.getComputedTiming();
-        const isHeld = delay <= 0 || fill === "backwards" || fill === "both";
-        if (playState === "paused" || endTime === Infinity || !isHeld) continue;
-        // The first round of a reversed animation starts at its last frame.
-        const isReversed = direction === "reverse" || direction === "alternate-reverse";
-        const frames = effect.getKeyframes();
-        if (isReversed) frames.reverse();
-        if (!isHidden(frames[0])) continue;
-        let last = 0;
-        while (isHidden(frames[last + 1])) last += 1;
-        const { computedOffset } = frames[last];
-        const shownAt = delay + (isReversed ? 1 - computedOffset : computedOffset) * duration;
-        if (shownAt > 3000) kept.intros.set(animation, { target: effect.target, shownAt });
+        try {
+          const { effect, timeline, playState } = animation;
+          if (!(timeline instanceof DocumentTimeline) || !effect?.target || effect.pseudoElement)
+            continue;
+          const { delay, duration, endTime, fill, direction } = effect.getComputedTiming();
+          const isHeld = delay <= 0 || fill === "backwards" || fill === "both";
+          if (playState === "paused" || endTime === Infinity || !isHeld) continue;
+          // The first round of a reversed animation starts at its last frame.
+          const isReversed = direction === "reverse" || direction === "alternate-reverse";
+          const frames = effect.getKeyframes();
+          if (isReversed) frames.reverse();
+          if (!isHidden(frames[0])) continue;
+          let last = 0;
+          while (isHidden(frames[last + 1])) last += 1;
+          const { computedOffset } = frames[last];
+          const shownAt = delay + (isReversed ? 1 - computedOffset : computedOffset) * duration;
+          if (shownAt > 3000) kept.intros.set(animation, { target: effect.target, shownAt });
+        } catch {
+          // What the audit cannot read is skipped, and must not change the page.
+        }
       }
     };
     // An animation that ends before the audit leaves no trace, so each is read when it comes.
@@ -224,19 +228,12 @@
     });
   };
   // An animation of a script tells no event, so each is read when it is made or played.
-  const readIntro = (animation) => {
-    try {
-      kept.intro([animation]);
-    } catch {
-      // What the audit cannot read must not change the page.
-    }
-  };
   wrap(Element.prototype, "animate", (animation) => {
-    readIntro(animation);
+    kept.intro([animation]);
     return animation;
   });
   wrap(window.Animation?.prototype, "play", (done, animation) => {
-    readIntro(animation);
+    kept.intro([animation]);
     return done;
   });
   wrap(window.IDBFactory?.prototype, "open", (request) => count(request, ["success", "error"]));

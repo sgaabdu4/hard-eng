@@ -1748,6 +1748,40 @@ fn an_intro_that_plays_backwards_from_a_shown_heading_holds_nothing_back() -> Fi
 }
 
 #[test]
+fn an_animation_that_the_intro_check_cannot_read_is_skipped_and_the_route_is_measured() -> Fine {
+    // The frames of the animation of the text cannot be read, from the start of the page on.
+    let odd = |start: &str| {
+        format!(
+            "<style>@keyframes in{{from{{opacity:0}}}}</style><script>const read = KeyframeEffect.prototype.getKeyframes; KeyframeEffect.prototype.getKeyframes = function () {{ if (this.target.tagName === 'P') throw new Error('odd effect'); return read.call(this); }}; addEventListener('DOMContentLoaded', () => {{ const [other, title] = document.querySelectorAll('p, h1'); {start} }});</script><main style='padding:16px'><p>rye</p><h1>Fresh bread</h1></main>"
+        )
+    };
+    let animate = "other.animate([{opacity:.5},{opacity:1}], 9000);";
+    let animated =
+        "title.animate([{opacity:0},{opacity:1}], {duration:1000,delay:4000,fill:'backwards'});";
+    let sheet = "other.style.animation = 'in 9s';";
+    let styled = "title.style.animation = 'in 1s 4s backwards';";
+    assert_eq!(
+        compared_with(
+            &["1280"],
+            &[("/animate", &odd(animate)), ("/sheet", &odd(sheet))],
+            &[
+                ("/animate", &odd(&format!("{animate} {animated}"))),
+                ("/sheet", &odd(&format!("{sheet} {styled}"))),
+            ],
+        )?
+        .new_lines()
+        .iter()
+        .map(|line| (
+            line.split(' ').next(),
+            line.contains("appears only after 4000 ms")
+        ))
+        .collect::<Vec<_>>(),
+        [(Some("/animate"), true), (Some("/sheet"), true)]
+    );
+    Ok(())
+}
+
+#[test]
 fn the_intro_check_that_cannot_read_an_animation_leaves_the_script_of_the_page_running() -> Fine {
     let odd = "<main style='padding:16px'><h1>Fresh bread</h1></main><script type=module>const read = KeyframeEffect.prototype.getKeyframes; KeyframeEffect.prototype.getKeyframes = () => { throw new Error('odd effect') }; document.querySelector('h1').animate([{opacity:.5},{opacity:1}], 100); KeyframeEffect.prototype.getKeyframes = read;</script>";
     let plain = "<main style='padding:16px'><h1>Fresh bread</h1></main>";
