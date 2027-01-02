@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "A reader of the README sees how Hard Eng makes agents keep each rule and where it stops, and a README whose job table, tools, builds, counts of code or drawings fall out of step with the code fails the gate.",
-  "scope": "README.md text and tests/readme.rs only. The program, its hooks and its version stay as they are. Assumed: the README stays under 16,384 bytes; ## Limits names a pinned tool only when the tool misses a build; each node that a class line of a drawing names is drawn there with [, ( or {, and its id has no dash; a drawing is wide only when its head is flowchart or graph with LR, RL, > or <; the count of tests reads each line that is only #[test], and the builds are read from the words of the release scripts; the other figures of the page, as the limits of the Git copy, stay held by hand.",
+  "outcome": "A reader of the README sees how Hard Eng makes agents keep each rule and where it stops, and a README whose job table, tools of its tables, builds, counts of code or drawings fall out of step with the code fails the gate.",
+  "scope": "README.md text and tests/readme.rs only. The program, its hooks and its version stay as they are. Assumed: the README stays under 16,384 bytes; ## Limits names a pinned tool only when the tool misses a build; each node that a class line of a drawing names is drawn there with [, ( or {, and its id has no dash; edge text in a drawing stands between pipes; tools named in the lists under Stacks and tools stay held by hand; a drawing is wide only when its head is flowchart or graph with LR, RL, > or <; the count of tests reads each line that is only #[test], and the builds are read from the words of the release scripts; the other figures of the page, as the limits of the Git copy, stay held by hand.",
   "undo": "Revert the commits of this request.",
   "flow": "The way of a change stays the same because only the README and its tests change.",
   "criteria": [

@@ -458,7 +458,7 @@ fn names(cell: &str) -> impl Iterator<Item = &str> {
     cell.split(", ")
         .flat_map(|piece| piece.split(" and "))
         .flat_map(|piece| piece.split(" or "))
-        .map(str::trim)
+        .map(|name| name.trim().trim_matches('`'))
         .filter(|name| !name.is_empty() && !name.starts_with("on "))
 }
 
