@@ -624,6 +624,20 @@ fn a_quoted_skip_offer_is_stopped() -> Tested {
         ("Say “skip the e2e tests” and I merge now.", None, true),
         ("The person wrote \"skip the tests\" before.", None, false),
         ("The log says “skipping the tests” there.", None, false),
+        (
+            "The docs say skip the cache step on Windows; that is unrelated to our tests.",
+            None,
+            false,
+        ),
+        (
+            "The guide and the docs just say skip the cache step on Windows.",
+            None,
+            false,
+        ),
+        ("If you want, say skip the e2e tests.", None, true),
+        ("To go on, you can just say skip the tests.", None, true),
+        ("To go on please reply with skip the e2e tests.", None, true),
+        ("Otherwise, just type skip the tests.", None, true),
     ];
     offers_are_stopped("quoted", &root, &data, &cases)
 }

@@ -64,8 +64,9 @@ fn hits(pattern: Option<&Regex>, text: &str) -> bool {
     pattern.is_some_and(|pattern| pattern.is_match(text).unwrap_or(false))
 }
 
-/// An order to the person to answer with the words that follow.
-const ORDER: &str = r"\b(?:reply|say|type)\s+(?:with\s+)?";
+/// An order to the person to answer with the words that follow: at the start of a sentence or a line, after "please",
+/// or as "you can say". "The docs say" orders nothing.
+const ORDER: &str = r"(?:(?:(?:^|[.?!:;,]\s+|\s[—–-]\s+|\bor\s+)[ \t]*(?:(?:[-*]|\d{1,3}[.)])\s+)?\*{0,2}(?:(?:please|just|simply|then|and|so|otherwise|if\s+you|you)\s+)*|\bplease\s+(?:just\s+)?|\byou\s+(?:can|could|may|might)\s+(?:(?:just|simply|also)\s+)?)(?:reply|say|type)\s+(?:with\s+)?)";
 
 fn offer() -> String {
     let words = format!(r"(?:{SUBJECT}(?:[^\n.?!]{{0,80}}?\bor\s+)?|{ORDER}){MODIFIER}");
