@@ -1191,20 +1191,26 @@ fn a_decision_superseded_as_part_of_other_work_is_not_named() -> Tested {
 }
 
 #[test]
-fn a_decision_is_proposed_by_the_newest_line_of_its_status_history() -> Tested {
+fn a_decision_is_only_proposed_when_no_line_of_its_status_accepts_it() -> Tested {
     let lab = Lab::new("review-decision-history")?;
     let page = |history: &str| {
         format!("# Two people\n\n## Status\n\n{history}\n## Applies to\n\nApplies to: `src/pay/`\n")
     };
-    let accepted = page("Proposed 2026-01-05\n\nAccepted 2026-01-20\n");
-    lab.commit("docs/adr/0001-accepted.md", &accepted)?;
-    let reopened = page("Accepted 2026-01-05\n\nProposed 2026-01-20\n");
-    lab.commit("docs/adr/0002-reopened.md", &reopened)?;
+    let newest_last = page("Proposed 2026-01-05\n\nAccepted 2026-01-20\n");
+    lab.commit("docs/adr/0001-newest-last.md", &newest_last)?;
+    let newest_first = page("Accepted 2026-01-20\n\nProposed 2026-01-05\n");
+    lab.commit("docs/adr/0002-newest-first.md", &newest_first)?;
     lab.commit("docs/adr/0003-draft.md", &page("Draft\n"))?;
+    // The states of a record in the body are no status of the decision.
+    let states = "- Status: draft\n- Status: sent\n- Status: paid\n";
+    let body = format!("{}\n## Decision\n\n{states}", page("Accepted\n"));
+    lab.commit("docs/adr/0004-states.md", &body)?;
+    let none = format!("# Invoices\n\n## Decision\n\n{states}\nApplies to: `src/pay/`\n");
+    lab.commit("docs/adr/0005-no-status.md", &none)?;
     lab.git(&["branch", "-f", "main"])?;
     lab.commit("src/pay/refund.ts", "export const most = 500;\n")?;
     let brief = lab.review(&[])?;
-    let told = "says that the decision ends:\n  docs/adr/0001-accepted.md (for src/pay/)\n\n";
+    let told = "says that the decision ends:\n  docs/adr/0005-no-status.md (for src/pay/)\n  docs/adr/0004-states.md (for src/pay/)\n  docs/adr/0002-newest-first.md (for src/pay/)\n  docs/adr/0001-newest-last.md (for src/pay/)\n\n";
     assert!(brief.out.contains(told), "{brief:?}");
     Ok(())
 }
