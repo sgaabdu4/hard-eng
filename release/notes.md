@@ -8,6 +8,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **bunx beside bun:** tools install writes bunx beside bun, so a CI step that calls bunx works. It closes a tools/bun that others can write, and refuses one of another account but root. A step of prepare now stops when bun cannot be named.
 - **CI proves for itself:** a run of the host reads no stored proof, so a file that a test leaves on a kept runner proves nothing.
 - **One proof for each target:** a proof made against the newest commit of the target branch counts for the push too, because it is kept under the commit where the branch left it.
+- **A broken proof stops the push:** the push refuses a changed criteria file whose fault needs no run to see. The hook runs no test of a row, and tells each row that only a run can prove.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.48/text/pages/update.md).
 

@@ -530,7 +530,10 @@ impl Push<'_> {
         }
         let owed = bases.and_then(|bases| stored_proof::owed_at_push(&self.full, &bases, &commit));
         match owed {
-            Ok(lines) => told.lines.extend(lines),
+            Ok((lines, refused)) => {
+                told.lines.extend(lines);
+                told.passed &= !refused;
+            }
             Err(error) => told.lines.push(format!(
                 "not proved yet: the criteria files cannot be judged: {error}"
             )),

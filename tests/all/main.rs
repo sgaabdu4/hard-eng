@@ -210,6 +210,8 @@ mod proof_key_fork_point;
 mod proved;
 #[path = "../push.rs"]
 mod push;
+#[path = "../push_refuses_broken_proof.rs"]
+mod push_refuses_broken_proof;
 #[path = "../python_tests.rs"]
 mod python_tests;
 #[path = "../python_whole.rs"]

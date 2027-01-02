@@ -15,6 +15,7 @@ use crate::prepared::Copied;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
 use crate::regression_run::{self, Answer, Ask, History, Unfixed, plain};
 use crate::service;
+use crate::stored_proof;
 use crate::test_calls;
 use crate::test_calls::is_test_file;
 use crate::work::{CheckError, MANIFEST, Summary, Tool};
@@ -32,6 +33,8 @@ pub struct Config {
     pub moment: Moment,
     /// The runs of service rows are kept on the machine of the person, so a run of the host leaves these rows out.
     pub leaves_service: bool,
+    /// The push hook judges by what the files and the history show.
+    pub starts_no_test: bool,
 }
 
 pub fn run(
@@ -98,6 +101,7 @@ pub(crate) fn run_and_name_copies(
         landings: &landings,
         named: &named,
         leaves_service: config.leaves_service,
+        starts_no_test: config.starts_no_test,
     };
     match config.moment {
         Moment::Plan => Ok((verifying.plan()?, Copied::default())),
@@ -296,6 +300,7 @@ struct Verifying<'a> {
     landings: &'a [Landing],
     named: &'a Named,
     leaves_service: bool,
+    starts_no_test: bool,
 }
 
 struct Judged {
@@ -784,6 +789,9 @@ impl Verifying<'_> {
         if asks.is_empty() {
             return Ok(0);
         }
+        if self.starts_no_test {
+            return Err(CheckError(stored_proof::NO_RUN.into()));
+        }
         let wanted: Vec<Ask> = asks.iter().map(|one| one.ask.clone()).collect();
         let bun = if wanted.iter().any(Ask::needs_bun) {
             Some(bun().map_err(CheckError)?)
@@ -940,6 +948,7 @@ pub(crate) fn parse(words: &[&str]) -> Result<Config, String> {
         file: file.to_owned(),
         moment,
         leaves_service: false,
+        starts_no_test: false,
     })
 }
 

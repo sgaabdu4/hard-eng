@@ -598,7 +598,7 @@ fn a_changed_criteria_file_without_a_stored_proof_is_named_and_stops_no_push() -
     let missing = format!(
         "not proved yet: no stored run proves the regression rows of {good}. A merge needs it. Next step: run `{verify}`."
     );
-    let faulty = format!("not proved yet: {bad} does not hold: row 1");
+    let faulty = format!("refused, not proved: {bad} does not hold: row 1");
     has(&refused, false, &["(no-record)", &missing, &faulty]);
 
     fs::remove_file(project.root.join(bad))?;

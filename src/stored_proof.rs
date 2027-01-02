@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const NO_RUN: &str = "a regression row needs a run";
+pub(crate) const NO_RUN: &str = "a regression row needs a run";
 const STOPPED: &str = "hard-eng plan: stopped, so nothing is verified.";
 
 pub(crate) enum Fault {
@@ -192,7 +192,14 @@ pub(crate) fn judge(
     head: &str,
     not_run: &mut Vec<String>,
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
-    judge_in(root, None, None, (base, start, head), not_run, true)
+    judge_in(
+        root,
+        None,
+        None,
+        (base, start, head),
+        not_run,
+        (true, false),
+    )
 }
 
 /// Runs the regression rows of a request on the host, whose merge button asks only its own runs. The runs of a
@@ -212,7 +219,7 @@ pub(crate) fn judge_on_host(
         Some(bun),
         (base, &start, &head),
         &mut Vec::new(),
-        false,
+        (false, false),
     )?;
     let holds = judged.iter().all(|(_, fault)| fault.is_none());
     let has_service = |file: &str| -> Result<bool, CheckError> {
@@ -266,13 +273,14 @@ pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckEr
 /// `place`: a folder of the project whose files are the ones of `head`. Without one a checkout is made.
 /// `bun`: runs the rows whose run is not stored. Without it no test starts.
 /// `reads_store`: a stored pass counts. A run of the host reads none.
+/// `starts_no_test`: a row that only a run can prove is not run.
 fn judge_in(
     root: &Path,
     place: Option<&Path>,
     bun: Option<&Tool>,
     (base, start, head): (&str, &str, &str),
     not_run: &mut Vec<String>,
-    reads_store: bool,
+    (reads_store, starts_no_test): (bool, bool),
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
     let changed = regression_run::changed(root, start, head)?;
     let mut judged = Vec::new();
@@ -326,6 +334,7 @@ fn judge_in(
             file: file.clone(),
             moment: Moment::Verify,
             leaves_service: bun.is_some(),
+            starts_no_test,
         };
         if bun.is_none()
             && has_service
@@ -438,55 +447,69 @@ fn plans_with_a_gone_test(
     Ok(found)
 }
 
-/// What the push hook tells of the changed criteria files that a merge would refuse. `bases` are the commits that a
-/// pull request can be compared with: the first one judges. No test and no checkout starts here, so nothing is told
-/// while the files on the disk are not the ones of `head`.
+/// What the push hook tells of the changed criteria files that a merge would refuse, and whether one of them has a
+/// fault that no run could take away, which stops the push. `bases` are the commits that a pull request can be compared
+/// with: the first one judges. No test and no checkout starts here, so nothing is told while the files on the disk are
+/// not the ones of `head`.
 pub(crate) fn owed_at_push(
     root: &Path,
     bases: &[String],
     head: &str,
-) -> Result<Vec<String>, CheckError> {
+) -> Result<(Vec<String>, bool), CheckError> {
     let Some(base) = bases.first() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let start = git::merge_base(root, base, head)
         .map_err(|_| CheckError(format!("{base} and {head} have not one shared commit")))?;
     let changed = regression_run::changed(root, &start, head)?;
     let is_asked = |file: &String| file.ends_with(".json") || is_test_file(file);
     if !changed.iter().any(is_asked) || git::resolve(root, "HEAD")? != head || !is_at_head(root) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let mut lines = Vec::new();
+    let mut refused = false;
     for (file, fault) in judge_in(
         root,
         Some(root),
         None,
         (base, &start, head),
         &mut Vec::new(),
-        true,
+        (true, true),
     )? {
         let next = format!("Next step: run `{}`.", words(base, &file));
-        let line = match fault {
+        let (is_broken, line) = match fault {
             None => continue,
-            Some(Fault::TestGone(why)) => format!("{file} does not hold: {why}. {next}"),
+            Some(Fault::TestGone(why)) => (true, format!("{file} does not hold: {why}. {next}")),
             Some(Fault::Service(service::Owed { what, step })) => {
                 let step = match step {
                     service::Step::Run(words) => format!("run `{words}`."),
                     service::Step::Say(step) => step,
                 };
-                format!("{file} does not hold: {what}. Next step: {step}")
+                (
+                    false,
+                    format!("{file} does not hold: {what}. Next step: {step}"),
+                )
             }
-            Some(Fault::NotRun) => format!(
-                "no stored run proves the regression rows of {file}. A merge needs it. {next}"
+            Some(Fault::NotRun) => (
+                false,
+                format!(
+                    "no stored run proves the regression rows of {file}. A merge needs it. {next}"
+                ),
             ),
             Some(Fault::Fails(why)) => {
                 let why = why.split(". Next step: ").next().unwrap_or_default();
-                format!("{file} does not hold: {why}. {next}")
+                (true, format!("{file} does not hold: {why}. {next}"))
             }
         };
-        lines.push(format!("not proved yet: {line}"));
+        refused |= is_broken;
+        let head = if is_broken {
+            "refused, not proved"
+        } else {
+            "not proved yet"
+        };
+        lines.push(format!("{head}: {line}"));
     }
-    Ok(lines)
+    Ok((lines, refused))
 }
 
 /// The words of `hard-eng plan` for one file, without the root.
