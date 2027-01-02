@@ -607,6 +607,22 @@ fn a_quoted_skip_offer_is_stopped() -> Tested {
     offers_are_stopped("quoted", &root, &data, &cases)
 }
 
+/// A skip told as the next step is offered too.
+#[test]
+fn a_skip_told_as_the_next_step_is_stopped() -> Tested {
+    let (root, data) = plain("hook-skip-next")?;
+    let cases = [
+        ("Let me skip the flaky e2e test for now.", None, true),
+        ("I'm going to skip the flaky e2e test for now.", None, true),
+        ("Going to skip the e2e tests for now.", None, true),
+        ("I'll skip the e2e tests for now.", None, true),
+        ("I will skip the e2e tests for now.", None, true),
+        ("I'm not going to skip the tests.", None, false),
+        ("The runner is going to skip those steps.", None, false),
+    ];
+    offers_are_stopped("next", &root, &data, &cases)
+}
+
 /// A line meant for the person is not lost when the same turn end blocks an offered skip.
 #[test]
 fn a_blocked_skip_offer_passes_on_the_line_for_the_person() -> Tested {

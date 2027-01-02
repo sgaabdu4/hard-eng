@@ -8,7 +8,7 @@ use fancy_regex::{Captures, Regex};
 use std::sync::LazyLock;
 
 const MODIFIER: &str = r"(?:(?:also|just|then|instead|now|simply|temporarily)\s+)?";
-const SUBJECT: &str = r"(?:\b(?:i|we)(?:['’]ll|['’]d|\s+(?:can|could|will|would|should|might|may))(?:\s*,[^\n,.?!]{0,60},)?\s+|\b(?:me|us)\s+to\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+)";
+const SUBJECT: &str = r"(?:\b(?:i|we)(?:['’]ll|['’]d|\s+(?:can|could|will|would|should|might|may))(?:\s*,[^\n,.?!]{0,60},)?\s+|\b(?:me|us)\s+to\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+|\blet\s+me\s+|(?:\b(?:i['’]m|i\s+am|we['’]re|we\s+are)\s+(?:(?:also|just|now)\s+)?|(?:^|[.?!]\s+)[ \t]*)going\s+to\s+)";
 const LINE_START: &str = r"^[ \t]*(?:(?:[-*]|\d{1,3}[.)])\s+)?(?:\*{0,2}(?:option|plan|choice)\s+\w{1,3}\*{0,2}\s*[:.)—–-]\*{0,2}\s*|[a-d][.)]\s+)?";
 /// "I'd recommend skipping" offers the same as "I can skip".
 const ADVISED: &str = r"(?:(?:recommend|suggest|propose|consider|try)\s+)?";
