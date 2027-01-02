@@ -36,3 +36,4 @@ Re-run of failed jobs	decide::a_job_carried_over_by_a_rerun_of_failed_jobs_names
 Same cause	review_run::a_repair_covers_each_other_place_of_the_change_with_the_same_cause
 Archive members	supply::a_member_of_an_archive_that_did_not_change_is_no_finding_again
 jscpd 5.5.0	tools::the_program_asks_for_jscpd_5_5_0
+Checked lines	review_run::a_clean_first_reply_names_no_line_that_the_change_did_not_take_out
