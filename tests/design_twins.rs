@@ -4,7 +4,7 @@ mod screens;
 mod ws;
 
 use screens::{Fine, based, check, commit, put};
-use serde_json::json;
+use serde_json::{Value, json};
 use ws::git;
 
 const PARTS: &str = "packages/app-one/src/components";
@@ -22,6 +22,10 @@ fn own(found: Vec<String>) -> Vec<String> {
 }
 
 fn repo(name: &str) -> Result<ws::Repo, Box<dyn std::error::Error>> {
+    with_library(name, &json!([PARTS]))
+}
+
+fn with_library(name: &str, library: &Value) -> Result<ws::Repo, Box<dyn std::error::Error>> {
     let files = [
         (format!("{PARTS}/atoms/Label.tsx"), part("Label", "span")),
         (
@@ -43,7 +47,7 @@ fn repo(name: &str) -> Result<ws::Repo, Box<dyn std::error::Error>> {
         .iter()
         .map(|(path, body)| (path.as_str(), body.as_str()))
         .collect();
-    based(name, &json!({ "library": [PARTS] }), &files)
+    based(name, &json!({ "library": library }), &files)
 }
 
 #[test]
@@ -250,29 +254,64 @@ fn started(repo: &ws::Repo, file: &str) -> Result<Vec<String>, Box<dyn std::erro
 }
 
 #[test]
-fn an_edit_of_an_old_part_beside_the_tiers_starts_git_two_more_times_than_in_a_tier() -> Fine {
-    let tiered = started(
-        &repo("design-twins-starts-tiered")?,
-        &format!("{PARTS}/atoms/Label.tsx"),
-    )?;
-    let beside = started(
-        &repo("design-twins-starts-beside")?,
-        &format!("{PARTS}/feature/Steps.tsx"),
-    )?;
-    assert_eq!(
-        beside.len(),
-        tiered.len() + 2,
-        "{}\n---\n{}",
-        beside.join("\n"),
-        tiered.join("\n")
-    );
-    for log in [&tiered, &beside] {
-        let resolved = log
-            .iter()
-            .filter(|line| line.contains(" rev-parse --verify --end-of-options "))
-            .count();
-        assert_eq!(resolved, 1, "{}", log.join("\n"));
+fn an_edit_of_an_old_part_beside_the_tiers_starts_git_as_often_as_in_a_tier() -> Fine {
+    let tiers = [format!("{PARTS}/atoms"), format!("{PARTS}/molecules")];
+    for (name, library, of_the_styles) in [
+        ("in-library", json!([PARTS]), 0),
+        ("outside-library", json!(tiers), 1),
+    ] {
+        let tiered = started(
+            &with_library(&format!("design-twins-starts-tiered-{name}"), &library)?,
+            &format!("{PARTS}/atoms/Label.tsx"),
+        )?;
+        let beside = started(
+            &with_library(&format!("design-twins-starts-beside-{name}"), &library)?,
+            &format!("{PARTS}/feature/Steps.tsx"),
+        )?;
+        assert_eq!(
+            beside.len(),
+            tiered.len() + of_the_styles,
+            "{}\n---\n{}",
+            beside.join("\n"),
+            tiered.join("\n")
+        );
+        for log in [&tiered, &beside] {
+            let resolved = log
+                .iter()
+                .filter(|line| line.contains(" rev-parse --verify --end-of-options "))
+                .count();
+            assert_eq!(resolved, 1, "{}", log.join("\n"));
+            let listed = log
+                .iter()
+                .filter(|line| line.contains(" ls-tree -r -z --name-only "))
+                .filter(|line| line.ends_with(" -- ."))
+                .count();
+            assert_eq!(listed, 1, "{}", log.join("\n"));
+        }
     }
+    Ok(())
+}
+
+#[test]
+fn a_re_export_outside_the_library_that_becomes_a_part_is_named() -> Fine {
+    let tiers = json!([format!("{PARTS}/atoms"), format!("{PARTS}/molecules")]);
+    let mut repo = with_library("design-twins-outside", &tiers)?;
+    let proxy = format!("{PARTS}/feature/Label.tsx");
+    put(&repo, &proxy, "export { Label } from \"../atoms/Label\";\n")?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "proxy"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo, &proxy, &part("Label", "span"))?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        own(ran.found()),
+        [
+            format!("{proxy} part-outside-tiers"),
+            format!("{proxy} part-twice")
+        ],
+        "{}",
+        ran.said
+    );
     Ok(())
 }
 

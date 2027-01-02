@@ -5,7 +5,6 @@ use crate::design_library::{likeness, pieces, under, without_platform};
 use crate::design_parts::{ending, is_aside, parse, script};
 use crate::design_proof::{COPY, LEAST_COPY};
 use crate::git::{self, Change};
-use crate::git_listing;
 use crate::project::Screens;
 use crate::report::Location;
 use crate::work::CheckError;
@@ -44,7 +43,10 @@ const PLAIN: [&str; 5] = ["index", "main", "types", "styles", "utils"];
 pub(crate) struct Seen<'s> {
     pub root: &'s Path,
     pub base: &'s str,
-    pub has_base: bool,
+    /// The files at the base, or none when the base is no commit.
+    pub before: Option<&'s BTreeSet<String>>,
+    /// The base texts that the design job has read.
+    pub texts: &'s BTreeMap<String, Option<String>>,
     /// The tree of the work tree, which shows where a new file came from.
     pub tree: Option<&'s str>,
     pub changes: &'s [Change],
@@ -333,14 +335,14 @@ fn drop_moved<'f>(
     Ok(renamed)
 }
 
-/// The texts at the base of the changed files that the rules read there. Git starts only when there is one.
+/// The texts at the base of the changed files that the rules read there. Git starts only for one that the job has not read.
 fn base_texts(
     seen: &Seen<'_>,
     suspects: &BTreeSet<Key<'_>>,
     now: &Parts<'_>,
     before: &Parts<'_>,
-    listed: &BTreeMap<String, Option<String>>,
-) -> Result<BTreeMap<String, Vec<u8>>, CheckError> {
+    old: &BTreeSet<String>,
+) -> Result<BTreeMap<String, Option<String>>, CheckError> {
     let mut counted: BTreeSet<&str> = BTreeSet::new();
     for (key, part) in suspects
         .iter()
@@ -353,14 +355,24 @@ fn base_texts(
             .chain(before.all.get(key));
         counted.extend(read.flat_map(|part| part.files.iter().copied()));
     }
-    let (paths, ids): (Vec<&str>, Vec<&str>) = seen
-        .changes
-        .iter()
-        .filter(|change| counted.contains(change.path.as_str()))
-        .filter_map(|change| Some((change.path.as_str(), listed.get(&change.path)?.as_deref()?)))
-        .unzip();
-    let texts = git::blobs(seen.root, &ids)?;
-    Ok(paths.into_iter().map(str::to_owned).zip(texts).collect())
+    let mut texts = BTreeMap::new();
+    let mut unread: Vec<&str> = Vec::new();
+    for change in seen.changes {
+        let path = change.path.as_str();
+        if !counted.contains(path) || !old.contains(path) {
+            continue;
+        }
+        match seen.texts.get(path) {
+            Some(text) => {
+                texts.insert(path.to_owned(), text.clone());
+            }
+            None => unread.push(path),
+        }
+    }
+    let read = git::bytes_at(seen.root, seen.base, &unread)?;
+    let read = read.into_iter().map(|bytes| String::from_utf8(bytes).ok());
+    texts.extend(unread.into_iter().map(str::to_owned).zip(read));
+    Ok(texts)
 }
 
 /// Findings for the parts that a change adds twice or beside the tiers. Git starts only when a changed file may be one.
@@ -387,16 +399,14 @@ pub(crate) fn judge(
             suspects.insert(key);
         }
     }
-    if suspects.is_empty() || !seen.has_base {
+    let Some(old) = seen.before.filter(|_| !suspects.is_empty()) else {
         return Ok(Vec::new());
-    }
-    let listed = git_listing::listed_at(seen.root, seen.base)?;
-    let old: BTreeSet<String> = listed.keys().cloned().collect();
-    let before = Parts::of(&old);
-    let renamed = drop_moved(seen, &mut suspects, &now, &old)?;
-    let bases = base_texts(seen, &suspects, &now, &before, &listed)?;
+    };
+    let before = Parts::of(old);
+    let renamed = drop_moved(seen, &mut suspects, &now, old)?;
+    let bases = base_texts(seen, &suspects, &now, &before, old)?;
     let read_base = |path: &str| match bases.get(path) {
-        Some(bytes) => std::str::from_utf8(bytes).ok().map(str::to_owned),
+        Some(text) => text.clone(),
         None => (seen.read)(path),
     };
     let then = Texts {

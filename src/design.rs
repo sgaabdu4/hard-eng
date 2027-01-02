@@ -380,15 +380,18 @@ impl Judged {
         folders: &[String],
         head: &Library,
         tree: &Tree<'_>,
-    ) -> Result<(), CheckError> {
+    ) -> Result<Files, CheckError> {
         // The empty tree, against which the whole project is judged, is no commit, and nothing is new since it.
         if !has_base {
-            return Ok(());
+            return Ok(Files::new());
         }
         let config = run.config;
         // A part of a folder that the settings named before is an old one, also when the folder moved.
         let all_folders = union(&config.base.library, folders);
-        let old = library_at(run.root, run.base, &all_folders)?;
+        let texts = texts_at(run.root, run.base, &all_folders)?;
+        let old = Library::read(&all_folders, &texts, &|path| {
+            read_at(run.root, run.base, path)
+        });
         let mut all = deltas(folders, &old, head);
         if !all.is_empty() {
             let now = git::resolve(run.root, "HEAD")?;
@@ -434,7 +437,7 @@ impl Judged {
                 });
             }
         }
-        Ok(())
+        Ok(texts)
     }
 
     /// A plainly new look is the choice of the person.
@@ -482,18 +485,15 @@ impl Judged {
 /// The pages that are not at the base under their path or under the path that they came from.
 fn new_pages<'p>(
     run: &Run<'_>,
-    has_base: bool,
+    before: Option<&BTreeSet<String>>,
     tree: &Tree<'_>,
     is_in: &dyn Fn(&str) -> bool,
     found: &'p [String],
 ) -> Result<BTreeSet<&'p str>, CheckError> {
     let all = found.iter().map(String::as_str);
-    if !has_base {
+    let Some(before) = before else {
         return Ok(all.collect());
-    }
-    let before: BTreeSet<String> = git::files_at(run.root, run.base, ".")?
-        .into_iter()
-        .collect();
+    };
     let mut new: BTreeSet<&str> = all.filter(|path| !before.contains(*path)).collect();
     if let Some(now) = run.tree
         && run.changes.iter().any(|change| change.deleted)
@@ -509,16 +509,21 @@ fn new_pages<'p>(
 }
 
 impl Judged {
-    fn styles(&mut self, run: &Run<'_>, tree: &Tree<'_>) -> Result<(), CheckError> {
+    fn styles(
+        &mut self,
+        run: &Run<'_>,
+        tree: &Tree<'_>,
+    ) -> Result<BTreeMap<String, Option<String>>, CheckError> {
         let library = union(&run.config.base.library, &run.config.head.library);
-        let (findings, unjudged) =
-            styles::judge(run.root, run.base, run.tree, run.changes, &library, tree)?;
-        self.findings.extend(findings);
-        if !unjudged.is_empty() {
-            self.notes
-                .push(format!("styles of parts not judged: {}", named(&unjudged)));
+        let styled = styles::judge(run.root, run.base, run.tree, run.changes, &library, tree)?;
+        self.findings.extend(styled.findings);
+        if !styled.unjudged.is_empty() {
+            self.notes.push(format!(
+                "styles of parts not judged: {}",
+                named(&styled.unjudged)
+            ));
         }
-        Ok(())
+        Ok(styled.before)
     }
 
     /// The dialogs and page frames that stand outside the library.
@@ -579,7 +584,7 @@ impl Judged {
     fn pages(
         &mut self,
         run: &Run<'_>,
-        has_base: bool,
+        before: Option<&BTreeSet<String>>,
         library: &[String],
         tree: Tree<'_>,
     ) -> Result<(), CheckError> {
@@ -601,7 +606,7 @@ impl Judged {
             .filter(|path| is_in(path) && !under(library, path))
             .cloned()
             .collect();
-        let new = new_pages(run, has_base, &tree, &is_in, &found)?;
+        let new = new_pages(run, before, &tree, &is_in, &found)?;
         let is_changed = |path: &str| run.changes.iter().any(|change| change.path == path);
         let mut walker = Walker::new(tree, &templates);
         let (mut old, mut unjudged, mut unjudged_old) = (Vec::new(), Vec::new(), 0);
@@ -706,12 +711,23 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.notes.push(named(&unread));
     }
     let has_base = git::resolve(run.root, run.base).is_ok();
-    judged.parts(run, has_base, &folders, &head, &tree)?;
+    let mut texts: BTreeMap<String, Option<String>> = judged
+        .parts(run, has_base, &folders, &head, &tree)?
+        .into_iter()
+        .collect();
+    let at = judged.findings.len();
+    judged.look(run, has_base)?;
+    texts.extend(judged.styles(run, &tree)?);
+    let before: Option<BTreeSet<String>> = has_base
+        .then(|| git::files_at(run.root, run.base, "."))
+        .transpose()?
+        .map(|files| files.into_iter().collect());
     let twins = design_twins::judge(
         &design_twins::Seen {
             root: run.root,
             base: run.base,
-            has_base,
+            before: before.as_ref(),
+            texts: &texts,
             tree: run.tree,
             changes: run.changes,
             files: &tree.files,
@@ -720,12 +736,10 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         screens,
         &folders,
     )?;
-    judged.findings.extend(twins);
-    judged.look(run, has_base)?;
-    judged.styles(run, &tree)?;
+    judged.findings.splice(at..at, twins);
     judged.starts(run, &tree)?;
     judged.own(run, &library, &head, &tree)?;
-    judged.pages(run, has_base, &library, tree)?;
+    judged.pages(run, before.as_ref(), &library, tree)?;
     written(run, judged)
 }
 

@@ -574,6 +574,14 @@ impl Judge<'_, '_> {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Styled {
+    pub findings: Vec<Location>,
+    pub unjudged: Vec<String>,
+    /// The base texts of the changed files that were read here.
+    pub before: BTreeMap<String, Option<String>>,
+}
+
 /// What the change adds to the looks of the parts from outside the library, and what is not judged.
 pub(crate) fn judge(
     root: &Path,
@@ -582,14 +590,14 @@ pub(crate) fn judge(
     changes: &[Change],
     library: &[String],
     tree: &Tree<'_>,
-) -> Result<(Vec<Location>, Vec<String>), CheckError> {
+) -> Result<Styled, CheckError> {
     if library.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(Styled::default());
     }
     let is_style = |path: &str| {
         !under(library, path) && (is_tsx(path) || matches!(ending(path), "css" | "scss" | "less"))
     };
-    let added = git::added_lines_matching(root, base, changes, is_style)?;
+    let (added, texts) = git::added_lines_keeping(root, base, changes, is_style, |_| true)?;
     let mut lines: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
     for one in added.lines {
         lines.entry(one.path).or_default().insert(one.line);
@@ -662,5 +670,12 @@ pub(crate) fn judge(
     judge
         .findings
         .sort_by(|one, two| (&one.file, one.line).cmp(&(&two.file, two.line)));
-    Ok((judge.findings, judge.notes.into_iter().collect()))
+    let before = texts
+        .into_iter()
+        .filter_map(|(path, text)| Some((path, Some(text.before?))));
+    Ok(Styled {
+        findings: judge.findings,
+        unjudged: judge.notes.into_iter().collect(),
+        before: before.collect(),
+    })
 }

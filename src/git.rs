@@ -733,7 +733,7 @@ pub fn path_text(path: &Path) -> Result<&str, GitError> {
     utf8(path.as_os_str().as_encoded_bytes())
 }
 
-pub(crate) fn utf8(bytes: &[u8]) -> Result<&str, GitError> {
+fn utf8(bytes: &[u8]) -> Result<&str, GitError> {
     std::str::from_utf8(bytes).map_err(|_| {
         GitError(format!(
             "the path {} is not valid UTF-8, so the program cannot name it exactly. Next step: rename or remove the file, then run the command again.",

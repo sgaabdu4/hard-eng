@@ -89,7 +89,6 @@ mod flutter_version;
 mod foreign;
 pub mod forms;
 pub mod git;
-mod git_listing;
 mod git_version;
 pub mod gitlab;
 mod gone_parts;
