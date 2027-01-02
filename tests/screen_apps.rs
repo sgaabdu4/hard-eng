@@ -657,6 +657,10 @@ fn a_changed_layout_of_pages_that_cannot_be_named_needs_a_page_inside_it() -> Te
             "add a --route of a page that web/src/Shell.vue wraps",
         ],
     );
+    let wide = form(&base, &["--app", "web", "--width", "1280", "--route", "/"]);
+    let told = project.run(&wide)?;
+    told.says(1, &[], &["web/src/Shell.vue wraps other pages"]);
+    assert!(!told.err.contains("width of a phone"), "{}", told.err);
     let inside = [&words[..], &["--route", "/inside.html"]].concat();
     project
         .run(&inside)?

@@ -4,6 +4,7 @@ use crate::git;
 use crate::screen::is_route;
 use crate::screen_frame::Project;
 use crate::screen_owed::{self, Owed};
+use crate::screen_paint;
 use crate::screen_run::{self, Plan, UNPROVED};
 use crate::work::{CheckError, Tool, io};
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,6 +112,15 @@ impl<'a> Words<'a> {
             }
         }
         read
+    }
+
+    fn is_without_phone(&self) -> bool {
+        let mut widths = flags(&self.measure).filter(|one| one.first() == Some(&"--width"));
+        let phone = screen_paint::PHONE.to_string();
+        widths.next().is_some_and(|first| {
+            first.get(1) != Some(&phone.as_str())
+                && !widths.any(|one| one.get(1) == Some(&phone.as_str()))
+        })
     }
 
     fn take_browser(&mut self, program: &'a str) {
@@ -241,6 +251,8 @@ struct Asked {
     is_stuck: bool,
     not_judged: Vec<String>,
     unnamed: Option<String>,
+    /// The widths of `--width` hold no phone.
+    is_without_phone: bool,
 }
 
 impl Asked {
@@ -289,8 +301,12 @@ impl Asked {
             .filter(|_| given.iter().all(|route| named(route) == "/"))
         {
             self.is_stuck = true;
+            let also = match self.is_without_phone {
+                true => "",
+                false => ", at the width of a phone too",
+            };
             self.problems.push(format!(
-                "{file} wraps other pages, and the program cannot read the router of this app, so it cannot tell which pages those are; only / is measured, at the width of a phone too. Next step: add a --route of a page that {file} wraps."
+                "{file} wraps other pages, and the program cannot read the router of this app, so it cannot tell which pages those are; only / is measured{also}. Next step: add a --route of a page that {file} wraps."
             ));
         }
         if owed.pages.is_empty()
@@ -329,6 +345,7 @@ impl Asked {
 fn ask(
     config: &Config,
     given: &BTreeSet<String>,
+    is_without_phone: bool,
 ) -> Result<(PathBuf, String, String, Asked), CheckError> {
     let root = config.root.canonicalize().map_err(io)?;
     let compared = git::compared(&root, &config.base).map_err(|error| {
@@ -339,7 +356,10 @@ fn ask(
     })?;
     let base = compared.from;
     let head = git::resolve(&root, "HEAD")?;
-    let mut asked = Asked::default();
+    let mut asked = Asked {
+        is_without_phone,
+        ..Asked::default()
+    };
     if let Err(error) = apps::refuse_dirty(&root, &head) {
         asked.is_dirty = true;
         asked.problems.push(error.0);
@@ -447,7 +467,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
         Ok(guard) => guard,
         Err(error) => return stopped(&format!("signals cannot be read: {error}")),
     };
-    let (root, base, head, asked) = match ask(&config, &words.routes) {
+    let (root, base, head, asked) = match ask(&config, &words.routes, words.is_without_phone()) {
         Ok(asked) => asked,
         Err(error) => return stopped(&error.0),
     };
