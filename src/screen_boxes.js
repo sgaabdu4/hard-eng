@@ -383,6 +383,17 @@
     isLabel(element) &&
     isPill(element, texts) &&
     isBoxed(element);
+  const drawnText = (element) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    while (walker.nextNode()) {
+      const parent = walker.currentNode.parentElement;
+      if (parent.closest("svg, style, script, template, noscript")) continue;
+      if (parent.checkVisibility() && style(parent).visibility !== "hidden")
+        texts.push(walker.currentNode.textContent);
+    }
+    return texts.join("").replace(/\s+/g, " ").trim();
+  };
   /** A drawn button or badge whose few words do not stand on one line. */
   const wrappedLabel = () => {
     const ownTexts = new Map();
@@ -401,8 +412,7 @@
       // A choice in a list reads like a line of text: its words start at the left, where a drawn button centres them.
       const isListed =
         button.matches("button") && ["left", "start"].includes(style(button).textAlign);
-      if ((isButton && isListed) || button.textContent.replace(/\s+/g, " ").trim().length > 40)
-        continue;
+      if ((isButton && isListed) || drawnText(button).length > 40) continue;
       const outer = box(button);
       const isInside = ({ rect }) =>
         rect.top > outer.top - 1 &&

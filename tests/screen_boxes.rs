@@ -502,6 +502,12 @@ fn a_button_whose_words_break_into_two_lines_is_new() -> Fine {
     let link = bar(&format!(
         "<a href=/x style='{drawn};width:100px'><span>Save the</span> <span>order</span></a>"
     ));
+    let styled = bar(&format!(
+        "<button style='{drawn};width:100px'><svg aria-hidden=true width=16 height=16><style>.cls-1{{fill:none;stroke:#000;stroke-width:2px}}</style><rect class=cls-1 width=16 height=16 /></svg> Save the order</button>"
+    ));
+    let unseen = bar(&format!(
+        "<button style='{drawn};width:100px'>Save the order<span style='display:none'> while the changes of this form go to the server</span></button>"
+    ));
     let wide = bar(&format!("<button style='{drawn}'>Save the order</button>"));
     let icon = bar(&format!(
         "<button style='{drawn}'><svg aria-hidden=true width=16 height=16 style='vertical-align:middle'><rect width=16 height=16 /></svg> Save</button>"
@@ -519,7 +525,12 @@ fn a_button_whose_words_break_into_two_lines_is_new() -> Fine {
     let meant = one_page(&[&wide, &icon, &parts, &choice, &row, &plain]);
     judge(
         "a button whose words break into 2 lines",
-        &[("/narrow", &narrow), ("/link", &link)],
+        &[
+            ("/narrow", &narrow),
+            ("/link", &link),
+            ("/styled", &styled),
+            ("/unseen", &unseen),
+        ],
         &[("/meant", &meant)],
     )
 }
