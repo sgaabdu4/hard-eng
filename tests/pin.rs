@@ -2395,6 +2395,20 @@ fn the_time_limit_of_verify_is_a_setting_and_a_hand_edit_names_it() -> Tested {
         &settings(", \"verify_minutes\": \"60\""),
     )?;
     project.refused("hard-eng.json is not valid")?;
+    for wrong in ["0", "59"] {
+        write(
+            &project.root,
+            "hard-eng.json",
+            &settings(&format!(", \"ci_seconds\": {wrong}")),
+        )?;
+        project.refused("ci_seconds")?;
+    }
+    write(
+        &project.root,
+        "hard-eng.json",
+        &settings(", \"ci_seconds\": 60"),
+    )?;
+    project.installed()?;
     write(&project.root, "hard-eng.json", &settings(""))?;
     write(
         &project.root,

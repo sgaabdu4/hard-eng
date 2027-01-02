@@ -341,6 +341,8 @@ pub struct ProjectError(String);
 /// The minutes of the hosted job `verify` that the workflow gives without `verify_minutes`.
 pub(crate) const VERIFY_MINUTES: u16 = 30;
 const MOST_MINUTES: u16 = 360;
+/// No job of a host ends sooner, so a smaller `ci_seconds` would stop each merge.
+const LEAST_CI_SECONDS: u64 = 60;
 
 impl fmt::Display for ProjectError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -530,6 +532,13 @@ impl Project {
         {
             return Err(ProjectError(format!(
                 "verify_minutes is {minutes}, and it is a whole number from {VERIFY_MINUTES} to {MOST_MINUTES}, the most that a hosted machine of GitHub runs a job"
+            )));
+        }
+        if let Some(seconds) = project.ci_seconds
+            && seconds < LEAST_CI_SECONDS
+        {
+            return Err(ProjectError(format!(
+                "ci_seconds is {seconds}, and it is a whole number from {LEAST_CI_SECONDS} up"
             )));
         }
         let mut seen = BTreeSet::new();
