@@ -12,10 +12,12 @@
       "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "proofs_from_ci_refuses_when_no_expected_job_is_judged_by_verify" } },
     { "id": "red", "text": "A failed verify job is a refusal.",
       "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "a_failed_verify_run_refuses_with_proofs_from_ci" } },
-    { "id": "merge", "text": "merge passes the flag to its decision, and tells that the host job verify stood in for a stored run.",
+    { "id": "merge", "text": "merge passes the flag to its decision, and tells that the host job verify judged the file.",
       "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "merge_passes_proofs_from_ci_to_its_decision" } },
-    { "id": "unrun", "text": "A row that no command runs is still named when the host job stands in.",
+    { "id": "unrun", "text": "decide names a row that no command runs, after the words that the host job judged the file.",
       "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "a_row_that_no_command_runs_is_still_named_with_proofs_from_ci" } },
+    { "id": "unrun-merge", "text": "merge names that row too.",
+      "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "merge_names_the_row_that_no_command_runs_with_proofs_from_ci" } },
     { "id": "gitlab", "text": "The flag is refused with --gitlab.",
       "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "proofs_from_ci_is_refused_with_gitlab_and_when_given_twice" } }
   ]

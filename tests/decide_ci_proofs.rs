@@ -371,16 +371,14 @@ fn merge_passes_proofs_from_ci_to_its_decision() -> Tested {
         let fake = host(&case, "success")?;
         let merged = ask(&case, &fake, "merge", more)?;
         merged.allows("pull request 7 of owner/name is merged as ");
-        merged.allows(
-            "Proof: the host job verify stood in for the stored proof run of 1 criteria file.",
-        );
+        merged.allows("Proof: 1 criteria file of this change was judged by the host job verify.");
         assert_eq!(fake.targets().iter().filter(|call| is_put(call)).count(), 1);
     }
     Ok(())
 }
 
-#[test]
-fn a_row_that_no_command_runs_is_still_named_with_proofs_from_ci() -> Tested {
+/// A fix with its stored review and no stored run, and a journey row whose test Playwright runs.
+fn with_a_journey(name: &str) -> Result<Case, Box<dyn Error>> {
     let spec = "import { test } from \"@playwright/test\";\ntest(\"walks\", async () => {});\n";
     let package = r#"{"name":"e2e","private":true,"keywords":["@playwright/test"]}"#;
     let plan = criteria(&[
@@ -395,11 +393,31 @@ fn a_row_that_no_command_runs_is_still_named_with_proofs_from_ci() -> Tested {
         ("e2e/walk.spec.ts", spec),
         ("e2e/package.json", package),
     ];
-    let case = case("ci-proofs-unrun", true, &more)?;
+    case(name, true, &more)
+}
+
+/// What both commands tell of such a head: who judged the file, and then the row that nobody ran.
+fn judged_and_not_run() -> String {
+    format!(
+        "Proof: 1 criteria file of this change was judged by the host job verify. No command of hard-eng ran the test of row 2 (walk) of {CRITERIA}."
+    )
+}
+
+#[test]
+fn a_row_that_no_command_runs_is_still_named_with_proofs_from_ci() -> Tested {
+    let case = with_a_journey("ci-proofs-unrun")?;
     let fake = host(&case, "success")?;
-    ask(&case, &fake, "decide", &[FLAG])?.allows(&format!(
-        "Proof: no command of hard-eng ran the test of row 2 (walk) of {CRITERIA}."
-    ));
+    let answer = ask(&case, &fake, "decide", &[FLAG])?;
+    answer.allows(&judged_and_not_run());
+    assert!(!answer.out.contains("verified"), "{}", answer.out);
+    Ok(())
+}
+
+#[test]
+fn merge_names_the_row_that_no_command_runs_with_proofs_from_ci() -> Tested {
+    let case = with_a_journey("ci-proofs-unrun-merge")?;
+    let fake = host(&case, "success")?;
+    ask(&case, &fake, "merge", &["--method", "rebase", FLAG])?.allows(&judged_and_not_run());
     Ok(())
 }
 
