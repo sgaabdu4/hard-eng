@@ -274,12 +274,17 @@ fn names(cell: &str) -> impl Iterator<Item = &str> {
 fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
     let lock: Value = serde_json::from_str(include_str!("../tools.lock.json"))?;
     let tools = lock["tools"].as_object().ok_or("no tools")?;
-    let plain = |text: &str| text.to_lowercase().replace([' ', '-'], "");
+    let plain = |text: &str| text.to_lowercase().replace(' ', "-");
     // The packages that the program holds, as ast-grep.
-    let crates: Vec<String> = CARGO
-        .lines()
-        .filter_map(|line| line.split_once(" = ").map(|(name, _)| plain(name)))
-        .collect();
+    let mut crates = Vec::new();
+    let mut in_packages = false;
+    for line in CARGO.lines() {
+        if line.starts_with('[') {
+            in_packages = line.ends_with("dependencies]");
+        } else if let Some((name, _)) = line.split_once(" = ").filter(|_| in_packages) {
+            crates.push(name);
+        }
+    }
     let own = README
         .split_once("Only ")
         .and_then(|(_, after)| after.split_once(" are your own."))
@@ -290,15 +295,15 @@ fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
             || name
                 .split(' ')
                 .filter(|word| !["SDK", "the"].contains(word))
-                .all(|word| own.contains(word))
+                .all(|word| own.split([' ', ',']).any(|one| one == word))
     };
     let pinned = |name: &str| {
-        let name = plain(name);
-        tools
-            .keys()
-            .map(|tool| plain(tool))
-            .chain(crates.iter().cloned())
-            .any(|tool| tool.starts_with(&name))
+        let name = plain(name).replace("chrome", "chrome-headless-shell");
+        tools.contains_key(&name)
+            || crates.iter().any(|one| {
+                one.strip_prefix(&name)
+                    .is_some_and(|rest| rest.starts_with('-'))
+            })
     };
     let mut cells: Vec<&str> = job_rows()
         .iter()
@@ -329,26 +334,28 @@ const PLATFORMS: [(&str, &str); 2] = [
 #[test]
 fn the_limits_name_each_build_and_each_tool_that_misses_one() -> Tested {
     let limits = part("Limits")?;
-    let fetch = include_str!("../release/fetch.sh");
-    let mut built: Vec<&str> = fetch
-        .split("platform=")
-        .skip(1)
-        .filter_map(|after| after.split(' ').next())
-        .collect();
-    built.sort_unstable();
     let told: Vec<&str> = PLATFORMS.iter().map(|(name, _)| *name).collect();
-    assert_eq!(
-        built, told,
-        "release/fetch.sh builds these: tell each in ## Limits of the README"
-    );
+    let mut built = Vec::new();
     for script in [
+        include_str!("../release/fetch.sh"),
         include_str!("../release/launch.sh"),
         include_str!("../release/pack.sh"),
     ] {
-        assert!(
-            built.iter().all(|name| script.contains(name)),
-            "release scripts name other builds"
+        let mut names: Vec<&str> = script
+            .split(|sign: char| !sign.is_ascii_alphanumeric() && sign != '-')
+            .filter(|word| {
+                ["linux-", "darwin-", "windows-"]
+                    .iter()
+                    .any(|os| word.starts_with(os))
+            })
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(
+            names, told,
+            "the release scripts build these: tell each in ## Limits of the README"
         );
+        built = names;
     }
     let untold: Vec<&str> = PLATFORMS
         .iter()
@@ -380,6 +387,7 @@ fn the_limits_name_each_build_and_each_tool_that_misses_one() -> Tested {
 fn commands() -> Result<Vec<String>, Box<dyn Error>> {
     let help = command::program()?.arg("help").output()?;
     let help = String::from_utf8(help.stdout)?;
+    assert!(help.contains("hard-eng read settings"), "{help}");
     Ok(help
         .lines()
         .filter_map(|line| line.strip_prefix("  "))
