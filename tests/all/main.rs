@@ -236,6 +236,8 @@ mod reformatted;
 mod regression;
 #[path = "../release.rs"]
 mod release;
+#[path = "../removed_proofs.rs"]
+mod removed_proofs;
 #[path = "../removed_tests.rs"]
 mod removed_tests;
 #[path = "../report.rs"]

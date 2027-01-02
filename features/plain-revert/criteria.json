@@ -22,7 +22,7 @@
       "text": "A revert to a recent base commit passes removed-test and changed-lines-covered; the same revert with one more line names the removed test and the uncovered line.",
       "proof": {
         "kind": "test",
-        "file": "tests/test_rules.rs",
+        "file": "tests/removed_proofs.rs",
         "test": "a_revert_to_a_recent_base_commit_is_judged_against_it_and_one_more_line_is_not"
       }
     }

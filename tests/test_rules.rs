@@ -1,38 +1,21 @@
 //! The job `test-rules` of the real `verify`, with the pinned Bun and the pinned Fallow.
 mod data;
 mod locks;
-mod program_file;
+mod rules_repo;
 mod scratch;
 mod support;
 mod ws;
 
 use hard_eng::record::{Evidence, Outcome};
 use hard_eng::test_rules::slow_tests;
+use rules_repo::{BIG_TEST, Fine, JOB, app_two, commit, decided, found, said, touch};
 use std::error::Error;
 use std::fs;
-use std::process::Output;
 use support::write;
 use ws::{Repo, git, ready, text};
 
-type Fine = Result<(), Box<dyn Error>>;
-
-const JOB: &str = "test-rules";
 const NAME: &str = "packages/app-two/src/name.ts";
 const NEXT: &str = "hard-eng tools install fallow";
-
-fn said(out: &Output) -> String {
-    format!("{}{}", text(&out.stdout), text(&out.stderr))
-}
-
-/// The lines of the findings of this job.
-fn found(out: &Output) -> Vec<String> {
-    let end = format!(" ({JOB})");
-    said(out)
-        .lines()
-        .filter(|line| line.ends_with(&end))
-        .map(str::to_owned)
-        .collect()
-}
 
 /// One line for each statement.
 fn lines(count: usize) -> String {
@@ -46,31 +29,6 @@ fn test_of(module: &str) -> String {
         "import {{ expect, test }} from \"bun:test\";\nimport * as all from \"./{module}\";\n\n\
          test(\"{module}\", () => {{\n  expect(all).toBeDefined();\n}});\n"
     )
-}
-
-/// The fixture with `app-two` made of the given files alone, as the base.
-fn app_two(name: &str, files: &[(&str, String)]) -> Result<Repo, Box<dyn Error>> {
-    let mut repo = ready(name)?;
-    let source = repo.root.join("packages/app-two/src");
-    fs::remove_dir_all(&source)?;
-    fs::create_dir(&source)?;
-    for (file, body) in files {
-        write(&source, file, body)?;
-    }
-    commit(&mut repo)?;
-    Ok(repo)
-}
-
-fn commit(repo: &mut Repo) -> Fine {
-    git(&repo.root, &["add", "-A"])?;
-    git(&repo.root, &["commit", "-qm", "planted"])?;
-    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
-    Ok(())
-}
-
-/// A change that edits no production line.
-fn touch(repo: &Repo, test: &str) -> Fine {
-    repo.append(test, "\n// touched\n")
 }
 
 fn passes(repo: &Repo) -> Fine {
@@ -380,19 +338,6 @@ fn a_new_complex_function_that_no_test_loads_is_named() -> Fine {
     Ok(())
 }
 
-/// The fixture with `app-two` made of one function whose branch only its last test case tells.
-fn decided(name: &str) -> Result<(Repo, String), Box<dyn Error>> {
-    let code = "export function isBig(a: number): boolean {\n  return a > 10;\n}\n";
-    let kept = "import { expect, test } from \"bun:test\";\nimport { isBig } from \"./big\";\n\n\
-                test(\"far\", () => {\n  expect(isBig(99)).toBe(true);\n});\n";
-    let edge = "\ntest(\"edge\", () => {\n  expect(isBig(10)).toBe(false);\n});\n";
-    let whole = format!("{kept}{edge}");
-    let repo = app_two(name, &[("big.ts", code.to_owned()), ("big.test.ts", whole)])?;
-    Ok((repo, edge.to_owned()))
-}
-
-const BIG_TEST: &str = "packages/app-two/src/big.test.ts";
-
 #[test]
 fn a_removed_test_that_alone_catches_a_fault_is_named_and_passes_when_its_check_moved() -> Fine {
     let (repo, edge) = decided("rules-removed")?;
@@ -409,35 +354,6 @@ fn a_removed_test_that_alone_catches_a_fault_is_named_and_passes_when_its_check_
         )
     })?;
     passes(&repo)
-}
-
-#[test]
-fn a_removed_test_that_gives_no_finding_looks_for_no_revert() -> Fine {
-    let (repo, edge) = decided("rules-no-walk")?;
-    repo.edit(BIG_TEST, |text| {
-        text.replace(&edge, "").replace(
-            "expect(isBig(99)).toBe(true);",
-            "expect(isBig(99)).toBe(true);\n  expect(isBig(10)).toBe(false);",
-        )
-    })?;
-    let counting = repo.root.with_file_name("counting");
-    let log = counting.join("started");
-    fs::create_dir_all(&counting)?;
-    let path = std::env::var("PATH")?;
-    program_file::program_file(
-        &counting.join("git"),
-        &format!(
-            "#!/bin/sh\necho \"$*\" >> '{}'\nPATH='{path}'\nexec git \"$@\"\n",
-            hard_eng::git::path_text(&log)?
-        ),
-    )?;
-    let path = format!("{}:{path}", hard_eng::git::path_text(&counting)?);
-    let out = repo.run_with_env("verify", &[("PATH", path.as_str())])?;
-    assert!(out.status.success(), "{}", said(&out));
-    let started = fs::read_to_string(&log)?;
-    assert!(started.contains("write-tree"), "{started}");
-    assert!(!started.contains("rev-list --first-parent"), "{started}");
-    Ok(())
 }
 
 /// The second verify reads the stored answer, and it says the same.
@@ -953,121 +869,5 @@ fn a_test_file_whose_old_text_cannot_be_read_is_named() -> Fine {
         "{JOB}: the base text of these test files cannot be read, so no test that left them is judged: {BIG_TEST}"
     );
     assert!(said(&out).contains(&line), "{}", said(&out));
-    Ok(())
-}
-
-fn undo_base(name: &str) -> Result<Repo, Box<dyn Error>> {
-    let (mut repo, edge) = decided(name)?;
-    let code = "packages/app-two/src/big.ts";
-    let old =
-        "\nexport const legacy: number[] = [];\nif (legacy.length > 0) {\n  legacy.push(1);\n}\n";
-    repo.append(code, old)?;
-    repo.edit(BIG_TEST, |text| text.replace(&edge, ""))?;
-    commit(&mut repo)?;
-    repo.edit(code, |text| text.replace(old, ""))?;
-    repo.append(BIG_TEST, &edge)?;
-    commit(&mut repo)?;
-    git(&repo.root, &["revert", "--no-edit", "HEAD"])?;
-    Ok(repo)
-}
-
-#[test]
-fn a_revert_to_a_recent_base_commit_is_judged_against_it_and_one_more_line_is_not() -> Fine {
-    let repo = undo_base("rules-undo")?;
-    let out = repo.run("verify")?;
-    let all = said(&out);
-    assert!(out.status.success(), "{all}");
-    let records = repo.records(&[JOB, "changed-lines-covered"])?;
-    for (job, result) in [
-        (JOB, Outcome::Success),
-        ("changed-lines-covered", Outcome::Skipped),
-    ] {
-        let record = records.get(job).ok_or("no record")?;
-        assert_eq!(record.result, result, "{all}");
-    }
-    let base = repo.base.get(..9).ok_or("short base")?;
-    assert!(all.contains(&format!("this undoes {base}")), "{all}");
-    fs::remove_dir_all(&repo.records)?;
-    let again = said(&repo.run("verify")?);
-    let records = repo.records(&[JOB])?;
-    let stored = &records.get(JOB).ok_or("no record")?.evidence;
-    let Evidence::StoreHit { path, .. } = stored else {
-        return Err(format!("not stored: {again}").into());
-    };
-    let kept = fs::read_to_string(path)?;
-    assert!(kept.contains(&format!("this undoes {base}")), "{kept}");
-    assert!(
-        again.contains(&format!("this undoes {base}")),
-        "a stored result tells the undo too: {again}"
-    );
-    let more = undo_base("rules-undo-more")?;
-    more.append("packages/app-two/src/big.ts", "export const more = 1;\n")?;
-    let out = more.run("verify")?;
-    let all = said(&out);
-    assert_eq!(out.status.code(), Some(1), "{all}");
-    assert!(all.contains(" removed-test: edge: "), "{all}");
-    assert!(
-        all.contains("no test reaches this line (changed-lines-covered)"),
-        "{all}"
-    );
-    Ok(())
-}
-
-/// #2136: Bun cannot load a test of Deno, so what it imports is read from its text.
-#[test]
-fn verify_names_no_removed_deno_test_whose_relative_import_changed() -> Fine {
-    let mut repo = ready("rules-removed-deno")?;
-    let head = "import { assert } from \"@own/check\";\nimport { price } from \"./handler.ts\";\nconst it = (name: string, run: () => void) => Deno.test(name, run);\nit(\"ten\", () => assert(price(10) === 2));\n";
-    let handler = "export const price = (total: number) => total > 5 ? 2 : 0;\n";
-    let test = "packages/app-two/functions/handler_test.ts";
-    let folder = repo.root.join("packages/app-two/functions");
-    fs::create_dir(&folder)?;
-    write(
-        &folder,
-        "deno.json",
-        "{ \"imports\": { \"@own/check\": \"./check.ts\" } }\n",
-    )?;
-    write(
-        &folder,
-        "check.ts",
-        "export const assert = (holds: boolean) => {\n  if (!holds) throw new Error(\"not so\");\n};\n",
-    )?;
-    write(&folder, "handler.ts", handler)?;
-    let other = "export const other = () => 1;\n";
-    write(&folder, "other.ts", other)?;
-    write(
-        &folder,
-        "other_test.ts",
-        "import { other } from \"./other.ts\";\nDeno.test(\"other\", () => {\n  other();\n});\n",
-    )?;
-    let two = format!("{head}it(\"one\", () => assert(price(1) === 0));\n");
-    write(&repo.root, test, &two)?;
-    commit(&mut repo)?;
-    write(&repo.root, test, head)?;
-    touch(&repo, "packages/shared/src/money.test.ts")?;
-    write(&folder, "other.ts", &other.replace('1', "2"))?;
-    let out = repo.run("verify")?;
-    let lines = found(&out);
-    let start = format!("{test}:5 removed-test: one: ");
-    assert!(
-        lines.len() == 1 && lines[0].starts_with(&start),
-        "{}",
-        said(&out)
-    );
-    fs::remove_dir_all(&repo.records)?;
-    write(&folder, "handler.ts", &handler.replace("> 5", ">= 5"))?;
-    let out = repo.run("verify")?;
-    assert_eq!(found(&out), Vec::<String>::new(), "{}", said(&out));
-    let records = repo.records(&[JOB])?;
-    let record = records.get(JOB).ok_or("no test-rules record")?;
-    assert_eq!(record.result, Outcome::Success, "{}", said(&out));
-    let unloaded = format!(
-        "{JOB}: these removed tests do not load against the new code, so they are not judged: {test}:5 one"
-    );
-    assert!(
-        said(&out).lines().any(|line| line == unloaded),
-        "{}",
-        said(&out)
-    );
     Ok(())
 }
