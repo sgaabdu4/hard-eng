@@ -8,6 +8,9 @@ use crate::versions::newest;
 use std::path::{Component, Path, PathBuf};
 
 const UNREADABLE: &str = "The guard cannot read the body of this request";
+const UNREAD_PLAN: &str = "The guard cannot read what this branch adds to its plans";
+const CHECK_STORE: &str =
+    "Next step: repair the Git store, as `git fsck` shows it, then run the command again.";
 const WRITE_IT: &str = "Next step: write the body to a file with its own command, then give that file by its path. `hard-eng request write --base <branch>` prints a body to start from.";
 const HARD_ENG: &str = "sgaabdu4/hard-eng";
 const DRAFT: &str = "This opens the request as a draft, and ship refuses a draft. Next step: Open it ready, without the draft option.";
@@ -482,7 +485,7 @@ pub(super) fn judge(
         .map(|(base, head)| crate::request::drawing_owed(&root, base, &head));
     let owed = match owed.transpose() {
         Ok(owed) => owed.flatten(),
-        Err(why) => return Some(format!("{UNREADABLE}: {why}. {WRITE_IT}")),
+        Err(why) => return Some(format!("{UNREAD_PLAN}: {why}. {CHECK_STORE}")),
     };
     for source in &asked.bodies {
         let body = match body(source, around) {

@@ -593,6 +593,15 @@ fn a_plan_that_git_cannot_read_is_named() -> Tested {
     let told = String::from_utf8(out.stderr)?;
     assert!(!out.status.success(), "{told}");
     assert!(told.contains("broken store"), "{told}");
+    assert!(told.contains("features/total/criteria.json"), "{told}");
+    // The guard names the plan too, not the body that it was given.
+    let shell = "gh pr create --base main --title Totals --body-file body.md";
+    let reason = hook_through(&root, "Bash", &json!({ "command": shell }), Some(&path))?
+        .ok_or("no refusal")?;
+    for part in ["features/total/criteria.json", "broken store", "git fsck"] {
+        assert!(reason.contains(part), "no {part}: {reason}");
+    }
+    assert!(!reason.contains("body"), "{reason}");
     Ok(())
 }
 
@@ -1142,6 +1151,16 @@ fn hook(root: &Path, shell: &str) -> Result<Option<String>, Box<dyn Error>> {
 }
 
 fn hook_of(root: &Path, tool: &str, input: &Value) -> Result<Option<String>, Box<dyn Error>> {
+    hook_through(root, tool, input, None)
+}
+
+/// The hook with another `PATH`, as one whose Git fails.
+fn hook_through(
+    root: &Path,
+    tool: &str,
+    input: &Value,
+    path: Option<&str>,
+) -> Result<Option<String>, Box<dyn Error>> {
     let input = json!({
         "session_id": "abc123",
         "transcript_path": "/transcripts/abc123.jsonl",
@@ -1155,6 +1174,9 @@ fn hook_of(root: &Path, tool: &str, input: &Value) -> Result<Option<String>, Box
     let mut program = command::program()?;
     program.arg("hook").env("CLAUDE_PROJECT_DIR", root);
     program.env("HOME", root);
+    if let Some(path) = path {
+        program.env("PATH", path);
+    }
     let mut child = program
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

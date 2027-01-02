@@ -654,9 +654,24 @@ pub(crate) fn drawing_owed(root: &Path, base: &str, head: &str) -> Result<Option
     };
     let changed =
         crate::regression_run::changed(root, &from, &head).map_err(|error| error.to_string())?;
-    let plans = plans_at(root, &head, &changed).map_err(|error| error.0)?;
+    // One batch reads all files, so the reason names each plan among them.
+    let unread = |error: git::GitError| {
+        let files = changed.iter().filter(|file| file.ends_with(".json"));
+        let plans: Vec<&str> = files
+            .clone()
+            .filter(|file| file.ends_with("criteria.json"))
+            .map(String::as_str)
+            .collect();
+        let shown = if plans.is_empty() {
+            files.map(String::as_str).collect()
+        } else {
+            plans
+        };
+        format!("the plan `{}`: {}", shown.join("`, `"), error.0)
+    };
+    let plans = plans_at(root, &head, &changed).map_err(unread)?;
     let names: Vec<String> = plans.iter().map(|(_, name, _)| name.clone()).collect();
-    let before = git::texts_at(root, &from, &names).map_err(|error| error.0)?;
+    let before = git::texts_at(root, &from, &names).map_err(unread)?;
     Ok(plans.into_iter().find_map(|(file, name, body)| {
         let is_old = before.iter().any(|(old, _)| *old == name);
         let text = String::from_utf8(body).ok().filter(|_| !is_old)?;
