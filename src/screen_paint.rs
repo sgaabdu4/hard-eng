@@ -155,6 +155,7 @@ impl Chrome {
         self.ask("Network.setCacheDisabled", &json!({"cacheDisabled": true}))?;
         self.ask("Network.setBypassServiceWorker", &json!({"bypass": true}))?;
         self.ask("Page.enable", &json!({}))?;
+        self.ask("Performance.enable", &json!({}))?;
         self.ask(
             "Emulation.setCPUThrottlingRate",
             &json!({"rate": self.rate}),
@@ -243,14 +244,46 @@ impl Chrome {
     /// Finds how much slower each page must run for the speed of `TARGET`.
     fn slow_down(&mut self) -> Result<(), String> {
         let target = self.open()?;
-        let mut times = Vec::new();
-        for _ in 0..BENCH_RUNS {
-            times.push(self.evaluate(BENCH)?.as_f64().unwrap_or_default());
-        }
-        times.sort_unstable_by(f64::total_cmp);
-        self.rate = rate(times[BENCH_RUNS / 2]);
+        self.rate = rate(self.bench()?.unwrap_or_default());
         self.close(&target);
         Ok(())
+    }
+
+    /// The median time of `BENCH` in the page now, or none when the page is too busy to answer.
+    fn bench(&mut self) -> Result<Option<f64>, String> {
+        let mut times = Vec::new();
+        let asked = json!({"expression": BENCH, "returnByValue": true});
+        for _ in 0..BENCH_RUNS {
+            let Some(answer) = self.ask_within("Runtime.evaluate", &asked, WAIT)? else {
+                return Ok(None);
+            };
+            times.push(answer["result"]["value"].as_f64().unwrap_or_default());
+        }
+        times.sort_unstable_by(f64::total_cmp);
+        Ok(Some(times[BENCH_RUNS / 2]))
+    }
+
+    /// The milliseconds that the thread of the page has worked until now.
+    fn busy(&mut self) -> Result<f64, String> {
+        let answer = self.ask_within("Performance.getMetrics", &json!({}), WAIT)?;
+        let metrics = answer
+            .as_ref()
+            .and_then(|answer| answer["metrics"].as_array());
+        let work = metrics
+            .into_iter()
+            .flatten()
+            .find(|metric| metric["name"] == "TaskDuration");
+        Ok(work
+            .and_then(|metric| metric["value"].as_f64())
+            .map_or(0.0, |seconds| seconds * 1000.0))
+    }
+
+    /// The time at the speed of `TARGET` of a first content that came now. The machine may be slower than at the
+    /// start, or than `TARGET`, so it is measured again.
+    fn at_phone_speed(&mut self, time: f64) -> Result<u32, String> {
+        let busy = self.busy()?;
+        let bench = self.bench()?.unwrap_or(TARGET);
+        Ok(phone_time(time, busy, bench))
     }
 
     /// Whether the latest answer for the document of this frame was an error.
@@ -301,7 +334,7 @@ impl Chrome {
                 return Ok(Load::Missing);
             }
             if let Some(time) = time.filter(|time| *time >= 0.0) {
-                return Ok(Load::First(time.round() as u32));
+                return Ok(Load::First(self.at_phone_speed(time)?));
             }
             std::thread::sleep(PAINT_POLL);
         }
@@ -328,6 +361,17 @@ fn rate(bench: f64) -> f64 {
         return 1.0;
     }
     ((TARGET / bench) * 2.0).round().max(2.0) / 2.0
+}
+
+/// The time without the share of the page's own work that only a machine slower than `TARGET` adds. A wait, such as
+/// for a server or a timer, stays as it is.
+fn phone_time(time: f64, busy: f64, bench: f64) -> u32 {
+    let slow = if bench > TARGET {
+        1.0 - TARGET / bench
+    } else {
+        0.0
+    };
+    (time - busy.min(time) * slow).round() as u32
 }
 
 /// Loads the head of each page, and only where it is over the limit the base too, both again in turns; the faster
@@ -400,7 +444,16 @@ pub(crate) fn judge(route: &str, base: Option<u32>, head: u32) -> Option<String>
 
 #[cfg(test)]
 mod tests {
-    use super::{is_again, judge, rate};
+    use super::{is_again, judge, phone_time, rate};
+
+    #[test]
+    fn the_work_of_a_page_on_a_busy_machine_counts_at_the_speed_of_a_phone() {
+        assert_eq!(phone_time(1300.0, 1200.0, 26.0), 700);
+        assert_eq!(phone_time(1300.0, 1200.0, 13.0), 1300);
+        assert_eq!(phone_time(1300.0, 1200.0, 6.5), 1300);
+        assert_eq!(phone_time(1700.0, 0.0, 26.0), 1700);
+        assert_eq!(phone_time(1700.0, 9000.0, 26.0), 850);
+    }
 
     #[test]
     fn a_faster_machine_is_slowed_to_the_same_speed() {
