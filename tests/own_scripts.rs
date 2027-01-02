@@ -375,10 +375,17 @@ fn a_store_that_cannot_be_written_leaves_bunx_out_and_goes_on_with_bun() -> Test
     let tools = data.join("hard-eng/tools/bun");
     let mode = |folder: &Path, mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode));
     let left_out = "bunx is left out, because it cannot be written beside bun";
+    // Root writes into a read-only folder, so then this test would say nothing.
+    let can_write = |folder: &Path| fs::write(folder.join("new"), "").is_ok();
     mode(&tools, 0o555)?;
+    let is_writable = can_write(&tools);
     let installed = with_data(&repo, &data, &["tools", "install", "bun"]);
     let ran = with_data(&repo, &data, &["scripts", "--base", &repo.base]);
     mode(&tools, 0o755)?;
+    assert!(
+        !is_writable,
+        "this user can still write into a read-only folder"
+    );
     let (code, told) = installed?;
     assert_eq!(code, Some(0), "{told}");
     assert!(told.contains(left_out), "{told}");
@@ -394,12 +401,40 @@ fn a_store_that_cannot_be_written_leaves_bunx_out_and_goes_on_with_bun() -> Test
     let pin = hard_eng::tools::embedded_lock()?;
     let pin = &pin.tools.get("bun").ok_or("no pin")?.version;
     let beside = tools.join(format!("bin-{pin}"));
-    fs::create_dir_all(&beside)?;
+    let install = || with_data(&repo, &data, &["tools", "install", "bun"]);
+    let (code, told) = install()?;
+    assert_eq!(code, Some(0), "{told}");
+    // Another account could add a program to a folder that the group can write.
+    mode(&beside, 0o775)?;
+    let (code, told) = install()?;
+    assert_eq!(code, Some(0), "{told}");
+    assert_eq!(fs::metadata(&beside)?.permissions().mode() & 0o7777, 0o755);
+
+    let refused = |told_of: &str| -> Tested {
+        mode(&beside, 0o555)?;
+        let is_writable = can_write(&beside);
+        let installed = install();
+        mode(&beside, 0o755)?;
+        assert!(
+            !is_writable,
+            "this user can still write into a read-only folder"
+        );
+        let (code, told) = installed?;
+        assert_ne!(code, Some(0), "{told_of}: {told}");
+        Ok(())
+    };
+    // The right text in a file that others can write, or that does not run, is not the script.
+    let bunx = beside.join("bunx");
+    for (bits, told_of) in [(0o777, "open to all"), (0o644, "does not run")] {
+        mode(&bunx, bits)?;
+        // The folder stays closed and the store too, so nothing can write the script again.
+        mode(&tools, 0o555)?;
+        let checked = refused(told_of);
+        mode(&tools, 0o755)?;
+        checked?;
+        mode(&bunx, 0o755)?;
+    }
     fs::write(beside.join("git"), "#!/bin/sh\n")?;
-    mode(&beside, 0o555)?;
-    let installed = with_data(&repo, &data, &["tools", "install", "bun"]);
-    mode(&beside, 0o755)?;
-    let (code, told) = installed?;
-    assert_ne!(code, Some(0), "{told}");
+    refused("another file")?;
     Ok(())
 }

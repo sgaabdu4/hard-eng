@@ -709,11 +709,11 @@ fn bunx_text(version: &str) -> String {
 
 /// A step of CI calls `bunx`, which the archive of bun does not hold as a file. It goes into a folder
 /// beside the version folder, because each program judges that folder by its content hash.
-/// The folder goes on PATH and may come back from a cache, so it holds that script and no more.
+/// The folder goes on PATH and may come back from a cache, so it holds that script and no more, and no
+/// other account can write into it.
 pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError> {
     let named = version.file_name().and_then(|name| name.to_str());
     let named = named.filter(|name| name.starts_with(|first: char| first.is_ascii_digit()));
-    use std::os::unix::fs::PermissionsExt;
     let (Some(tool), Some(named)) = (version.parent(), named) else {
         return Ok(None);
     };
@@ -724,6 +724,9 @@ pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError>
         fs::remove_file(&folder).map_err(io_error)?;
     }
     fs::create_dir_all(&folder).map_err(io_error)?;
+    if is_open_to_others(&fs::symlink_metadata(&folder).map_err(io_error)?) {
+        set_executable(&folder)?;
+    }
     for entry in fs::read_dir(&folder).map_err(io_error)? {
         let entry = entry.map_err(io_error)?;
         let is_folder = entry.file_type().map_err(io_error)?.is_dir();
@@ -733,10 +736,7 @@ pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError>
             fs::remove_file(entry.path()).map_err(io_error)?;
         }
     }
-    let is_written = fs::symlink_metadata(&script)
-        .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o7777 == 0o755)
-        && fs::read(&script).is_ok_and(|held| held == text.as_bytes());
-    if is_written {
+    if is_bunx(&script, &text) {
         return Ok(Some(folder));
     }
     // Made beside the folder, so that no other job reads half of it.
@@ -752,6 +752,20 @@ pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError>
     written.map(|()| Some(folder))
 }
 
+/// If the file is the script as it is written here: no link, mode 0755 and this text.
+fn is_bunx(script: &Path, text: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::symlink_metadata(script)
+        .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o7777 == 0o755)
+        && fs::read(script).is_ok_and(|held| held == text.as_bytes())
+}
+
+/// If the group or others can write into it.
+fn is_open_to_others(folder: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    folder.permissions().mode() & 0o022 != 0
+}
+
 /// A store that cannot be written keeps a right bun usable, so this only tells. None: bunx is left out,
 /// and the folder is not to go on PATH.
 pub(crate) fn bunx_or_tell(version: &Path) -> Option<PathBuf> {
@@ -765,8 +779,8 @@ fn tell_left_out(error: &ToolsError) {
     eprintln!("hard-eng: bunx is left out, because it cannot be written beside bun: {error}");
 }
 
-/// If the folder beside the version holds anything but bunx files with the right text, or cannot be
-/// read. `tools install` puts it on PATH for later steps, so such a folder still stops it.
+/// If the folder beside the version holds anything but the script as it is written here, is open to
+/// others, or cannot be read. `tools install` puts it on PATH for later steps, so such a folder still stops it.
 fn holds_other(version: &Path) -> bool {
     let Some(named) = version.file_name().and_then(|name| name.to_str()) else {
         return false;
@@ -774,14 +788,11 @@ fn holds_other(version: &Path) -> bool {
     let folder = version.with_file_name(format!("bin-{named}"));
     match fs::symlink_metadata(&folder) {
         Err(error) => error.kind() != io::ErrorKind::NotFound,
-        Ok(found) if !found.is_dir() => true,
+        Ok(found) if !found.is_dir() || is_open_to_others(&found) => true,
         Ok(_) => fs::read_dir(&folder).map_or(true, |mut entries| {
             entries.any(|entry| {
                 !entry.is_ok_and(|entry| {
-                    entry.file_name() == "bunx"
-                        && entry.file_type().is_ok_and(|kind| kind.is_file())
-                        && fs::read(entry.path())
-                            .is_ok_and(|held| held == bunx_text(named).as_bytes())
+                    entry.file_name() == "bunx" && is_bunx(&entry.path(), &bunx_text(named))
                 })
             })
         }),
