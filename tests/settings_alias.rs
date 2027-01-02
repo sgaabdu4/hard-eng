@@ -85,3 +85,16 @@ fn an_alias_to_the_live_settings_passes_where_the_project_has_no_local_settings(
     assert!(said.contains(FOUND), "{said}");
     Ok(())
 }
+
+#[test]
+fn a_new_package_that_copies_the_live_alias_of_another_stops() -> Fine {
+    let mut repo = ready("alias-copied")?;
+    put(&repo, "app/tsconfig.json", &settings("production"))?;
+    commit(&mut repo)?;
+    put(&repo, "web/tsconfig.json", &settings("local"))?;
+    assert_said(&repo, &[], Outcome::Success)?;
+    put(&repo, "web/tsconfig.json", &settings("production"))?;
+    let found = FOUND.replace("app/", "web/");
+    let told = TOLD.replace("app/", "web/");
+    assert_said(&repo, &[&found, &told], Outcome::Failure)
+}
