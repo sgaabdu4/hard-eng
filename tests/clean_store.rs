@@ -180,6 +180,17 @@ fn a_copy_of_unsaved_files_goes_after_14_days() -> Tested {
 }
 
 #[test]
+fn a_copy_of_keys_and_data_goes_after_a_day() -> Tested {
+    let world = World::new("unsaved-secret")?;
+    let secret = world.folder("unsaved/1-2-secret", 2 * DAY, 10)?;
+    let plain = world.folder("unsaved/1-2", 2 * DAY, 10)?;
+    let young = world.folder("unsaved/3-4-secret", DAY / 2, 10)?;
+    world.check()?;
+    assert_eq!(gone(&[&secret, &plain, &young]), [secret]);
+    Ok(())
+}
+
+#[test]
 fn copies_above_1_gb_lose_the_oldest_first() -> Tested {
     let world = World::new("unsaved-full")?;
     let old = world.folder("unsaved/1-2", 3 * DAY, 600_000_000)?;

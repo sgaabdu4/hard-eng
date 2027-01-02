@@ -285,7 +285,8 @@ pub(crate) fn old_copies(data: PathBuf, limit: Duration) {
     );
 }
 
-/// Copies of unsaved files that are 14 days old, and the oldest while all are too large.
+/// Copies of unsaved files that are 14 days old (keys and data a day), and the oldest while all
+/// are too large.
 /// What the limit leaves over waits for the next time.
 fn unsaved_copies(sweep: &mut Sweep, limit: Duration) -> io::Result<()> {
     let began = Instant::now();
@@ -293,7 +294,12 @@ fn unsaved_copies(sweep: &mut Sweep, limit: Duration) -> io::Result<()> {
     let mut entries = sweep.below(&[unsaved::FOLDER])?;
     entries.sort_by_key(|entry| age(&entry.found));
     for entry in entries {
-        let is_old = age(&entry.found) >= RESULT_KEPT;
+        let kept = if entry.name.ends_with(unsaved::SECRET) {
+            DAY
+        } else {
+            RESULT_KEPT
+        };
+        let is_old = age(&entry.found) >= kept;
         if !is_old && began.elapsed() < limit {
             total += size(&entry.path);
         }

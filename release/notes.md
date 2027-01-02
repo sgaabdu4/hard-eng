@@ -1,5 +1,9 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
+## New in 0.1.48
+
+- **Kept copies of keys:** before a command that can throw work away, a file that Git does not know or ignore and that is named like a key, a password file or a database (`.env`, `id_rsa`, `*.pem`, `*.p12`, `*.tfvars`, `*.sqlite`, a SQL dump and the like) is copied into a folder of its own that goes after a day, not 14; the line names these files and asks to add them to .gitignore. The folder of all copies is closed to others again when it was open, and a link or a folder of another account there gets no copy.
+
 ## New in 0.1.47
 
 - **GitLab login token:** `decide` and `merge` on GitLab send the token as a Bearer token, so the login token of glab works as well as a personal, project or group token.

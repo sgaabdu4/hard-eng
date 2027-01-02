@@ -409,3 +409,56 @@ fn a_slow_git_status_has_its_own_limit_and_a_line() -> Tested {
     assert!(line.starts_with(NOT) && line.ends_with(STASH), "{line}");
     Ok(())
 }
+
+#[test]
+fn keys_and_data_that_git_does_not_ignore_are_kept_apart_for_a_day_and_named() -> Tested {
+    let top = fs::canonicalize(scratch::scratch("secret")?)?;
+    let (root, data) = (top.join("project"), top.join("data"));
+    project(&root)?;
+    // A loose folder of all copies, as an older program or a hand made it.
+    let all = data.join("hard-eng/unsaved");
+    fs::create_dir_all(&all)?;
+    fs::set_permissions(&all, fs::Permissions::from_mode(0o755))?;
+    fs::write(root.join(".env"), "KEY=1\n")?;
+    fs::write(root.join(".env.example"), "KEY=\n")?;
+    fs::write(root.join("a"), "tracked and changed\n")?;
+    let reply = said(&root, &data, &claude(&root, "git clean -fd"))?.ok_or("silent")?;
+    let line = reply["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .ok_or("no line")?;
+    let folder = kept(Some(reply.clone()))?.ok_or("no folder")?;
+    let secret = PathBuf::from(format!("{}-secret", shown(&folder)));
+    let end = format!(
+        " Not ignored by Git, kept 1 day in {}: .env. Add them to .gitignore.",
+        shown(&secret)
+    );
+    assert!(line.ends_with(&end), "{line}");
+    let (mut plain, mut apart) = (Vec::new(), Vec::new());
+    files(&folder, Path::new(""), &mut plain)?;
+    files(&secret, Path::new(""), &mut apart)?;
+    assert_eq!(plain, [".env.example=KEY=", "a=tracked and changed"]);
+    assert_eq!(apart, [".env=KEY=1"]);
+    assert_eq!(fs::metadata(&all)?.permissions().mode() & 0o777, 0o700);
+    Ok(())
+}
+
+#[test]
+fn a_link_in_place_of_the_folder_of_copies_gets_no_copy() -> Tested {
+    let top = fs::canonicalize(scratch::scratch("linked")?)?;
+    let (root, data, elsewhere) = (top.join("project"), top.join("data"), top.join("elsewhere"));
+    project(&root)?;
+    fs::create_dir_all(data.join("hard-eng"))?;
+    fs::create_dir_all(&elsewhere)?;
+    symlink(&elsewhere, data.join("hard-eng/unsaved"))?;
+    fs::write(root.join("a"), "work\n")?;
+    let reply = said(&root, &data, &claude(&root, "git reset --hard"))?.ok_or("silent")?;
+    let line = reply["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .ok_or("no line")?;
+    assert!(
+        line.starts_with("The unsaved files were not copied: "),
+        "{line}"
+    );
+    assert_eq!(fs::read_dir(&elsewhere)?.count(), 0);
+    Ok(())
+}

@@ -5,12 +5,14 @@ use std::ffi::OsStr;
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime};
 
 pub(crate) const FOLDER: &str = "unsaved";
+/// The end of the name of a copy of keys and data that Git does not ignore. It is kept a day.
+pub(crate) const SECRET: &str = "-secret";
 const FILES: usize = 2000;
 const BYTES: u64 = 100_000_000;
 const TIME: Duration = Duration::from_secs(1);
@@ -37,8 +39,57 @@ pub(crate) fn keep(folders: &[PathBuf]) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// The files that Git lists: the changed ones before those that it does not know, the smallest first.
-fn unsaved(top: &Path) -> Result<Vec<(u64, PathBuf)>, String> {
+/// Whether a file that Git does not know is named like a key, a password file or a database.
+fn is_secret(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default();
+    let name = name.as_encoded_bytes().to_ascii_lowercase();
+    let end = path.extension().unwrap_or_default();
+    let end = end.as_encoded_bytes().to_ascii_lowercase();
+    let templates = [b".example".as_slice(), b".sample", b".template", b".dist"];
+    let is_env = (name == b".env" || name.starts_with(b".env.") || name.ends_with(b".env"))
+        && !templates.iter().any(|one| name.ends_with(one));
+    let names = [
+        b".envrc".as_slice(),
+        b".netrc",
+        b".npmrc",
+        b".pypirc",
+        b"credentials.json",
+        b"id_dsa",
+        b"id_ecdsa",
+        b"id_ed25519",
+        b"id_rsa",
+    ];
+    let ends = [
+        b"db".as_slice(),
+        b"dump",
+        b"jks",
+        b"key",
+        b"keystore",
+        b"p12",
+        b"p8",
+        b"pem",
+        b"pfx",
+        b"tfstate",
+        b"tfvars",
+    ];
+    let packed = [
+        b".sql.gz".as_slice(),
+        b".sql.bz2",
+        b".sql.xz",
+        b".sql.zip",
+        b".sql.zst",
+    ];
+    is_env
+        || names.contains(&name.as_slice())
+        || ends.contains(&end.as_slice())
+        || end.starts_with(b"sqlite")
+        || name.starts_with(b"service-account") && end == b"json"
+        || packed.iter().any(|one| name.ends_with(one))
+}
+
+/// The files that Git lists: the changed ones before those that it does not know, the smallest
+/// first. A file that Git does not know and that is named like a key is marked.
+fn unsaved(top: &Path) -> Result<Vec<(bool, u64, PathBuf)>, String> {
     let mut status = git::plain_command(top).map_err(|why| why.0)?;
     status.args(["status", "--porcelain=v1", "-z", "--no-renames"]);
     status.arg("--untracked-files=all");
@@ -77,7 +128,7 @@ fn unsaved(top: &Path) -> Result<Vec<(u64, PathBuf)>, String> {
     files.sort();
     Ok(files
         .into_iter()
-        .map(|(_, size, name)| (size, name))
+        .map(|(untracked, size, name)| (untracked && is_secret(&name), size, name))
         .collect())
 }
 
@@ -103,7 +154,7 @@ fn copy(top: &Path, left: &mut Left) -> Option<String> {
         Err(why) => return Some(failed(why.to_string())),
     };
     // In a data folder below a repository no copy is added to a commit, and `git clean` keeps it.
-    let hidden = private_folder(&data.join(FOLDER))
+    let hidden = own_folder(&data.join(FOLDER))
         .and_then(|()| fs::write(data.join(FOLDER).join(".gitignore"), "*\n"));
     if let Err(why) = hidden {
         return Some(failed(why.to_string()));
@@ -113,15 +164,23 @@ fn copy(top: &Path, left: &mut Left) -> Option<String> {
     let folder = data
         .join(FOLDER)
         .join(format!("{time}-{}", std::process::id()));
+    let secret_folder = folder.with_file_name(format!("{time}-{}{SECRET}", std::process::id()));
     let (mut kept, mut fault, mut missed) = (0, None, Vec::new());
+    let (mut plain, mut secrets) = (0, Vec::new());
     let until = Instant::now() + left.time;
-    for (size, file) in &files {
+    for (is_secret, size, file) in &files {
         if left.files == 0 || *size > left.bytes || Instant::now() >= until {
             missed.push(file);
             continue;
         }
-        match copy_file(&top.join(file), &folder.join(file)) {
+        let into = if *is_secret { &secret_folder } else { &folder };
+        match copy_file(&top.join(file), &into.join(file)) {
             Ok(()) => {
+                if *is_secret {
+                    secrets.push(file);
+                } else {
+                    plain += 1;
+                }
                 kept += 1;
                 left.files -= 1;
                 left.bytes -= size;
@@ -143,7 +202,9 @@ fn copy(top: &Path, left: &mut Left) -> Option<String> {
         return Some(failed(format!("{names}: {why}")));
     }
     clean_store::old_copies(data, TIME);
-    let (at, to) = (git::shell_word(&folder), git::shell_word(top));
+    let all_secret = plain == 0;
+    let at = if all_secret { &secret_folder } else { &folder };
+    let (at, to) = (git::shell_word(at), git::shell_word(top));
     let were = if kept == 1 { "file was" } else { "files were" };
     let mut line = format!(
         "Before this command, {kept} unsaved {were} copied to {at}. To take one back: cp -P {at}/<path> {to}/<path> (make its folder first when it is gone). cp -RP {at}/. {to} takes all back and writes over newer work in these files. Files that Git ignores are not kept, nor is a staged text that differs from its file."
@@ -151,7 +212,45 @@ fn copy(top: &Path, left: &mut Left) -> Option<String> {
     if !missed.is_empty() {
         line += &format!(" Not kept: {names}.");
     }
+    if !secrets.is_empty() {
+        let mut named: Vec<String> = secrets
+            .iter()
+            .take(3)
+            .map(|file| git::shown(file))
+            .collect();
+        if secrets.len() > 3 {
+            named.push(format!("{} more", secrets.len() - 3));
+        }
+        let place = if all_secret {
+            String::new()
+        } else {
+            format!(" in {}", git::shell_word(&secret_folder))
+        };
+        line += &format!(
+            " Not ignored by Git, kept 1 day{place}: {}. Add them to .gitignore.",
+            named.join(", ")
+        );
+    }
     Some(line)
+}
+
+/// The folder of all copies: made closed to others, or closed again. A link or a folder of
+/// another account holds no copy.
+fn own_folder(folder: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(folder) {
+        Ok(found) if !found.is_dir() || found.uid() != nix::unistd::geteuid().as_raw() => {
+            Err(io::Error::other(format!(
+                "{} is not a folder of this account",
+                git::shown(folder)
+            )))
+        }
+        Ok(found) if found.mode() & 0o077 != 0 => {
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o700))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => private_folder(folder),
+        Err(error) => Err(error),
+    }
 }
 
 fn private_folder(folder: &Path) -> io::Result<()> {
