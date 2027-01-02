@@ -50,6 +50,11 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Picture> {
         png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
     );
     let mut reader = decoder.read_info().ok()?;
+    // The limit of the decoder does not count the points that it hands out, four bytes each here.
+    let info = reader.info();
+    if u64::from(info.width) * u64::from(info.height) > MOST_BYTES as u64 / 4 {
+        return None;
+    }
     let mut buffer = vec![0; reader.output_buffer_size()?];
     let frame = reader.next_frame(&mut buffer).ok()?;
     buffer.truncate(frame.buffer_size());

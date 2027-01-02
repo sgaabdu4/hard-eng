@@ -262,6 +262,33 @@ fn write_marks_what_changed_with_a_red_box_and_only_counts_a_small_change() -> T
     Ok(())
 }
 
+/// A picture that takes more than 64 MB to read is attached as it is.
+#[test]
+fn write_shows_a_picture_too_large_to_read_as_it_is() -> Tested {
+    let root = project("request-large", "Large", &[])?;
+    git(&root, &["checkout", "-q", "main"])?;
+    let file = root.join("test/goldens/large.png");
+    std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+    std::fs::write(&file, picture(4100, 4100, [0; 4])?)?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "white"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(&root, &["checkout", "-q", "-b", "next"])?;
+    std::fs::write(&file, picture(4100, 4100, [0, 0, 2000, 2000])?)?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "A block"])?;
+
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let files = attached(&ran.err);
+    assert_eq!(files.len(), 2, "{}", ran.err);
+    assert!(
+        files.iter().all(|(file, _)| !file.contains("marked")),
+        "{files:?}"
+    );
+    Ok(())
+}
+
 /// A picture of one colour, with a block of another.
 fn painted(page: [u8; 3], block: [u8; 3], area: [u32; 4]) -> Result<Vec<u8>, Box<dyn Error>> {
     let [left, top, right, bottom] = area;
