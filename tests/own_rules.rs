@@ -2443,3 +2443,14 @@ fn journeys_that_run_in_order_on_left_data_are_a_finding_of_check() -> Fine {
     let wanted = [at("e2e/orders.spec.ts", 3, "journeys-share-data")];
     assert_own(&repo, &wanted, false)
 }
+
+#[test]
+fn a_python_unit_test_that_depends_on_another_is_no_journey() -> Fine {
+    let repo = ready("own-python-depends")?;
+    let unit = "import pytest\n\n\n@pytest.mark.dependency()\ndef test_add():\n    assert 1 + 1 == 2\n\n\n@pytest.mark.dependency(depends=[\"test_add\"])\ndef test_add_again():\n    assert 2 + 2 == 4\n";
+    put(&repo, "tests/test_calc.py", unit)?;
+    let journey = "import pytest\nfrom playwright.sync_api import Page\n\n\n@pytest.mark.dependency(depends=[\"test_sign_up\"])\ndef test_buy(page: Page):\n    page.goto(\"/buy\")\n";
+    put(&repo, "tests/test_shop.py", journey)?;
+    let wanted = [at("tests/test_shop.py", 5, "journeys-share-data")];
+    assert_own(&repo, &wanted, false)
+}

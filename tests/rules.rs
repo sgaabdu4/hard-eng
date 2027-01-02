@@ -1285,7 +1285,10 @@ fn journeys_that_run_in_order_on_data_an_earlier_one_left_are_reported() -> Resu
     }
     let python =
         "@pytest.mark.dependency(depends=[\"test_sign_up\"])\ndef test_buy(page):\n    pass\n";
-    assert_eq!(reported(rule, "tests/test_shop.py", python)?, [1]);
+    let browser = format!("from playwright.sync_api import Page\n{python}");
+    assert_eq!(reported(rule, "tests/test_shop.py", &browser)?, [2]);
+    assert_eq!(reported(rule, "e2e/test_shop.py", python)?, [1]);
+    assert_eq!(reported(rule, "tests/test_shop.py", python)?, [0u32; 0]);
     let alone = "@pytest.mark.dependency()\ndef test_sign_up(page):\n    pass\n";
     assert_eq!(reported(rule, "tests/test_shop.py", alone)?, [0u32; 0]);
     Ok(())

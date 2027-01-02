@@ -2,19 +2,23 @@ id: journeys-share-data
 language: Python
 scope: test-or-e2e
 rule:
-  kind: call
-  pattern: pytest.mark.dependency($$$)
-  has:
-    field: arguments
-    has: {kind: keyword_argument, regex: '^depends\s*='}
+  all:
+    - pattern: $MATCH
+    - kind: call
+    - pattern: pytest.mark.dependency($$$)
+    - has:
+        field: arguments
+        has: {kind: keyword_argument, regex: '^depends\s*='}
+when: {MATCH: uiTest}
 ---
 bad:
   - source: |-
+      from playwright.sync_api import Page
       @pytest.mark.dependency(depends=["test_sign_up"])
       def test_buy(page):
           pass
     path: tests/test_shop.py
-    lines: [1]
+    lines: [2]
 good:
   - source: |-
       @pytest.mark.parametrize("n", [1, 2])
@@ -27,3 +31,8 @@ near:
       def test_sign_up(page):
           pass
     path: tests/test_shop.py
+  - source: |-
+      @pytest.mark.dependency(depends=["test_add"])
+      def test_add_again():
+          pass
+    path: tests/test_calc.py
