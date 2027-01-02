@@ -46,7 +46,7 @@
       "proof": {
         "kind": "test",
         "file": "tests/screen_flow.rs",
-        "test": "each_loading_view_of_a_chain_is_judged_and_a_long_chain_is_told"
+        "test": "a_page_that_asks_for_its_data_more_than_three_times_in_a_line_is_told"
       }
     }
   ]
