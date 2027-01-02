@@ -1230,7 +1230,17 @@ mod tests {
         let path = store.stats(root).with_extension("pin");
         let mut index = Index::load(&path).ok_or("missing pin index")?;
         let stat = Stat::read(&file).map_err(|e| e.0)?;
-        index.written = stat.ctime.0.max(stat.mtime.0) + 1;
+        let changed = stat.ctime.0.max(stat.mtime.0);
+        // A reading dated ahead of the clock counts as none, so the clock must pass the last date tried below.
+        let now = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+        };
+        while now()? < u64::try_from(changed + 2)? {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        index.written = changed + 1;
         index.save(&path);
         assert_eq!(digest()?, initial);
         assert_eq!(calls.get(), 2, "recent pin reused");

@@ -3192,12 +3192,14 @@ fn a_damaged_stat_file_never_hides_an_edit() -> Fine {
     assert!(passed(&repo)?.contains("miss, stored"));
     assert!(passed(&repo)?.contains("result store: hit"));
     // The readings of the tools lie beside it, by the name of their folder and `.pin`.
-    let file = fs::read_dir(repo.xdg.join("hard-eng/install-stat"))?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .find(|path| path.extension().is_none())
-        .ok_or("stat cache")?;
+    let kept = repo.xdg.join("hard-eng/install-stat");
+    for entry in fs::read_dir(&kept)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|kind| kind == "pin") {
+            fs::remove_file(path)?;
+        }
+    }
+    let file = ws::single_entry(&kept)?.ok_or("stat cache")?;
     fs::write(&file, "damaged")?;
     assert!(passed(&repo)?.contains("result store: hit"));
     assert!(fs::metadata(&file)?.len() > 64);
