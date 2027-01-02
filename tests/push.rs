@@ -1382,6 +1382,16 @@ fn check_stops_before_its_run_when_the_push_would_refuse_the_stack() -> Fine {
     let out = check()?;
     has(&out, false, &["stands on lower in a stack", words]);
     assert!(!said(&out).contains("Records:"), "{}", said(&out));
+    // Another clone pushed to the branch below: the local one here is behind origin, and no push brings it.
+    run(&["rebase", "-q", "--onto", "lower", "upper~1"])?;
+    run(&["switch", "-q", "lower"])?;
+    project.commit("docs/lower.md", "# Lower\n\nFrom another clone.\n")?;
+    run(&["push", "-q", "origin", "lower"])?;
+    run(&["reset", "-q", "--hard", "HEAD~1"])?;
+    run(&["switch", "-q", "upper"])?;
+    let out = check()?;
+    has(&out, false, &["stands on lower in a stack", words]);
+    has(&project.push("upper")?, false, &[words]);
     // A branch below that was never pushed and has moved on: a fetch of it fails, so the step is a rebase here.
     run(&["switch", "-q", "-c", "fresh", "origin/main"])?;
     project.commit("docs/fresh.md", "# Fresh\n")?;

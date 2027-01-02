@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A branch in a stack is pushed and opened as a request only while it holds the newest commit of the branch below, and each refusal names the step.",
-  "scope": "The push reads the setting that gh pr create reads (branch.<name>.gh-merge-base) for the branch below; the guard of gh pr create and glab mr create asks for that setting when a request goes into a branch that this one is built on. Promotions, fixes for a release branch and pushes to other remotes are no stacks. The push does not fetch, so it judges what the last fetch or this push brings. Assumed: the branch below lives on origin. Assumed: check asks the same before its run, on the machine of the writer and not at a turn end, and goes on when the branch holds the local branch below, which one push can bring too.",
+  "scope": "The push reads the setting that gh pr create reads (branch.<name>.gh-merge-base) for the branch below; the guard of gh pr create and glab mr create asks for that setting when a request goes into a branch that this one is built on. Promotions, fixes for a release branch and pushes to other remotes are no stacks. The push does not fetch, so it judges what the last fetch or this push brings. Assumed: the branch below lives on origin. Assumed: check asks the same before its run, on the machine of the writer and not at a turn end, and goes on when the branch holds the local branch below and it has commits that origin's lacks, which one push can bring too. Assumed: a local branch below that origin already holds is not brought by the push.",
   "undo": "Revert the commit.",
   "criteria": [
     {

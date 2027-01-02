@@ -25,6 +25,16 @@ fn holds(root: &Path, commit: &str, older: &str) -> Result<bool, CheckError> {
     stack_base::holds(root, commit, older).map_err(CheckError)
 }
 
+/// The local branch below, when it holds commits that origin's lacks, as the last fetch has it. Only such a one is
+/// brought by a push: a local branch that is only behind is not.
+fn own_ahead(root: &Path, below: &str) -> Option<String> {
+    let own = git::resolve(root, &format!("refs/heads/{below}")).ok()?;
+    match git::resolve(root, &format!("refs/remotes/origin/{below}")) {
+        Ok(tip) if holds(root, &tip, &own).unwrap_or(false) => None,
+        _ => Some(own),
+    }
+}
+
 /// Why a push of the checked-out branch would be refused for the branch below it in a stack, asked before a check runs.
 /// A clone with no such setting starts no Git for it. Anything that cannot be read is left to the run and the push.
 pub(crate) fn refused_here(root: &Path) -> Option<String> {
@@ -41,7 +51,7 @@ pub(crate) fn refused_here(root: &Path) -> Option<String> {
     }
     let commit = git::resolve(&full, "HEAD").ok()?;
     // The same push can bring the branch below of this clone too, as after a rebase of the whole stack.
-    let own = git::resolve(&full, &format!("refs/heads/{below}")).ok();
+    let own = own_ahead(&full, &below);
     let own = own.filter(|own| holds(&full, &commit, own).is_ok_and(|held| held));
     let default = git::origin_default(&full).ok()?;
     let work = match &default {
@@ -169,7 +179,7 @@ impl Push<'_> {
         if holds(&self.full, commit, &tip)? {
             return Ok(None);
         }
-        let own = git::resolve(&self.full, &format!("refs/heads/{below}")).ok();
+        let own = own_ahead(&self.full, &below);
         if let Some(own) = own.filter(|own| *own != tip)
             && holds(&self.full, commit, &own)?
         {
