@@ -1127,6 +1127,41 @@ fn a_skip_needs_an_environment_that_a_workflow_sets_and_a_quiet_return_is_a_swit
 }
 
 #[test]
+fn a_value_that_a_later_level_empties_allows_no_skip() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-emptied-skip")?;
+    let folder = repo.root.join("packages/shared/src");
+    let workflow = "on: push\nenv:\n  JOB_EMPTY: \"1\"\n  STEP_EMPTY: \"1\"\n  STEP_NULL: \"1\"\n  KEPT: \"1\"\n  BACK: \"1\"\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    env:\n      JOB_EMPTY: \"\"\n      BACK: \"\"\n    steps:\n      - run: bunx playwright test\n        env:\n          STEP_EMPTY: \"\"\n          STEP_NULL:\n          BACK: \"1\"\n";
+    fs::create_dir_all(repo.root.join(".github/workflows"))?;
+    fs::write(repo.root.join(".github/workflows/e2e.yml"), workflow)?;
+    let mut forms = vec![
+        "import { expect, test } from \"@playwright/test\";".to_owned(),
+        "test(\"pays\", async () => {".to_owned(),
+    ];
+    for name in ["JOB_EMPTY", "STEP_EMPTY", "STEP_NULL", "KEPT", "BACK"] {
+        forms.push(format!(
+            "  test.skip(!process.env.{name}, \"needs the local fake that {name} starts\");"
+        ));
+    }
+    forms.push("  expect(1).toBe(1);\n});".to_owned());
+    fs::write(folder.join("emptied.spec.ts"), forms.join("\n") + "\n")?;
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr) + &text(&out.stdout);
+    let found: Vec<&str> = errors
+        .lines()
+        .filter(|line| line.contains("(switch-offs-added)"))
+        .filter_map(|line| line.split_once(" switch-off: "))
+        .filter_map(|(place, _)| place.strip_prefix("packages/shared/src/"))
+        .collect();
+    let wanted = [
+        "emptied.spec.ts:3",
+        "emptied.spec.ts:4",
+        "emptied.spec.ts:5",
+    ];
+    assert_eq!(found, wanted, "{errors}");
+    Ok(())
+}
+
+#[test]
 fn only_a_call_on_a_test_function_switches_a_test_off() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-product-words")?;
     let folder = repo.root.join("packages/shared/src");
