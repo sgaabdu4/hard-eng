@@ -25,6 +25,17 @@ flowchart LR
 | :---: | :---: | :---: | :---: |
 | kinds of checks, from leaked passwords to slow database calls | times it stopped good work, in 36 trial runs of correct work | to check a small edit in a real web app, each time the agent stops | words are all that an agent must read at its start |
 
+### It does not ask agents to behave. It makes them.
+
+| When an agent… | Hard Eng… |
+| --- | --- |
+| writes a test that proves nothing | runs the test of a fix on the old code, where it must fail |
+| tries to go around a check | refuses the command, and GitHub checks again on its own |
+| makes the same mistake again | asks for the cause, and the fix becomes a check |
+| gets the same review point again | asks for another design; after 4 rounds it reads only a smaller branch |
+| waits for slow checks | reuses what passed, and runs only what the change reaches |
+| changes Hard Eng itself | must pass a test that fails on the last public version |
+
 [Why](#why) · [Example](#example) · [Checks](#checks) · [Stacks and tools](#stacks-and-tools) · [How a change travels](#how-a-change-travels) · [Hard problems](#hard-problems) · [Architecture](#architecture) · [Learning](#learning) · [Start](#start) · [Limits](#limits)
 
 ---
@@ -34,8 +45,6 @@ flowchart LR
 I wanted agents that write, test and merge code on their own, without me in the middle.
 
 That needs a middle that is strict: on security, on speed, on database calls, on tests. I may look at the plan and at the review. I do not have to.
-
-Think of a garden. Agents make it grow. Hard Eng is the fence, and it keeps pulled weeds from coming back.
 
 ## Example
 
@@ -179,8 +188,6 @@ A release, a deletion and a change of live data still wait for a person's yes: t
 | A strict check is slow | only what the change reaches, and nothing twice that has passed | about 2 seconds at the end of a turn |
 | A Git command throws away unsaved work | before it runs, the changed and untracked files are copied to Hard Eng's data folder, up to 2,000 files and 100 MB, kept 14 days | the command runs, and in Claude Code and Codex one line says where the copy is |
 | An agent goes around the check | a guard reads each shell command, also inside `sh -c`, `eval`, `python -c` and `node -e`, and `decide` takes only proofs from GitHub's own run | `--no-verify`, a new hooks path, a new `gh` alias, a merge through `gh pr merge` or `gh api` are refused |
-| A repair comes with a test that would pass anyway | the test that the plan names as the proof of a fix runs on the old code, where its own check must fail, and on the new code, where it must pass | push and merge wait for that proof |
-| A reviewer finds new faults each round | a second agent reads the change; a fault that comes back asks for another design, not a patch | after 4 rounds with a must-fix point, only a smaller branch is read again, and the agent is told to take the failing part out |
 | A green test that tests nothing | mutation testing: `.he/hard-eng faults` plants small faults in TypeScript and JavaScript and runs the tests | each planted fault that no test finds is named by file and line |
 | Old code has thousands of findings | they are counted once, and only new ones stop a change | the count goes down with each ordinary request |
 
