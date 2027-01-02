@@ -1995,9 +1995,8 @@ fn install_in_a_repository_leaves_out_a_file_below_a_linked_folder_and_passes() 
     ] {
         for to_file in [false, true] {
             let root = scratch::scratch("install-linked-repository")?;
-            let git = Command::new("git")
+            let git = hard_eng::work::tool_command(Path::new("git"), &root)
                 .args(["init", "--quiet"])
-                .current_dir(&root)
                 .status()?;
             assert!(git.success());
             support::write(&root, "shared/keep.md", "kept\n")?;
