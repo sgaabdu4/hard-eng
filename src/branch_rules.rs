@@ -106,6 +106,7 @@ impl Actor {
 #[derive(Deserialize)]
 struct Ruleset {
     enforcement: String,
+    source_type: Option<String>,
     bypass_actors: Option<Vec<Actor>>,
     current_user_can_bypass: Option<String>,
 }
@@ -165,7 +166,7 @@ struct Held {
     /// A remark that nobody resolved holds the merge.
     remarks: bool,
     /// The rulesets that ask for an approving review.
-    review_sets: Vec<u64>,
+    review_sets: Vec<(u64, &'static str)>,
     /// Each required check with the one source that may set it, when one is named.
     checks: Vec<(String, Option<i64>)>,
 }
@@ -244,7 +245,12 @@ impl Branch {
                     self.held.remarks |= asked["required_review_thread_resolution"] == true;
                     self.held.pull_request = true;
                     if asked["required_approving_review_count"].as_u64() > Some(0) {
-                        self.held.review_sets.push(id);
+                        // An organisation holds its rulesets in its own settings.
+                        let holder = match set.source_type.as_deref() {
+                            Some("Organization") => "organisation",
+                            _ => "repository",
+                        };
+                        self.held.review_sets.push((id, holder));
                     }
                 }
                 "non_fast_forward" => self.held.no_force = true,
@@ -616,9 +622,9 @@ fn repair(repo: &str, name: &str, branch: &Branch, wanted: &[&str], missing: &Mi
             .collect()
     };
     if missing.review {
-        for id in &branch.held.review_sets {
+        for (id, holder) in &branch.held.review_sets {
             by_hand.push(format!(
-                "in the settings of the repository, open ruleset {id} and set its required approvals to 0; keep its required checks"
+                "in the settings of the {holder}, open ruleset {id} and set its required approvals to 0; keep its required checks"
             ));
         }
         if branch.classic_asks_review() {

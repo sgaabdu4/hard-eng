@@ -682,6 +682,14 @@ fn a_review_that_only_the_author_could_give_is_a_fault_and_the_repair_keeps_the_
         "review-nobody-can-give: main: ",
         "repair: in the settings of the repository, open ruleset 1 and set its required approvals to 0",
     ]);
+    at.set(|world| {
+        let mut held = ruleset();
+        held["source_type"] = json!("Organization");
+        world.rulesets.insert(1, held);
+    })?;
+    at.ask(&[])?.fails(&[
+        "repair: in the settings of the organisation, open ruleset 1 and set its required approvals to 0",
+    ]);
     Ok(())
 }
 
