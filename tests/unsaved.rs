@@ -421,6 +421,8 @@ fn keys_and_data_that_git_does_not_ignore_are_kept_apart_for_a_day_and_named() -
     fs::set_permissions(&all, fs::Permissions::from_mode(0o755))?;
     fs::write(root.join(".env"), "KEY=1\n")?;
     fs::write(root.join(".env.example"), "KEY=\n")?;
+    // Code that reads the settings holds no value.
+    fs::write(root.join(".env.ts"), "KEY\n")?;
     fs::write(root.join("a"), "tracked and changed\n")?;
     let reply = said(&root, &data, &claude(&root, "git clean -fd"))?.ok_or("silent")?;
     let line = reply["hookSpecificOutput"]["additionalContext"]
@@ -428,15 +430,23 @@ fn keys_and_data_that_git_does_not_ignore_are_kept_apart_for_a_day_and_named() -
         .ok_or("no line")?;
     let folder = kept(Some(reply.clone()))?.ok_or("no folder")?;
     let secret = PathBuf::from(format!("{}-secret", shown(&folder)));
+    let apart = shown(&secret);
     let end = format!(
-        " Not ignored by Git, kept 1 day in {}: .env. Add them to .gitignore.",
-        shown(&secret)
+        " Not ignored by Git, kept 1 day in {apart} (cp -RP {apart}/. {} takes them back): .env. Add them to .gitignore.",
+        shown(&root)
     );
     assert!(line.ends_with(&end), "{line}");
+    assert!(
+        line.starts_with("Before this command, 3 unsaved files were copied to "),
+        "{line}"
+    );
     let (mut plain, mut apart) = (Vec::new(), Vec::new());
     files(&folder, Path::new(""), &mut plain)?;
     files(&secret, Path::new(""), &mut apart)?;
-    assert_eq!(plain, [".env.example=KEY=", "a=tracked and changed"]);
+    assert_eq!(
+        plain,
+        [".env.example=KEY=", ".env.ts=KEY", "a=tracked and changed"]
+    );
     assert_eq!(apart, [".env=KEY=1"]);
     assert_eq!(fs::metadata(&all)?.permissions().mode() & 0o777, 0o700);
     Ok(())
@@ -460,5 +470,42 @@ fn a_link_in_place_of_the_folder_of_copies_gets_no_copy() -> Tested {
         "{line}"
     );
     assert_eq!(fs::read_dir(&elsewhere)?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_keys_alone_names_its_own_folder_and_a_data_folder_open_to_all_gets_none() -> Tested {
+    let top = fs::canonicalize(scratch::scratch("keys-alone")?)?;
+    let (root, data) = (top.join("project"), top.join("data"));
+    project(&root)?;
+    fs::write(root.join("id_rsa"), "private\n")?;
+    let reply = said(&root, &data, &claude(&root, "git clean -fd"))?.ok_or("silent")?;
+    let line = reply["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .ok_or("no line")?
+        .to_owned();
+    let folder = kept(Some(reply))?.ok_or("no folder")?;
+    assert!(shown(&folder).ends_with("-secret"), "{line}");
+    assert!(
+        line.starts_with("Before this command, 1 unsaved file was copied to "),
+        "{line}"
+    );
+    assert!(
+        line.ends_with(" Not ignored by Git, kept 1 day: id_rsa. Add them to .gitignore."),
+        "{line}"
+    );
+    let mut found = Vec::new();
+    files(&folder, Path::new(""), &mut found)?;
+    assert_eq!(found, ["id_rsa=private"]);
+    let own = data.join("hard-eng");
+    fs::set_permissions(&own, fs::Permissions::from_mode(0o777))?;
+    let reply = said(&root, &data, &claude(&root, "git clean -fd"))?.ok_or("silent")?;
+    let line = reply["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .ok_or("no line")?;
+    assert!(
+        line.starts_with("The unsaved files were not copied: others may write "),
+        "{line}"
+    );
     Ok(())
 }

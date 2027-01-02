@@ -45,9 +45,13 @@ fn is_secret(path: &Path) -> bool {
     let name = name.as_encoded_bytes().to_ascii_lowercase();
     let end = path.extension().unwrap_or_default();
     let end = end.as_encoded_bytes().to_ascii_lowercase();
-    let templates = [b".example".as_slice(), b".sample", b".template", b".dist"];
-    let is_env = (name == b".env" || name.starts_with(b".env.") || name.ends_with(b".env"))
-        && !templates.iter().any(|one| name.ends_with(one));
+    // Samples, a sealed `.env.vault`, and code that reads the settings hold no value.
+    let no_value = [
+        "example", "sample", "template", "dist", "vault", "schema", "ts", "tsx", "js", "jsx",
+        "mjs", "cjs", "py", "rb", "go", "rs", "dart", "swift", "kt",
+    ];
+    let is_env = (name.starts_with(b".env.") || name.ends_with(b".env"))
+        && !no_value.iter().any(|one| end == one.as_bytes());
     let names = [
         b".envrc".as_slice(),
         b".netrc",
@@ -205,31 +209,32 @@ fn copy(top: &Path, left: &mut Left) -> Option<String> {
     let all_secret = plain == 0;
     let at = if all_secret { &secret_folder } else { &folder };
     let (at, to) = (git::shell_word(at), git::shell_word(top));
-    let were = if kept == 1 { "file was" } else { "files were" };
+    let told = if all_secret { kept } else { plain };
+    let were = if told == 1 { "file was" } else { "files were" };
     let mut line = format!(
-        "Before this command, {kept} unsaved {were} copied to {at}. To take one back: cp -P {at}/<path> {to}/<path> (make its folder first when it is gone). cp -RP {at}/. {to} takes all back and writes over newer work in these files. Files that Git ignores are not kept, nor is a staged text that differs from its file."
+        "Before this command, {told} unsaved {were} copied to {at}. To take one back: cp -P {at}/<path> {to}/<path> (make its folder first when it is gone). cp -RP {at}/. {to} takes all back and writes over newer work in these files. Files that Git ignores are not kept, nor is a staged text that differs from its file."
     );
     if !missed.is_empty() {
         line += &format!(" Not kept: {names}.");
     }
     if !secrets.is_empty() {
-        let mut named: Vec<String> = secrets
+        let first: Vec<String> = secrets
             .iter()
             .take(3)
             .map(|file| git::shown(file))
             .collect();
+        let mut named = first.join(", ");
         if secrets.len() > 3 {
-            named.push(format!("{} more", secrets.len() - 3));
+            named += &format!(" and {} more", secrets.len() - 3);
         }
         let place = if all_secret {
             String::new()
         } else {
-            format!(" in {}", git::shell_word(&secret_folder))
+            let apart = git::shell_word(&secret_folder);
+            format!(" in {apart} (cp -RP {apart}/. {to} takes them back)")
         };
-        line += &format!(
-            " Not ignored by Git, kept 1 day{place}: {}. Add them to .gitignore.",
-            named.join(", ")
-        );
+        line +=
+            &format!(" Not ignored by Git, kept 1 day{place}: {named}. Add them to .gitignore.");
     }
     Some(line)
 }
@@ -237,13 +242,20 @@ fn copy(top: &Path, left: &mut Left) -> Option<String> {
 /// The folder of all copies: made closed to others, or closed again. A link or a folder of
 /// another account holds no copy.
 fn own_folder(folder: &Path) -> io::Result<()> {
+    let account = nix::unistd::geteuid().as_raw();
+    // In a folder that others may write, they could put a link in its place after this look.
+    if let Some(data) = folder.parent()
+        && let Ok(found) = fs::symlink_metadata(data)
+        && (found.uid() != account || found.mode() & 0o002 != 0)
+    {
+        let data = git::shown(data);
+        return Err(io::Error::other(format!("others may write {data}")));
+    }
     match fs::symlink_metadata(folder) {
-        Ok(found) if !found.is_dir() || found.uid() != nix::unistd::geteuid().as_raw() => {
-            Err(io::Error::other(format!(
-                "{} is not a folder of this account",
-                git::shown(folder)
-            )))
-        }
+        Ok(found) if !found.is_dir() || found.uid() != account => Err(io::Error::other(format!(
+            "{} is not a folder of this account",
+            git::shown(folder)
+        ))),
         Ok(found) if found.mode() & 0o077 != 0 => {
             fs::set_permissions(folder, fs::Permissions::from_mode(0o700))
         }
