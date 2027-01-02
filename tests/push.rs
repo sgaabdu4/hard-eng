@@ -1471,6 +1471,38 @@ fn a_branch_below_rebased_onto_a_newer_default_branch_still_holds_this_one() -> 
     Ok(())
 }
 
+/// A branch that was not rebased after the branch below landed by a squash hears the rebase before the unset, so the old
+/// commits of the branch below do not go along.
+#[test]
+fn a_branch_that_still_holds_a_landed_branch_below_is_told_to_rebase_first() -> Fine {
+    let mut project = plain("push-stack-squashed")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let run = |args: &[&str]| -> Result<String, Box<dyn Error>> { git(&project.root, args) };
+    run(&["switch", "-q", "-c", "lower"])?;
+    project.commit("docs/lower.md", "# Lower\n")?;
+    let first = project.head()?;
+    run(&["push", "-q", "origin", "lower"])?;
+    run(&["switch", "-q", "-c", "upper"])?;
+    project.commit("docs/upper.md", "# Upper\n")?;
+    run(&["config", "branch.upper.gh-merge-base", "lower"])?;
+    run(&["switch", "-q", "lower"])?;
+    project.commit("docs/lower.md", "# Lower\n\nMore.\n")?;
+    run(&["push", "-q", "origin", "lower"])?;
+    run(&["switch", "-q", "-C", "main", "origin/main"])?;
+    run(&["merge", "-q", "--squash", "origin/lower"])?;
+    run(&["commit", "-q", "-m", "the squash of lower"])?;
+    run(&["push", "-q", "origin", "main"])?;
+    run(&["switch", "-q", "upper"])?;
+    let rebase = format!("run `git rebase --onto origin/main {first}`");
+    let unset = "then `git config --unset branch.upper.gh-merge-base`";
+    has(&project.push("upper")?, false, &[&rebase, unset]);
+    run(&["rebase", "-q", "--onto", "origin/main", &first])?;
+    run(&["config", "--unset", "branch.upper.gh-merge-base"])?;
+    has(&project.push("upper")?, true, &["upper: pass"]);
+    Ok(())
+}
+
 /// The command that a refused push names for unfinished work.
 fn save_command(out: &Output) -> Option<String> {
     let said = said(out);

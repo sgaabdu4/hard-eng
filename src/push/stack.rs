@@ -193,9 +193,16 @@ impl Push<'_> {
         // the base branch, and the setting is old. One rebased onto a newer base branch has not landed.
         // A merge that cannot be made here, as in a clone without all objects, counts as no landing: the rebase step stays.
         if stack_base::has_landed(&self.full, &tip, landed).unwrap_or(false) {
+            let of_work = self.work.as_ref().filter(|work| work.tip.is_some());
+            let base = of_work.map(|work| work.named.as_str());
+            let base = base.or(default.as_deref()).unwrap_or_default();
+            // A branch that was not rebased after the squash still holds commits of the branch below.
+            let steps =
+                stack_base::landed_steps(&self.full, commit, &tip, base, landed, Some(&setting))
+                    .map_err(CheckError)?;
             return Ok(Some(format!(
-                "{said}, and the base branch holds every change of {shown}, as after {below} landed. Next step: run `git config --unset {}`, {AGAIN}",
-                word(&setting)
+                "{said}, and the base branch holds every change of {shown}, as after {below} landed. Next step: {}, {AGAIN}",
+                steps.unwrap_or_default()
             )));
         }
         Ok(Some(format!(
