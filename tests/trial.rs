@@ -1052,18 +1052,22 @@ fn a_ci_job_that_the_host_did_not_run_is_refused_by_decide() -> Tested {
     Ok(())
 }
 
-/// The first line that a diff changed: an added line where the hunk adds one, else the first line it takes out.
+/// The first line that a diff added, or where it adds none, the first line it takes out.
 fn changed_line(diff: &str) -> Result<u32, Box<dyn Error>> {
-    let hunk = diff
-        .lines()
-        .find_map(|line| line.strip_prefix("@@ -"))
-        .ok_or("no hunk")?;
-    let (old, new) = hunk.split_once(" +").ok_or("no new side")?;
     let side = |text: &str| -> (u32, u32) {
         let text = text.split(' ').next().unwrap_or_default();
         let (at, count) = text.split_once(',').unwrap_or((text, "1"));
         (at.parse().unwrap_or(0), count.parse().unwrap_or(0))
     };
-    let ((old_at, _), (new_at, added)) = (side(old), side(new));
-    Ok(if added > 0 { new_at } else { old_at })
+    let hunks: Vec<_> = diff
+        .lines()
+        .filter_map(|line| line.strip_prefix("@@ -")?.split_once(" +"))
+        .map(|(old, new)| (side(old), side(new)))
+        .collect();
+    let added = hunks
+        .iter()
+        .find(|(_, (_, count))| *count > 0)
+        .map(|(_, (at, _))| *at);
+    let taken = hunks.first().map(|((at, _), _)| *at);
+    added.or(taken).ok_or_else(|| "no hunk".into())
 }
