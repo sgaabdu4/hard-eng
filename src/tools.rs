@@ -790,7 +790,7 @@ fn hash_files(files: &[(String, PathBuf)]) -> Result<String, ToolsError> {
 /// What proves the files of an installed tool.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Proof {
-    /// Every byte is read. Install and push ask for this.
+    /// Every byte is read. The secret scan of a push asks for this.
     Content,
     /// The last reading counts while the size, the times and the inode of each file are the same. The turn end asks for
     /// this.
@@ -829,7 +829,7 @@ impl Proof {
             platform,
             data,
             store.as_ref(),
-            self == Proof::Local,
+            is_kept && self == Proof::Local,
         )
     }
 }
