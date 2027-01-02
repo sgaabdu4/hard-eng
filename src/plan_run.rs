@@ -49,6 +49,29 @@ pub(crate) fn run_and_name_copies(
     config: &Config,
     bun: impl FnOnce() -> Result<Tool, String>,
 ) -> Result<(Summary, Copied), CheckError> {
+    with_verifying(config, false, |verifying| match config.moment {
+        Moment::Plan => Ok((verifying.plan()?, Copied::default())),
+        Moment::Verify => verifying.run(bun),
+    })
+}
+
+/// The faults of the file that no run finds or takes away. `alone`: as the base and the head give them on each
+/// machine, with no landed row of another branch and no commit that only this clone knows.
+pub(crate) fn form_faults(config: &Config, alone: bool) -> Result<Vec<String>, CheckError> {
+    with_verifying(config, alone, |verifying| {
+        let head = git::resolve(verifying.root, "HEAD")?;
+        let reading = criteria::judge(verifying.text, Moment::Verify, &verifying.trees.facts());
+        let mut faults = verifying.faults(&reading);
+        faults.extend(verifying.judge(&reading, &head)?.faults);
+        Ok(faults)
+    })
+}
+
+fn with_verifying<T>(
+    config: &Config,
+    alone: bool,
+    then: impl FnOnce(Verifying<'_>) -> Result<T, CheckError>,
+) -> Result<T, CheckError> {
     let root = config.root.canonicalize().map_err(crate::work::io)?;
     let disk = config.disk.canonicalize().map_err(crate::work::io)?;
     let base = git::compared(&root, &config.base)?.from;
@@ -77,17 +100,20 @@ pub(crate) fn run_and_name_copies(
         rules,
     };
     let mut landings = vec![trees.landing(&root, &base, &config.file)?];
-    for commit in landed_elsewhere(&root, &base, &git::resolve(&root, "HEAD")?)? {
-        landings.push(trees.landing(&root, &commit, &config.file)?);
+    let mut named = Named::default();
+    if !alone {
+        for commit in landed_elsewhere(&root, &base, &git::resolve(&root, "HEAD")?)? {
+            landings.push(trees.landing(&root, &commit, &config.file)?);
+        }
+        let asked = git::resolve(&root, &config.base)?;
+        named = named_commits::read(
+            &root,
+            &asked,
+            &git::resolve(&root, "HEAD")?,
+            &config.file,
+            &text,
+        );
     }
-    let asked = git::resolve(&root, &config.base)?;
-    let named = named_commits::read(
-        &root,
-        &asked,
-        &git::resolve(&root, "HEAD")?,
-        &config.file,
-        &text,
-    );
     for landing in &landings {
         trees.add_gone(landing.rows.values().flat_map(|row| &row.fixes));
     }
@@ -103,10 +129,7 @@ pub(crate) fn run_and_name_copies(
         leaves_service: config.leaves_service,
         starts_no_test: config.starts_no_test,
     };
-    match config.moment {
-        Moment::Plan => Ok((verifying.plan()?, Copied::default())),
-        Moment::Verify => verifying.run(bun),
-    }
+    then(verifying)
 }
 
 /// The compile of the rules takes most of the time of a run, and only a row of the kind rule asks for them.

@@ -567,7 +567,8 @@ fn the_local_check_and_verify_tell_of_a_missing_plan_and_of_a_landed_plan_whose_
 }
 
 #[test]
-fn a_changed_criteria_file_without_a_stored_proof_is_named_and_stops_no_push() -> Fine {
+fn a_changed_criteria_file_without_a_stored_proof_is_named_and_only_a_broken_one_stops_the_push()
+-> Fine {
     let (mut project, _) = workspace("push-proof")?;
     let money = "packages/shared/src/money.ts";
     let wrong = "\nexport function negateCents(value: Cents): Cents {\n  return value;\n}\n";

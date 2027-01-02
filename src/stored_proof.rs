@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 pub(crate) const NO_RUN: &str = "a regression row needs a run";
+const NAME_THE_TEST: &str =
+    "name the test that proves the row now in that file, or bring the test back.";
 const STOPPED: &str = "hard-eng plan: stopped, so nothing is verified.";
 
 pub(crate) enum Fault {
@@ -264,7 +266,7 @@ pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckEr
     let gone = plans_with_a_gone_test(root, &start, &head, &changed)?;
     let line = |(file, why): (String, String)| {
         format!(
-            "proof-failed: the criteria file {file} does not hold: {why}. Next step: name the test that proves the row now in that file, or bring the test back."
+            "proof-failed: the criteria file {file} does not hold: {why}. Next step: {NAME_THE_TEST}"
         )
     };
     Ok(gone.into_iter().map(line).collect())
@@ -447,13 +449,55 @@ fn plans_with_a_gone_test(
     Ok(found)
 }
 
+/// A fault of the file that no run could take away and that each machine finds for a request against `start`.
+/// One that only a landed row of another branch or a commit of this clone brings is none.
+fn sure_faults(root: &Path, start: &str, file: &str) -> Vec<String> {
+    let config = plan_run::Config {
+        root: root.to_path_buf(),
+        disk: root.to_path_buf(),
+        base: start.to_owned(),
+        file: file.to_owned(),
+        moment: Moment::Verify,
+        leaves_service: true,
+        starts_no_test: true,
+    };
+    // A judgement that stops is no fault of the file.
+    let mut alone = plan_run::form_faults(&config, true).unwrap_or_default();
+    if !alone.is_empty() {
+        let known = plan_run::form_faults(&config, false).unwrap_or_default();
+        alone.retain(|fault| known.contains(fault));
+    }
+    alone
+}
+
+/// Whether a request against `fork` judges this file too.
+fn is_judged_from(root: &Path, fork: &str, head: &str, file: &str) -> bool {
+    let name = git::name_of(file).unwrap_or_default();
+    let at = |rev| git::file_at(root, rev, &name).ok().flatten();
+    at(head).is_some_and(|now| !at(fork).is_some_and(|before| says_the_same(&before, &now)))
+}
+
+/// Whether each test of a regression row is one that `decide` runs with no stored run.
+fn needs_no_stored_run(root: &Path, head: &str, file: &str) -> bool {
+    let name = git::name_of(file).unwrap_or_default();
+    let body = git::file_at(root, head, &name).ok().flatten();
+    let rows = plan_run::rows_of(&String::from_utf8(body.unwrap_or_default()).unwrap_or_default());
+    let mut tests = rows
+        .iter()
+        .filter(|row| row["proof"]["kind"] == "regression")
+        .filter_map(|row| row["proof"]["file"].as_str());
+    tests.all(|test| test.ends_with(".py") || test.ends_with(".dart"))
+}
+
 /// What the push hook tells of the changed criteria files that a merge would refuse, and whether one of them has a
 /// fault that no run could take away, which stops the push. `bases` are the commits that a pull request can be compared
-/// with: the first one judges. No test and no checkout starts here, so nothing is told while the files on the disk are
+/// with: the first one judges. A request can also go to the `default` branch, so a fault stops the push only when it
+/// holds against that one too. No test and no checkout starts here, so nothing is told while the files on the disk are
 /// not the ones of `head`.
 pub(crate) fn owed_at_push(
     root: &Path,
     bases: &[String],
+    default: Option<&str>,
     head: &str,
 ) -> Result<(Vec<String>, bool), CheckError> {
     let Some(base) = bases.first() else {
@@ -468,6 +512,8 @@ pub(crate) fn owed_at_push(
     }
     let mut lines = Vec::new();
     let mut refused = false;
+    // Asked only once a fault would stop the push.
+    let fork = || default.and_then(|tip| git::merge_base(root, tip, head).ok());
     for (file, fault) in judge_in(
         root,
         Some(root),
@@ -479,7 +525,18 @@ pub(crate) fn owed_at_push(
         let next = format!("Next step: run `{}`.", words(base, &file));
         let (is_broken, line) = match fault {
             None => continue,
-            Some(Fault::TestGone(why)) => (true, format!("{file} does not hold: {why}. {next}")),
+            Some(Fault::TestGone(why)) => {
+                let is_broken = match fork() {
+                    Some(fork) if fork != start => {
+                        let changed = regression_run::changed(root, &fork, head)?;
+                        plans_with_a_gone_test(root, &fork, head, &changed)?
+                            .contains(&(file.clone(), why.clone()))
+                    }
+                    fork => fork.is_some(),
+                };
+                let line = format!("{file} does not hold: {why}. Next step: {NAME_THE_TEST}");
+                (is_broken, line)
+            }
             Some(Fault::Service(service::Owed { what, step })) => {
                 let step = match step {
                     service::Step::Run(words) => format!("run `{words}`."),
@@ -490,15 +547,36 @@ pub(crate) fn owed_at_push(
                     format!("{file} does not hold: {what}. Next step: {step}"),
                 )
             }
-            Some(Fault::NotRun) => (
-                false,
-                format!(
-                    "no stored run proves the regression rows of {file}. A merge needs it. {next}"
-                ),
-            ),
+            Some(Fault::NotRun) => {
+                let who = if needs_no_stored_run(root, head, &file) {
+                    "The push runs no test; hard-eng decide and CI run these."
+                } else {
+                    "A merge needs it."
+                };
+                let line =
+                    format!("no stored run proves the regression rows of {file}. {who} {next}");
+                (false, line)
+            }
             Some(Fault::Fails(why)) => {
+                let mut sure = sure_faults(root, &start, &file);
+                if !sure.is_empty() {
+                    match fork() {
+                        Some(fork) if fork != start => {
+                            if is_judged_from(root, &fork, head, &file) {
+                                let there = sure_faults(root, &fork, &file);
+                                sure.retain(|fault| there.contains(fault));
+                            } else {
+                                sure.clear();
+                            }
+                        }
+                        Some(_) => {}
+                        None => sure.clear(),
+                    }
+                }
+                let is_broken = !sure.is_empty();
+                let why = sure.into_iter().next().unwrap_or(why);
                 let why = why.split(". Next step: ").next().unwrap_or_default();
-                (true, format!("{file} does not hold: {why}. {next}"))
+                (is_broken, format!("{file} does not hold: {why}. {next}"))
             }
         };
         refused |= is_broken;

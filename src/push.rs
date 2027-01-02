@@ -528,7 +528,12 @@ impl Push<'_> {
             Ok(None) => {}
             Err(error) => told.lines.push(format!("no plan is looked for: {error}")),
         }
-        let owed = bases.and_then(|bases| stored_proof::owed_at_push(&self.full, &bases, &commit));
+        let default = match &self.default {
+            Default::Tip(tip) => Some(tip.as_str()),
+            _ => None,
+        };
+        let owed = bases
+            .and_then(|bases| stored_proof::owed_at_push(&self.full, &bases, default, &commit));
         match owed {
             Ok((lines, refused)) => {
                 told.lines.extend(lines);
