@@ -113,8 +113,10 @@ pub(crate) fn weigh(
         let had = before.envs.get(&found.worker);
         let is_renamed = had.is_none_or(|envs| !envs.contains(&found.env));
         before.found.iter().any(|one| {
-            (&one.worker, one.kind) == (&found.worker, found.kind)
-                && (one.env == found.env || is_renamed)
+            let is_same_place = (&one.file, &one.env) == (&found.file, &found.env);
+            one.kind == found.kind
+                && (is_same_place
+                    || one.worker == found.worker && (one.env == found.env || is_renamed))
         })
     };
     for found in now.found {

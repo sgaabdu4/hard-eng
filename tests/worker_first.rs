@@ -95,19 +95,26 @@ fn a_worker_of_one_environment_that_runs_first_stops_in_toml() -> Fine {
 }
 
 #[test]
-fn a_worker_that_ran_first_before_passes_when_its_file_is_reformatted_or_moved() -> Fine {
+fn a_worker_that_ran_first_before_passes_when_reformatted_renamed_or_moved() -> Fine {
     let mut repo = ready("worker-first-old")?;
     put(&repo, "wrangler.jsonc", &jsonc("true"))?;
     commit(&mut repo)?;
     put(
         &repo,
-        "wrangler.jsonc",
-        &jsonc("true").replace("  ", "\t").replace("shop", "other"),
+        "admin/wrangler.jsonc",
+        &jsonc("true").replace("shop", "admin"),
     )?;
-    let found = format!("wrangler.jsonc:6 {RULE}");
-    let told = "own-rules: wrangler.jsonc: `assets.run_worker_first` is true";
+    let found = format!("admin/wrangler.jsonc:6 {RULE}");
+    let told = "own-rules: admin/wrangler.jsonc: `assets.run_worker_first` is true";
     assert_said(&repo, &[&found, told], Outcome::Failure)?;
+    fs::remove_dir_all(repo.root.join("admin"))?;
     put(&repo, "wrangler.jsonc", &jsonc("true").replace("  ", "\t"))?;
+    assert_said(&repo, &[OLD], Outcome::Success)?;
+    put(
+        &repo,
+        "wrangler.jsonc",
+        &jsonc("true").replace("shop", "renamed"),
+    )?;
     assert_said(&repo, &[OLD], Outcome::Success)?;
     fs::remove_file(repo.root.join("wrangler.jsonc"))?;
     put(
