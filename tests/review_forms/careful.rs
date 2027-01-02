@@ -53,11 +53,37 @@ fn each_file_with_rights_or_a_message_is_asked_about_at_its_first_added_place() 
         "db/a.sql:1",
         "lib/refund.dart:1",
         "src/files.ts:1",
+        "src/remind.ts:2",
         "src/team.ts:2",
     ];
     assert_eq!(places_of(&text, RIGHTS), rights, "{text}");
     let sends = ["src/hello.py:2", "src/remind.ts:2", "vercel.json:4"];
     assert_eq!(places_of(&text, SENDS), sends, "{text}");
+    Ok(())
+}
+
+#[test]
+fn personal_data_is_asked_about() -> Tested {
+    let lab = Lab::new("careful-personal", &[])?;
+    for (path, text) in [
+        (
+            "src/patients.py",
+            "row = Row(phone=p, address=a, birthday=b, diagnosis=d)\n",
+        ),
+        ("src/person.py", "row = Row(date_of_birth=b)\n"),
+        ("src/id.ts", "export const key = one.national_id;\n"),
+        ("src/mail.ts", "export const to = one.email;\n"),
+    ] {
+        lab.commit(&[(path, text)])?;
+    }
+    let text = lab.brief()?.text;
+    let rights = [
+        "src/id.ts:1",
+        "src/mail.ts:1",
+        "src/patients.py:1",
+        "src/person.py:1",
+    ];
+    assert_eq!(places_of(&text, RIGHTS), rights, "{text}");
     Ok(())
 }
 

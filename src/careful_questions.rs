@@ -20,8 +20,8 @@ const SENDS: &str = "This change touches code that sends messages, or code that 
 
 const ENDS: &str = "ts tsx js jsx mjs cjs mts cts py dart swift kt go php rb rs java cs sql rules prisma vue svelte";
 /// Words of uploads and personal data that `delicate` does not hold.
-const MORE_WORDS: &str = "impersonate multipart otp passcode passport upload uploads";
-const RIGHT_PAIRS: [&str; 26] = [
+const MORE_WORDS: &str = "address addresses birth birthdate birthday diagnoses diagnosis dob email emails health impersonate multipart otp passcode passport patient patients phone phones ssn upload uploads";
+const RIGHT_PAIRS: [&str; 27] = [
     "access token",
     "allow create",
     "allow get",
@@ -39,6 +39,7 @@ const RIGHT_PAIRS: [&str; 26] = [
     "is staff",
     "log in",
     "log out",
+    "national id",
     "personal data",
     "require auth",
     "reset token",
