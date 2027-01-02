@@ -48,6 +48,10 @@ struct World {
     /// A second ruleset: the kind of its owner, its enforcement and the branches that it is for.
     spare: Option<(&'static str, &'static str, &'static str)>,
     heads: Vec<Head>,
+    /// The host lists the oldest request first, as when each old one got a later remark.
+    remarked: bool,
+    /// The first page holds only requests that were closed with no merge.
+    unmerged_page: bool,
     site: &'static str,
     ci: &'static str,
     /// The names that another service gave each head as a commit status.
@@ -66,6 +70,8 @@ fn standard() -> World {
         ruled: true,
         enforcement: "active",
         spare: None,
+        remarked: false,
+        unmerged_page: false,
         heads: vec![head(&["check", "verify", NAME]); 3],
         site: "on: pull_request\n",
         ci: JOBS,
@@ -156,6 +162,27 @@ fn check_runs(world: &World, at: usize, target: &str) -> Reply {
     }
 }
 
+fn pulls(world: &World, query: &str) -> Reply {
+    let first = query.split('&').any(|pair| pair == "page=1");
+    if world.unmerged_page && first {
+        let closed = json!([{"merged_at": null, "head": {"sha": sha(999)}}]);
+        return Reply {
+            links: vec!["<https://example.invalid/2>; rel=\"next\"".to_owned()],
+            ..Reply::json(&closed)
+        };
+    }
+    let mut pulls: Vec<Value> = (0..world.heads.len())
+        .map(|at| {
+            let merged = format!("2027-01-01T00:00:{:02}Z", 59 - at);
+            json!({"merged_at": merged, "head": {"sha": sha(at)}})
+        })
+        .collect();
+    if world.remarked {
+        pulls.reverse();
+    }
+    Reply::json(&json!(pulls))
+}
+
 fn answer(world: &World, target: &str) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let Some(rest) = path.strip_prefix(&format!("/repos/{REPO}")) else {
@@ -221,12 +248,7 @@ fn answer(world: &World, target: &str) -> Reply {
             Reply::json(&json!({"conditions": {"ref_name": {"include": [refs], "exclude": []}}}))
         }
         "/branches/main/protection" => told(404, &json!({"message": "Branch not protected"})),
-        "/pulls" => {
-            let pulls: Vec<Value> = (0..world.heads.len())
-                .map(|at| json!({"merged_at": "2027-01-01T00:00:00Z", "head": {"sha": sha(at)}}))
-                .collect();
-            Reply::json(&json!(pulls))
-        }
+        "/pulls" => pulls(world, query),
         "/actions/runs" => {
             let commit = query
                 .split('&')
@@ -707,5 +729,22 @@ fn an_off_ruleset_that_is_not_for_the_branch_to_repair_is_a_note() -> Tested {
     host.set(|world| world.spare = Some(("Repository", "disabled", "refs/heads/ma*")))?;
     host.ask()?
         .fails("ruleset-off: main: ruleset 2 \"spare\" is disabled");
+    Ok(())
+}
+
+#[test]
+fn the_last_merged_request_is_the_newest_one_in_any_order_of_the_list() -> Tested {
+    let mut heads = vec![head(&["check", "verify", NAME]); 3];
+    heads.extend(vec![head(&["check", "verify"]); 2]);
+    let world = World {
+        heads,
+        remarked: true,
+        ..standard()
+    };
+    let host = host("contexts-order", world)?;
+    host.ask()?.fails(ASKED);
+
+    host.set(|world| world.unmerged_page = true)?;
+    host.ask()?.fails(ASKED);
     Ok(())
 }

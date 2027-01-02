@@ -64,19 +64,37 @@ struct Entry {
     path: String,
 }
 
-/// How many merged requests are judged.
+/// How many merged requests are judged, and how many the program reads on for.
 const HEADS: usize = 10;
+const ENOUGH_HEADS: usize = 3;
 
 impl Host {
-    /// The heads of the newest merged requests into `base`.
+    /// The heads of the newest merged requests into `base`, the last merged one first.
     pub fn merged_heads(&self, repo: &str, base: &str) -> Result<Vec<String>, HostError> {
         let base = url_path(base);
-        let path = format!(
-            "/repos/{repo}/pulls?state=closed&base={base}&sort=updated&direction=desc&per_page=30"
+        let list = format!(
+            "/repos/{repo}/pulls?state=closed&base={base}&sort=updated&direction=desc&per_page={PAGE}"
         );
-        let closed: Vec<Closed> = self.json(&path)?;
-        let merged = closed.into_iter().filter(|pull| pull.merged_at.is_some());
-        Ok(merged.take(HEADS).map(|pull| pull.head.sha).collect())
+        let mut merged = Vec::new();
+        for page in 1..=LIST_PAGES {
+            let path = format!("{list}&page={page}");
+            let (closed, next): (Vec<Closed>, Next) = self.page(&path)?;
+            merged.extend(
+                closed
+                    .into_iter()
+                    .filter_map(|pull| Some((pull.merged_at?, pull.head.sha))),
+            );
+            match next {
+                Next::Yes if merged.len() < ENOUGH_HEADS => {}
+                Next::Unread if merged.len() < ENOUGH_HEADS => {
+                    return listed(&path, None, Vec::new(), next);
+                }
+                _ => break,
+            }
+        }
+        // A later remark moves an old request up in the list of the host.
+        merged.sort_by(|one, other| other.0.cmp(&one.0));
+        Ok(merged.into_iter().take(HEADS).map(|(_, sha)| sha).collect())
     }
 
     /// The newest check runs of every app for one commit.
