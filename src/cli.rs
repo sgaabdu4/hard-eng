@@ -92,6 +92,14 @@ fn command(args: &[String]) -> ExitCode {
                 let writer = crate::origin::current()?;
                 let is_here =
                     !crate::origin::is_hosted(&writer) && crate::git::may_know_origin(&own.root);
+                // A push would refuse the branch after the whole run, so the run does not start.
+                if is_here && let Some(why) = crate::push::stack_refused_here(&own.root) {
+                    let line = format!("hard-eng check: stopped before its run, {why}");
+                    return Ok(work::Summary {
+                        passed: false,
+                        lines: vec![line],
+                    });
+                }
                 // The two read different things, so the check does not get longer.
                 let (ran, plan) = std::thread::scope(|scope| {
                     let plan = scope.spawn(|| match is_here {
