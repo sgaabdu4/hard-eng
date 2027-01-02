@@ -1344,6 +1344,17 @@ fn a_first_push_with_changed_files_of_hard_eng_is_refused() -> Tested {
         fs::remove_file(&styles)?;
         project.installed()?;
     }
+    // The same for the Codex rules below a linked folder, also with a file that is read through the link.
+    let rules = project.root.join(".codex/rules");
+    let kept = project.read(".codex/rules/hard-eng.rules")?;
+    fs::remove_dir_all(&rules)?;
+    write(&project.root, "codex-shared/hard-eng.rules", "own\n")?;
+    symlink("../codex-shared", &rules)?;
+    project.installed()?;
+    let (_, told) = checked()?;
+    assert!(!told.contains("hard-eng.rules"), "{told}");
+    fs::remove_file(&rules)?;
+    write(&project.root, ".codex/rules/hard-eng.rules", &kept)?;
     let block = project.read("AGENTS.md")?;
     for own in [
         format!("{block}\nOur rules.\n"),
