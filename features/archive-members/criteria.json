@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A changed archive stops only on the members that the change or a commit brought, and the rules that judge a path judge a member as a file.",
-  "scope": "Only the secrets check of a working tree, a staged file and an earlier commit. Each member with a new name or new bytes is read whole. Assumed: the push check keeps reading each member of a pushed archive, so it can still stop on an unchanged one. Assumed: a member that changed counts all its lines, also those that it held before.",
+  "scope": "Only the secrets check of a working tree, a staged file, an earlier commit and a push. Each member with a new name or new bytes is read whole. One clean guide added to text/library/guides.zip gave 2 findings in 0.1.45 (generic-api-key and hard-eng.password) and passes now. Assumed: a member that changed counts all its lines, also those that it held before.",
   "undo": "Revert the commit of this request.",
   "flow": [
     "flowchart TD\n  change[Changed<br/>archive] --> all[Read each<br/>member]\n  all --> found[Finding at<br/>the archive]",
@@ -33,6 +33,24 @@
         "kind": "test",
         "file": "tests/supply.rs",
         "test": "an_earlier_commit_of_an_archive_answers_only_for_the_members_that_it_brought"
+      }
+    },
+    {
+      "id": "push",
+      "text": "A push of commits that only add clean members passes while an old member holds a secret, and a push with a new secret member names the commit that added it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "a_push_of_an_archive_reads_only_the_members_that_each_commit_brought"
+      }
+    },
+    {
+      "id": "sums",
+      "text": "A member named go.sum gets the exception for the hashes of packages, and the same line in another member stops.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/supply.rs",
+        "test": "a_member_that_is_a_sum_file_holds_the_hashes_of_packages"
       }
     }
   ]

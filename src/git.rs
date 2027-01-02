@@ -1400,14 +1400,14 @@ pub struct AddedLine {
     pub text: String,
 }
 
-/// The bytes of a file by its path.
-pub type Known = BTreeMap<String, Arc<[u8]>>;
+/// The packed states of files before the change, by path.
+pub type Known = BTreeMap<String, Vec<Arc<[u8]>>>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Added {
     pub lines: Vec<AddedLine>,
     pub unknown: Vec<String>,
-    /// The base bytes of each changed file that is packed in the base and now.
+    /// What each changed file held before, where it is packed then and now.
     pub known: Known,
 }
 
@@ -2177,7 +2177,7 @@ fn changed_sources(
         let before = if matches!(entry.status, 'M') {
             olds.next().and_then(|blob| {
                 if looks_packed(&blob) && head.as_deref().is_some_and(looks_packed) {
-                    known.insert(entry.path.clone(), blob.as_slice().into());
+                    known.insert(entry.path.clone(), vec![blob.as_slice().into()]);
                 }
                 String::from_utf8(blob).ok()
             })
@@ -3553,6 +3553,8 @@ pub(crate) struct Written {
     pub(crate) path: String,
     pub(crate) bytes: Vec<u8>,
     pub(crate) lines: Option<Vec<(u32, String)>>,
+    /// What the file held before, where it is packed then and now.
+    pub(crate) known: Option<Arc<[u8]>>,
 }
 
 pub(crate) fn written_between(root: &Path, from: &str, to: &str) -> Result<Vec<Written>, GitError> {
@@ -3575,17 +3577,25 @@ pub(crate) fn written_between(root: &Path, from: &str, to: &str) -> Result<Vec<W
         .iter()
         .map(|(entry, _)| {
             let before = if had_file(entry) {
-                String::from_utf8(found.next().ok_or_else(gone)?).ok()
+                found.next().ok_or_else(gone)?
             } else {
-                Some(String::new())
+                Vec::new()
             };
             let bytes = found.next().ok_or_else(gone)?;
-            let lines = before
+            let is_packed = looks_packed(&before) && looks_packed(&bytes);
+            let known = is_packed.then(|| before.as_slice().into());
+            let lines = String::from_utf8(before)
+                .ok()
                 .zip(String::from_utf8(bytes.clone()).ok())
                 .and_then(|(before, now)| source_lines(&Source::Changed(before, now)));
             let path = name_of(&entry.path)
                 .ok_or_else(|| GitError(format!("{} is not a UTF-8 name", entry.path)))?;
-            Ok(Written { path, bytes, lines })
+            Ok(Written {
+                path,
+                bytes,
+                lines,
+                known,
+            })
         })
         .collect()
 }
@@ -4019,7 +4029,7 @@ fn passed_rows(words: &[String]) -> Result<Vec<Passed>, GitError> {
 pub(crate) struct Earlier {
     pub(crate) path: String,
     pub(crate) commit: String,
-    pub(crate) content: Vec<u8>,
+    pub(crate) content: Arc<[u8]>,
     /// The lines that this commit added and that neither the base nor the working tree holds in the
     /// same file.
     /// `None`: the content has no lines.
@@ -4054,7 +4064,8 @@ pub(crate) fn earlier(
         ids.extend(before.filter(|id| !is_no_object(id)));
     }
     let ids: Vec<&str> = ids.into_iter().collect();
-    let contents: BTreeMap<&str, Vec<u8>> = ids.iter().copied().zip(blobs(root, &ids)?).collect();
+    let blobs = blobs(root, &ids)?.into_iter().map(Arc::from);
+    let contents: BTreeMap<&str, Arc<[u8]>> = ids.iter().copied().zip(blobs).collect();
     let text = |id: &str| {
         let text = str::from_utf8(contents.get(id)?).ok()?;
         (!text.contains('\0')).then_some(text)
@@ -4084,7 +4095,7 @@ pub(crate) fn earlier(
     let packed: BTreeMap<&str, Arc<[u8]>> = contents
         .iter()
         .filter(|(_, bytes)| looks_packed(bytes))
-        .map(|(id, bytes)| (*id, bytes.as_slice().into()))
+        .map(|(id, bytes)| (*id, bytes.clone()))
         .collect();
     let mut here: BTreeMap<&str, Option<Arc<[u8]>>> = BTreeMap::new();
     let mut found = Vec::new();

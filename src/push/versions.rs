@@ -9,6 +9,7 @@ use crate::work::{CheckError, io};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 /// The files that the pushed commits write, copied to a folder of their own.
 pub(super) struct Pushed {
@@ -23,6 +24,8 @@ pub(super) struct Version {
     pub(super) path: String,
     pub(super) bytes: Vec<u8>,
     pub(super) lines: Option<BTreeMap<u32, String>>,
+    /// The packed states of the file in the parents and the base, which are sent or read.
+    pub(super) known: Vec<Arc<[u8]>>,
 }
 
 impl Version {
@@ -76,58 +79,86 @@ impl Step {
                     path: file.path,
                     bytes: file.bytes,
                     lines: file.lines.map(|lines| lines.into_iter().collect()),
+                    known: file.known.into_iter().collect(),
                 });
             }
         }
         for parent in parents {
-            let mut others: BTreeMap<String, Option<BTreeSet<u32>>> =
+            let mut others: BTreeMap<String, git::Written> =
                 git::written_between(top, parent, &self.commit)?
                     .into_iter()
-                    .map(|file| {
-                        let lines = file.lines;
-                        let numbers = lines.map(|all| all.into_iter().map(|one| one.0).collect());
-                        (file.path, numbers)
-                    })
+                    .map(|file| (file.path.clone(), file))
                     .collect();
-            versions.retain_mut(|version| match others.remove(&version.path) {
-                None => false,
-                Some(None) => true,
-                Some(Some(other)) => match &mut version.lines {
-                    Some(lines) => {
+            versions.retain_mut(|version| {
+                let Some(other) = others.remove(&version.path) else {
+                    return false;
+                };
+                version.known.extend(other.known);
+                match (&mut version.lines, other.lines) {
+                    (Some(lines), Some(other)) => {
+                        let other: BTreeSet<u32> = other.into_iter().map(|one| one.0).collect();
                         lines.retain(|line, _| other.contains(line));
                         !lines.is_empty()
                     }
-                    None => true,
-                },
+                    _ => true,
+                }
             });
         }
         Ok(versions)
     }
 }
 
-/// The versions of the files that the steps write, each one time.
+/// The versions of the files that the steps write, each one time. The first one of a path changed
+/// what the branch started from, so each later one knows that too.
 pub(super) fn written<'a>(
     top: &Path,
     steps: impl IntoIterator<Item = &'a Step>,
 ) -> Result<Vec<Version>, CheckError> {
-    let mut versions: Vec<Version> = Vec::new();
-    let mut known: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut versions = Vec::new();
+    let mut started: BTreeMap<String, Vec<Arc<[u8]>>> = BTreeMap::new();
     for step in steps {
-        for version in step.written(top)? {
-            let id = (version.path.clone(), sha256_hex(&version.bytes));
-            match known.get(&id).and_then(|at| versions.get_mut(*at)) {
-                Some(old) => match (&mut old.lines, version.lines) {
-                    (Some(old), Some(more)) => old.extend(more),
-                    (old, _) => *old = None,
-                },
+        for mut version in step.written(top)? {
+            match started.get(&version.path) {
+                Some(start) => version.known.extend(start.iter().cloned()),
                 None => {
-                    known.insert(id, versions.len());
-                    versions.push(version);
+                    started.insert(version.path.clone(), version.known.clone());
                 }
+            }
+            versions.push(version);
+        }
+    }
+    Ok(once(versions))
+}
+
+/// One of each file with equal content. The first one keeps what it knows: a later parent can hold
+/// the same state, which then answers for nothing.
+pub(super) fn once(all: impl IntoIterator<Item = Version>) -> Vec<Version> {
+    let mut versions: Vec<Version> = Vec::new();
+    let mut seen: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for version in all {
+        let id = (version.path.clone(), sha256_hex(&version.bytes));
+        match seen.get(&id).and_then(|at| versions.get_mut(*at)) {
+            Some(old) => match (&mut old.lines, version.lines) {
+                (Some(old), Some(more)) => old.extend(more),
+                (old, _) => *old = None,
+            },
+            None => {
+                seen.insert(id, versions.len());
+                versions.push(version);
             }
         }
     }
-    Ok(versions)
+    versions
+}
+
+/// Adds to each version what the base holds under its path, as the whole change names it.
+pub(super) fn know_base(versions: &mut [Version], whole: &[Version]) {
+    for version in versions {
+        let same = whole.iter().filter(|one| one.path == version.path);
+        version
+            .known
+            .extend(same.flat_map(|one| one.known.iter().cloned()));
+    }
 }
 
 impl Pushed {
@@ -136,7 +167,7 @@ impl Pushed {
             added: Added {
                 lines: Vec::new(),
                 unknown: Vec::new(),
-                known: std::collections::BTreeMap::new(),
+                known: git::Known::new(),
             },
             copies: Vec::new(),
         };
@@ -176,8 +207,9 @@ impl Pushed {
                     line,
                     text,
                 })),
-            None => self.added.unknown.push(name),
+            None => self.added.unknown.push(name.clone()),
         }
+        self.added.known.insert(name, version.known);
         self.copies.push((version.path, version.commit));
         Ok(())
     }
