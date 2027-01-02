@@ -431,16 +431,45 @@ fn is_named(file: &Path, spec: &str) -> bool {
             .is_ok_and(|it| it.compile_matcher().is_match(file))
 }
 
-/// Only such a workflow runs for each change.
-fn runs_for_a_change(workflow: &yaml_serde::Value) -> bool {
-    let is_change =
-        |event: &yaml_serde::Value| matches!(event.as_str(), Some("push" | "pull_request"));
-    match workflow.get("on") {
-        Some(yaml_serde::Value::Sequence(events)) => events.iter().any(is_change),
-        Some(yaml_serde::Value::Mapping(events)) => {
-            events.iter().any(|(event, _)| is_change(event))
+/// The workflows that run for each change: by their own events, or called by such a workflow with `uses:`.
+fn for_a_change(workflows: &BTreeMap<String, yaml_serde::Value>) -> Vec<&yaml_serde::Value> {
+    let mut found: BTreeSet<&str> = workflows
+        .iter()
+        .filter(|(_, workflow)| is_started_by(workflow, &["push", "pull_request"]))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let mut open: Vec<&str> = found.iter().copied().collect();
+    while let Some(path) = open.pop() {
+        let jobs = workflows
+            .get(path)
+            .and_then(|workflow| workflow.get("jobs")?.as_mapping());
+        for (_, job) in jobs.into_iter().flatten().filter(|(_, job)| !is_never(job)) {
+            let uses = job.get("uses").and_then(yaml_serde::Value::as_str);
+            let called = uses.and_then(|uses| workflows.get_key_value(uses.strip_prefix("./")?));
+            if let Some((path, workflow)) = called
+                && is_started_by(workflow, &["workflow_call"])
+                && found.insert(path)
+            {
+                open.push(path);
+            }
         }
-        Some(event) => is_change(event),
+    }
+    found
+        .iter()
+        .filter_map(|path| workflows.get(*path))
+        .collect()
+}
+
+/// Whether one of these events starts the workflow.
+fn is_started_by(workflow: &yaml_serde::Value, wanted: &[&str]) -> bool {
+    let is_wanted =
+        |event: &yaml_serde::Value| event.as_str().is_some_and(|name| wanted.contains(&name));
+    match workflow.get("on") {
+        Some(yaml_serde::Value::Sequence(events)) => events.iter().any(is_wanted),
+        Some(yaml_serde::Value::Mapping(events)) => {
+            events.iter().any(|(event, _)| is_wanted(event))
+        }
+        Some(event) => is_wanted(event),
         None => false,
     }
 }
@@ -451,6 +480,7 @@ fn playwright_runs(root: &Path) -> Vec<Run> {
     let Ok(entries) = std::fs::read_dir(top.join(".github/workflows")) else {
         return runs;
     };
+    let mut workflows = BTreeMap::new();
     // GitHub runs only the .yml and .yaml files of the folder itself.
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -464,9 +494,11 @@ fn playwright_runs(root: &Path) -> Vec<Run> {
         let Ok(mut workflow) = yaml_serde::from_slice::<yaml_serde::Value>(&text) else {
             continue;
         };
-        if workflow.apply_merge().is_err() || !runs_for_a_change(&workflow) {
-            continue;
+        if workflow.apply_merge().is_ok() {
+            workflows.insert(path, workflow);
         }
+    }
+    for workflow in for_a_change(&workflows) {
         let jobs = workflow.get("jobs").and_then(yaml_serde::Value::as_mapping);
         for (_, job) in jobs.into_iter().flatten().filter(|(_, job)| !is_never(job)) {
             let steps = job.get("steps").and_then(yaml_serde::Value::as_sequence);
@@ -483,7 +515,7 @@ fn playwright_runs(root: &Path) -> Vec<Run> {
                     .and_then(yaml_serde::Value::as_str)
                     .map(str::to_owned)
                     .or_else(|| in_defaults(job))
-                    .or_else(|| in_defaults(&workflow));
+                    .or_else(|| in_defaults(workflow));
                 let folder = top.join(folder.unwrap_or_default());
                 // A folder that is not there holds no test.
                 let tests: Vec<Test> = starts_playwright(&folder, &filled_in(run).0, 0)
@@ -494,7 +526,7 @@ fn playwright_runs(root: &Path) -> Vec<Run> {
                     })
                     .collect();
                 if !tests.is_empty() {
-                    let set = set_for_step([&workflow, job, step]);
+                    let set = set_for_step([workflow, job, step]);
                     runs.push(Run { set, tests });
                 }
             }

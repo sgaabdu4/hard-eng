@@ -1380,6 +1380,39 @@ fn a_skip_counts_only_the_folder_that_the_command_runs_in() -> Result<(), Box<dy
     Ok(())
 }
 
+/// A workflow that a push or pull request workflow calls runs for each change, also through another called one.
+#[test]
+fn a_skip_counts_a_step_of_a_workflow_that_a_change_calls() -> Result<(), Box<dyn Error>> {
+    let called = |name: &str| {
+        format!(
+            "on: workflow_call\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bunx playwright test\n        env:\n          {name}: \"1\"\n"
+        )
+    };
+    let calls = |on: &str, file: &str| {
+        format!("on: {on}\njobs:\n  call:\n    uses: ./.github/workflows/{file}\n")
+    };
+    let refused = refused_skips(
+        "check-skip-called",
+        &[
+            (".github/workflows/ci.yml", &calls("push", "middle.yml")),
+            (
+                ".github/workflows/middle.yml",
+                &calls("workflow_call", "e2e.yml"),
+            ),
+            (".github/workflows/e2e.yml", &called("CALLED_FAKE")),
+            (
+                ".github/workflows/night.yml",
+                &calls("workflow_dispatch", "late.yml"),
+            ),
+            (".github/workflows/late.yml", &called("NIGHT_FAKE")),
+            (".github/workflows/alone.yml", &called("ALONE_FAKE")),
+        ],
+        &["CALLED_FAKE", "NIGHT_FAKE", "ALONE_FAKE"],
+    )?;
+    assert_eq!(refused, ["NIGHT_FAKE", "ALONE_FAKE"]);
+    Ok(())
+}
+
 #[test]
 fn an_expression_that_can_be_empty_allows_no_skip() -> Result<(), Box<dyn Error>> {
     let workflow = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bunx playwright test\n        env:\n          SECRET_FAKE: ${{ secrets.SECRET_FAKE }}\n          VARS_FAKE: ${{ vars.VARS_FAKE }}\n          EMPTY_FAKE: ${{ '' }}\n          BOTH_FAKE: ${{ secrets.A }}${{ vars.B }}\n          MATRIX_FAKE: ${{ matrix.fake }}\n          TEXT_FAKE: ${{ 'on' }}\n          ELSE_FAKE: ${{ vars.ELSE_FAKE || 'on' }}\n          MIXED_FAKE: http://${{ vars.HOST }}\n          PLAIN_FAKE: \"1\"\n";
