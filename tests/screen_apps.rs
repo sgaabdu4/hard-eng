@@ -436,6 +436,20 @@ fn a_change_of_three_pages_with_one_route_measures_all_three_from_the_commit() -
     Ok(())
 }
 
+/// The page draws a box that is too wide when the wait for its idle time asked for no frame.
+const NO_FRAME: &str = "<script>const idle = requestIdleCallback.bind(window), frame = requestAnimationFrame.bind(window); let asked = false; window.requestAnimationFrame = (draw) => { asked = true; return frame(draw) }; window.requestIdleCallback = (done, options) => { if (options?.timeout !== 5000) return idle(done, options); asked = false; return setTimeout(() => { if (!asked) document.body.insertAdjacentHTML('beforeend', '<div style=width:900px;height:20px></div>'); done() }, 200) };</script>";
+
+#[test]
+fn the_wait_for_an_idle_page_asks_the_browser_for_a_frame() -> Tested {
+    let project = Project::plain("sa-frame")?;
+    let base = project.head()?;
+    project.commit(&[("a.html", &format!("{}{NO_FRAME}", styled("a")))])?;
+    let words = ["--setting", "MARK", "--route", "/a.html", "--width", "390"];
+    project.run(&form(&base, &words))?.says(0, &[], &[]);
+    assert!(project.mark().exists(), "no app was started");
+    Ok(())
+}
+
 /// #1479
 #[test]
 fn a_new_page_does_not_pay_for_an_old_fault_of_a_part_that_it_shares() -> Tested {

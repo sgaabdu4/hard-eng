@@ -4,11 +4,13 @@ mod screen_app;
 mod screen_press;
 mod screen_time;
 
+use hard_eng::screen_page::IDLE_SCRIPT;
 use hard_eng::screen_run::{Plan, run};
-use screen_app::{Reply, serve, tool};
+use screen_app::{Reply, browser, serve, tool};
 use screen_press::{STEP, pressed};
 use screen_time::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 const SEE_OUT: &[&str] = &["--click", "#go", "--see", "#out:not(:empty)"];
 
@@ -207,5 +209,73 @@ fn a_time_that_only_one_capture_has_is_no_change_of_the_page() -> Fine {
     let outcome = run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?;
     let lines = outcome.new_lines();
     assert!(lines.is_empty(), "{lines:?}");
+    Ok(())
+}
+
+#[test]
+fn an_idle_page_is_not_waited_for_and_a_working_one_is() -> Fine {
+    let loaded = page(
+        "<main><div id=rows><div class=bone></div></div></main><script>fetch('/rows.json').then((r) => r.json()).then((d) => { rows.innerHTML = d.map((one) => `<p>${one}</p>`).join(''); })</script>",
+    );
+    let working = page(
+        "<main>Beds</main><script>const { port1, port2 } = new MessageChannel(); let left = 60; port1.onmessage = () => { const end = performance.now() + 40; while (performance.now() < end); left -= 1; if (left > 0) port2.postMessage(0); else document.body.dataset.done = 'yes'; }; port2.postMessage(0);</script>",
+    );
+    let origin = app(vec![("/loaded", loaded), ("/working", working)])?;
+    let sockets = std::env::temp_dir().join(format!("hs-idle-{}", std::process::id()));
+    std::fs::create_dir_all(&sockets)?;
+    let tool = tool()?;
+    let browser = browser()?;
+    let call = |words: &[&str], input: &str| -> Result<String, Box<dyn std::error::Error>> {
+        let mut command = std::process::Command::new(&tool);
+        command.env("AGENT_BROWSER_SOCKET_DIR", &sockets);
+        command.env("XDG_DATA_HOME", sockets.join("data"));
+        if let [_, program] = browser.as_slice() {
+            command.args(["--executable-path", program]);
+        }
+        let mut child = command
+            .args(["--session", "idle", "--json"])
+            .args(words)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        std::io::Write::write_all(&mut child.stdin.take().ok_or("no input")?, input.as_bytes())?;
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut child.stdout.take().ok_or("no output")?, &mut text)?;
+        child.wait()?;
+        Ok(text)
+    };
+    let timed = format!(
+        "(async () => {{ const start = performance.now(); const told = await {IDLE_SCRIPT}; return `${{told}};ms=${{Math.round(performance.now() - start)}};done=${{document.body.dataset.done}};`; }})()"
+    );
+    let waited = |route: &str, rest: u64| -> Result<(u32, bool), Box<dyn std::error::Error>> {
+        call(&["open", "about:blank"], "")?;
+        // As `screen` does, so that the browser draws only when it is asked to.
+        call(&["stream", "disable"], "")?;
+        call(&["set", "viewport", "390", "900"], "")?;
+        call(&["open", &format!("{origin}{route}")], "")?;
+        call(&["wait", "--load", "load"], "")?;
+        std::thread::sleep(Duration::from_millis(rest));
+        let answer = call(&["eval", "--stdin"], &timed)?;
+        call(&["close"], "")?;
+        let told = answer
+            .split_once("idle;ms=")
+            .and_then(|(_, rest)| rest.split_once(";done="));
+        let (ms, done) = told.ok_or_else(|| answer.clone())?;
+        Ok((ms.parse()?, done.starts_with("yes;")))
+    };
+    // A wait for a frame that is never drawn ends only at its limit of five seconds, and not at each opening.
+    let idle = (0..12)
+        .map(|_| waited("/loaded", 500).map(|one| one.0))
+        .collect::<Result<Vec<_>, _>>();
+    let working = waited("/working", 0);
+    std::fs::remove_dir_all(&sockets)?;
+    let idle = idle?;
+    assert!(idle.iter().all(|ms| *ms < 2500), "waits in ms: {idle:?}");
+    let (ms, done) = working?;
+    assert!(
+        done,
+        "the wait ended after {ms} ms, before the work of the page"
+    );
     Ok(())
 }
