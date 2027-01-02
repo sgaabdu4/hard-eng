@@ -182,3 +182,24 @@ fn one_failed_load_of_the_base_keeps_the_loads_that_came() -> Fine {
     assert!(out.contains("no new fault"), "{out}");
     Ok(())
 }
+
+#[test]
+fn with_no_named_or_pinned_browser_the_chrome_of_the_machine_judges_white_pages() -> Fine {
+    let data = data("paint-machine")?;
+    let browser = screen_app::browser()?.pop();
+    let browser = browser.ok_or("no browser is known; give one in HARD_ENG_TEST_BROWSER")?;
+    let folder = data.join("machine");
+    std::fs::create_dir(&folder)?;
+    // A shell writes the file, so that no other thread of this test holds it open when it starts.
+    let made = Command::new("sh")
+        .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(folder.join("google-chrome"))
+        .arg(format!("#!/bin/sh\nexec '{browser}' \"$@\"\n"))
+        .status()?;
+    assert!(made.success(), "{made}");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths([folder].into_iter().chain(std::env::split_paths(&path)))?;
+    let out = lines(program(&app(QUICK)?, &app(HELD)?, &data).env("PATH", path))?;
+    assert!(out.contains("the page stays white for 1."), "{out}");
+    Ok(())
+}
