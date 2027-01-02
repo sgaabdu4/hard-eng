@@ -938,7 +938,7 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
     let flow = fs::read_to_string(project.root.join(WORKFLOW))?;
     let python = "          (cd tools && uv venv && uv pip install -r requirements.txt)\n      - name: Prepare the project\n";
     assert_eq!(flow.matches(python).count(), 2, "{flow}");
-    let own = "      - name: Prepare the project\n        shell: bash\n        run: |\n          bun=\"$(.he/hard-eng tools path bun)\"; dir=\"${bun%/*}\"; PATH=\"${dir%/*}/bin-${dir##*/}:$dir:$PATH\"\n          ";
+    let own = "      - name: Prepare the project\n        shell: bash\n        run: |\n          he_bun=\"$(.he/hard-eng tools path bun)\"; he_dir=\"${he_bun%/*}\"; PATH=\"${he_dir%/*}/bin-${he_dir##*/}:$he_dir:$PATH\"; unset he_bun he_dir\n          ";
     for command in ["bun run generate", "cd a && ls"] {
         let step = format!("{own}{command}\n      - name: ");
         assert_eq!(flow.matches(&step).count(), 2, "{flow}");
@@ -948,6 +948,33 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
         let out = project.command(PROGRAM).arg("install").output()?;
         assert!(said(&out).contains("prepare holds"), "{}", said(&out));
     }
+    Ok(())
+}
+
+#[test]
+fn a_prepare_step_stops_before_its_command_when_bun_cannot_be_named() -> Tested {
+    let project = Project::new("pin-prepare-no-bun")?;
+    let settings = r#"{ "schema_version": 1, "base_branch": "develop", "prepare": ["touch ran"] }"#;
+    write(&project.root, "hard-eng.json", settings)?;
+    project.git(&["add", "-A"])?;
+    project.installed()?;
+    let flow = fs::read_to_string(project.root.join(WORKFLOW))?;
+    let head = "- name: Prepare the project\n        shell: bash\n        run: |\n";
+    let (_, rest) = flow.split_once(head).ok_or("no step")?;
+    let lines = rest
+        .lines()
+        .map_while(|line| line.strip_prefix("          "));
+    let step = lines.collect::<Vec<_>>().join("\n");
+    assert!(step.ends_with("touch ran"), "{step}");
+    // The program of the test stands in for the pinned one, and its data folder holds no bun.
+    let stand_in = format!("#!/bin/sh\nexec '{PROGRAM}' \"$@\"\n");
+    fs::write(project.root.join(".he/hard-eng"), stand_in)?;
+    let out = project
+        .command("bash")
+        .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", &step])
+        .output()?;
+    assert!(!out.status.success(), "{}", said(&out));
+    assert!(!project.root.join("ran").exists(), "the command ran");
     Ok(())
 }
 

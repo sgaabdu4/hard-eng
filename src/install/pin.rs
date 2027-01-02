@@ -72,7 +72,7 @@ const UV: [&str; 3] = [
     r#"PATH="${uv%/*}:$PATH"; echo "${uv%/*}" >> "$GITHUB_PATH""#,
 ];
 /// `bunx` stands in a folder beside that of bun.
-const BUN_ON_PATH: &str = r#"bun="$(.he/hard-eng tools path bun)"; dir="${bun%/*}"; PATH="${dir%/*}/bin-${dir##*/}:$dir:$PATH""#;
+const BUN_ON_PATH: &str = r#"he_bun="$(.he/hard-eng tools path bun)"; he_dir="${he_bun%/*}"; PATH="${he_dir%/*}/bin-${he_dir##*/}:$he_dir:$PATH"; unset he_bun he_dir"#;
 const HOSTED: &str = "linux-x64";
 
 /// These commands are about the pin itself, or run in no project.
