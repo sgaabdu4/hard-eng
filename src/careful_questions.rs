@@ -83,18 +83,14 @@ pub(crate) fn questions(top: &Path, from: &str, to: &str) -> Result<String, GitE
     let mut rights = Vec::new();
     let mut sends = Vec::new();
     let files = git::texts_between(top, from, to, is_wanted)?;
-    let is_gone = |path: &str| {
-        is_wanted(path) && is_source(path) && !files.iter().any(|file| file.path == path)
-    };
-    for file in git::texts_between(top, to, from, is_gone)? {
-        let is_moved = files.iter().any(|now| now.text == file.text);
+    for (path, text) in git::removed_between(top, from, to, |p| is_wanted(p) && is_source(p))? {
+        let is_moved = files.iter().any(|now| now.text == text);
         if !is_moved
-            && file
-                .text
+            && text
                 .lines()
-                .any(|line| is_code(&file.path, line) && touches_rights(line))
+                .any(|line| is_code(&path, line) && touches_rights(line))
         {
-            rights.push(format!("  {} (removed file)\n", file.path));
+            rights.push(format!("  {path} (removed file)\n"));
         }
     }
     for file in files {

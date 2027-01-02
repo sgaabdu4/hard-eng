@@ -94,6 +94,7 @@ pub fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> Ex
         eprintln!("usage: hard-eng {}", crate::cli::usage_of("review"));
         return ExitCode::from(2);
     };
+    let _kept = git::KeptRanges::start();
     match run(&args, bun) {
         Ok((text, done)) => {
             // The brief holds the diff of the project, so only its own commands are written for this project.

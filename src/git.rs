@@ -3268,6 +3268,45 @@ pub(crate) fn texts_between(
     Ok(found)
 }
 
+/// The wanted files of text that a change removes or turns into a link, each with its text. A file that only
+/// moved is not among them.
+pub(crate) fn removed_between(
+    root: &Path,
+    from: &str,
+    to: &str,
+    is_wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<(String, String)>, GitError> {
+    let entries = entries_between(root, from, to)?;
+    let came: BTreeSet<&str> = entries
+        .iter()
+        .filter(|(entry, _)| entry.status == 'A')
+        .map(|(_, object)| object.as_str())
+        .collect();
+    let opaque = |mode: &str| mode == GITLINK || mode == SYMLINK;
+    let gone: Vec<&Entry> = entries
+        .iter()
+        .map(|(entry, _)| entry)
+        .filter(|entry| {
+            let is_gone = match entry.status {
+                'D' => !came.contains(entry.src_sha.as_str()),
+                'T' => opaque(&entry.dst_mode),
+                _ => false,
+            };
+            is_gone && !opaque(&entry.src_mode) && is_wanted(&entry.path)
+        })
+        .collect();
+    let ids: Vec<&str> = gone.iter().map(|entry| entry.src_sha.as_str()).collect();
+    let texts = blobs(root, &ids)?;
+    Ok(gone
+        .iter()
+        .zip(texts)
+        .filter_map(|(entry, blob)| {
+            let text = String::from_utf8(blob).ok()?;
+            (!text.contains('\0')).then(|| (entry.path.clone(), text))
+        })
+        .collect())
+}
+
 pub(crate) fn paths_between(root: &Path, from: &str, to: &str) -> Result<Vec<String>, GitError> {
     Ok(paths_of(entries_between(root, from, to)?))
 }
@@ -3610,13 +3649,44 @@ pub(crate) fn written_between(root: &Path, from: &str, to: &str) -> Result<Vec<W
         .collect()
 }
 
+/// The entries of each range that was read while a `KeptRanges` lives. Two commit names stand for the same
+/// changes each time.
+static RANGES: Mutex<Option<Ranges>> = Mutex::new(None);
+
+type Ranges = BTreeMap<(PathBuf, String, String), Vec<(Entry, String)>>;
+
+/// While this lives, Git reads the entries of each range once.
+pub(crate) struct KeptRanges;
+
+impl KeptRanges {
+    pub(crate) fn start() -> KeptRanges {
+        *RANGES.lock().unwrap_or_else(PoisonError::into_inner) = Some(Ranges::new());
+        KeptRanges
+    }
+}
+
+impl Drop for KeptRanges {
+    fn drop(&mut self) {
+        *RANGES.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
 fn entries_between(root: &Path, from: &str, to: &str) -> Result<Vec<(Entry, String)>, GitError> {
     if !forms::is_object_id(from) || !forms::is_object_id(to) {
         return Err(GitError(
             "a commit is named by 40 or 64 lower-case hex digits".into(),
         ));
     }
-    changed_entries(git_command(root)?, from, to)
+    let range = (root.to_owned(), from.to_owned(), to.to_owned());
+    let read = || RANGES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = read().as_ref().and_then(|ranges| ranges.get(&range)) {
+        return Ok(known.clone());
+    }
+    let entries = changed_entries(git_command(root)?, from, to)?;
+    if let Some(ranges) = read().as_mut() {
+        ranges.insert(range, entries.clone());
+    }
+    Ok(entries)
 }
 
 fn changed_entries(

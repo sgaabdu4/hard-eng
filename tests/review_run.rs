@@ -1,5 +1,6 @@
 mod command;
 mod review_lab;
+mod program_file;
 mod scratch;
 mod sealed;
 mod support;
@@ -7,10 +8,12 @@ mod support;
 use hard_eng::git::shown;
 use hard_eng::tools::sha256_hex;
 use review_lab::{Lab, NONE, Said, end_mark, walked, with_key};
+use program_file::program_file;
 use sealed::own_git;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use support::write;
 
 type Tested = Result<(), Box<dyn Error>>;
@@ -4976,5 +4979,49 @@ fn a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case() -> Tested {
         let told = format!("\n  case: the test \"adds\" in {TOTAL_TEST} failed before the repair");
         assert!(brief.out.contains(&told), "{brief:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_brief_reads_the_files_of_a_range_once() -> Tested {
+    let lab = Lab::new("review-range-once")?;
+    lab.commit("src/old.ts", "export const cap = requireAuth(1);\n")?;
+    lab.git(&["branch", "-f", "main"])?;
+    lab.commit(
+        "features/tax/criteria.json",
+        r#"{"outcome":"The total has the tax.","criteria":[]}"#,
+    )?;
+    fs::remove_file(lab.root.join("src/old.ts"))?;
+    lab.commit("src/pay.ts", "export const most = 500;\n")?;
+    let folder = lab.data.join("counted");
+    fs::create_dir_all(&folder)?;
+    let log = folder.join("starts");
+    let found = Command::new("sh").args(["-c", "command -v git"]).output()?;
+    let wrapper = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        shown(&log),
+        String::from_utf8(found.stdout)?.trim()
+    );
+    program_file(&folder.join("git"), &wrapper)?;
+    let path = format!("{}:{}", shown(&folder), std::env::var("PATH")?);
+    let out = command::program()?
+        .args(["review", "--base", "main"])
+        .env("PATH", path)
+        .env("XDG_DATA_HOME", &lab.data)
+        .env_remove("XDG_CONFIG_HOME")
+        .env("HOME", "/absent/home")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", &lab.person)
+        .current_dir(&lab.root)
+        .output()?;
+    let brief = String::from_utf8(out.stdout)?;
+    assert!(brief.contains("The total has the tax."), "{brief}");
+    assert!(brief.contains("src/old.ts (removed file)"), "{brief}");
+    let starts = fs::read_to_string(log)?;
+    let ranges: Vec<&str> = starts
+        .lines()
+        .filter(|start| start.contains(" safe.directory=") && start.contains(" diff --raw "))
+        .collect();
+    assert_eq!(ranges.len(), 1, "{ranges:#?}");
     Ok(())
 }
