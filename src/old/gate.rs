@@ -226,7 +226,7 @@ pub(crate) fn checked(
             continue;
         }
         if !is_host {
-            let said = from_files(&root, &needs, of_base, &asked)?;
+            let said = from_files(&root, (&from, &present), &needs, of_base, &asked)?;
             if !said.refused.is_empty() {
                 return Ok(refused(OLD, said.refused));
             }
@@ -295,9 +295,11 @@ struct FromFiles {
 /// Refuses only what the host refuses whatever it finds: a changed file that does not count, and a moved
 /// program with the file of the base commit. An unchanged file can be right, because no finding can be
 /// left, so it is only told. `of_base`: the findings of the base commit are needed and not stored. It
-/// starts no Git.
+/// starts no Git that the check has not started, except to ask if a change with a lowered first count owes:
+/// only a lowered file that keeps all it has asks Git.
 fn from_files(
     root: &Path,
+    (from, tree): (&str, &str),
     needs: &Needs,
     of_base: bool,
     asked: &Asked,
@@ -340,11 +342,17 @@ fn from_files(
     let is_counted = before_last(&lowered, &kept, false).is_some();
     if !said.refused.is_empty() || !is_counted && kept != lowered {
         said.refused.push(not_of_base(&asked.count_step()));
-    } else if !is_counted && held.owes == Some(true) {
-        said.told = Some(format!(
-            "old findings: this request owes, and {FILE} does not count it. Unless none is left, the check of the host refuses that. Next step: {}",
-            asked.count_step()
-        ));
+    } else if !is_counted {
+        let owes = match held.owes {
+            Some(owes) => owes,
+            None => asked_kind_owes(root, asked, from, tree)?,
+        };
+        said.told = owes.then(|| {
+            format!(
+                "old findings: this request owes, and {FILE} does not count it. Unless none is left, the check of the host refuses that. Next step: {}",
+                asked.count_step()
+            )
+        });
     }
     Ok(said)
 }

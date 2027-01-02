@@ -107,6 +107,11 @@ fn another_machine_refuses_what_the_files_alone_show_without_a_whole_run() -> Fi
     assert!(said.holds("it is not known here"), "{}", said.text);
     assert!(!said.holds("Unless none is left"), "{}", said.text);
 
+    put(&repo, FILE, &entries(&[(WAITS, 19, 0)]))?;
+    let said = check(&repo, &base, here)?;
+    assert_eq!(said.code, Some(0), "a lowered count: {}", said.text);
+    assert!(said.holds("Unless none is left"), "{}", said.text);
+
     let counted = commit(&repo)?;
     put(&repo, FILE, &entries(&[(WAITS, 20, 0)]))?;
     let said = check(&repo, counted.trim(), here)?;
