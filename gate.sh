@@ -348,7 +348,7 @@ measured() {
 
 # True when the file is on origin/main as it is here, so main already took it. With no origin/main it is not.
 same_as_main() {
-    main_text=$(git show "origin/main:$1" 2>/dev/null) || return 1
+    main_text=$(git show "refs/remotes/origin/main:$1" 2>/dev/null) || return 1
     [ "$main_text" = "$(cat "$1")" ]
 }
 
