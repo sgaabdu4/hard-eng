@@ -98,3 +98,26 @@ fn a_new_package_that_copies_the_live_alias_of_another_stops() -> Fine {
     let told = TOLD.replace("app/", "web/");
     assert_said(&repo, &[&found, &told], Outcome::Failure)
 }
+
+#[test]
+fn an_alias_to_the_live_settings_in_a_file_with_a_byte_order_mark_stops() -> Fine {
+    let mut repo = ready("alias-mark")?;
+    put(
+        &repo,
+        "app/tsconfig.json",
+        &format!("\u{feff}{}", settings("local")),
+    )?;
+    commit(&mut repo)?;
+    put(
+        &repo,
+        "app/tsconfig.json",
+        &format!("\u{feff}{}", settings("staging")),
+    )?;
+    assert_said(&repo, &[], Outcome::Success)?;
+    put(
+        &repo,
+        "app/tsconfig.json",
+        &format!("\u{feff}{}", settings("production")),
+    )?;
+    assert_said(&repo, &[FOUND, TOLD], Outcome::Failure)
+}

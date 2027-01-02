@@ -182,3 +182,28 @@ fn the_older_ways_to_let_the_worker_serve_every_file_stop() -> Fine {
     let told = "own-rules: wrangler.json: `site.bucket` lets the Worker serve every file";
     assert_said(&repo, &[&found, told], Outcome::Failure)
 }
+
+#[test]
+fn worker_settings_that_start_with_a_byte_order_mark_are_judged() -> Fine {
+    let mut repo = ready("worker-first-mark")?;
+    put(
+        &repo,
+        "wrangler.jsonc",
+        &format!("\u{feff}{}", jsonc("false")),
+    )?;
+    commit(&mut repo)?;
+    put(
+        &repo,
+        "wrangler.jsonc",
+        &format!("\u{feff}{}", jsonc("[\"/api/*\"]")),
+    )?;
+    assert_said(&repo, &[], Outcome::Success)?;
+    put(
+        &repo,
+        "wrangler.jsonc",
+        &format!("\u{feff}{}", jsonc("true")),
+    )?;
+    let found = format!("wrangler.jsonc:6 {RULE}");
+    let told = "own-rules: wrangler.jsonc: `assets.run_worker_first` is true";
+    assert_said(&repo, &[&found, told], Outcome::Failure)
+}
