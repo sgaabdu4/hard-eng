@@ -275,6 +275,29 @@ class Requests(Case):
         listed = excerpts(self.report()["requests"])
         self.assertEqual(listed, ["Also fix Save", "Make it blue"])
 
+    def test_an_edit_read_on_a_later_page_hides_no_comment(self) -> None:
+        fake = self.project.fake
+        self.patch.setattr(self.project.mods.board, "PAGE", 1)
+        fake.cards = [make_card(1, "#1 Card", "l-doing", dateLastActivity=ago(2))]
+        old = comment("asked", 1, "m-sam", "Make it blue", 0.5)
+        fake.actions = [old, make_action("fill", "updateCard", 1, "m-sam", 0.4)]
+        self.since(checkedAt=ago(1))
+        real = self.project.mods.api.transport
+
+        def meanwhile(request: urllib.request.Request) -> object:
+            # Between the first and the second page of the board's actions: a new comment, then an edit of an older one.
+            if "/actions" in request.full_url and "before=" in request.full_url and len(fake.actions) == 2:
+                fake.actions.append(comment("new", 1, "m-sam", "Also fix Save", -0.01))
+                edit_comment(old, -0.015)
+            return real(request)
+
+        self.patch.setattr(self.project.mods.api, "transport", meanwhile)
+        self.report()
+        result = self.project.write("comment", "1", self.write_note("It is blue."))
+        self.assertEqual(result.code, 0, result.text)
+        self.state.end_lease(self.project.state, self.project.run_id)
+        self.assertIn("Also fix Save", excerpts(self.report()["requests"]))
+
     @parametrize("header", ["not a date", "Tue, 15 Jan 2030 12:00:00"])
     def test_a_date_header_that_cannot_be_read_stops_no_check(self, header: str) -> None:
         real = self.project.mods.api.transport
