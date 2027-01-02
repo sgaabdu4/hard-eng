@@ -358,13 +358,16 @@ pub(super) fn carry(reading: &mut super::shell::Reading, text: &str, alone: bool
 }
 
 /// What the rest of a command can do to the settings that a git call in it reads.
+#[derive(Clone)]
 pub(super) struct Beside {
     /// Nothing else in the command can write a file before or while Git reads its settings.
     pub(super) alone: bool,
     /// A program or a redirect in the command writes a file that names Git's settings.
     pub(super) written: bool,
-    /// The files that the redirects of the command write, and the words of each program that can write by them.
+    /// The files that the redirects of the command write.
     pub(super) targets: Vec<Word>,
+    /// Each program beside the git calls only reads, and no shell text of its own runs.
+    pub(super) others_read: bool,
 }
 
 impl Beside {
@@ -372,29 +375,18 @@ impl Beside {
         let targets = super::shell::read(command).map_or_else(
             |_| vec![Word::plain(&super::shell::RUN_TIME.to_string())],
             |reading| {
-                let mut targets: Vec<Word> = reading
+                reading
                     .writes
                     .iter()
                     .filter_map(|write| write.words.get(1).cloned())
-                    .collect();
-                // A program that writes files by its arguments, as cp, tee or sed -i do, can write settings too.
-                for call in &reading.calls {
-                    let mut call = call.clone();
-                    super::unwrap(&mut call, &mut Vec::new());
-                    if let Some((first, words)) = call.words.split_first()
-                        && !super::READERS.contains(&super::program(&first.text))
-                        && super::program(&first.text) != "git"
-                    {
-                        targets.extend(words.iter().cloned());
-                    }
-                }
-                targets
+                    .collect()
             },
         );
         Self {
             alone: command.contains("HOME=") && reads_only(command),
             written: writes_settings(command),
             targets,
+            others_read: others_read(command),
         }
     }
 
@@ -555,6 +547,55 @@ fn reads_only(command: &str) -> bool {
             && others.next().is_none()
     });
     writes_none && reading.writes.iter().all(to_other_file)
+}
+
+/// Whether each program of the command other than git only reads, so that none can change a file before Git reads
+/// its settings. A shell, `eval` or a program the guard does not know may write.
+fn others_read(command: &str) -> bool {
+    if command.contains("GIT_WORK_TREE") {
+        return false;
+    }
+    let Ok(reading) = super::shell::read(command) else {
+        return false;
+    };
+    reading.calls.iter().all(|call| {
+        let mut call = call.clone();
+        super::unwrap(&mut call, &mut Vec::new());
+        let Some((first, words)) = call.words.split_first() else {
+            return true;
+        };
+        let writes_with = |flags: &[&str]| {
+            words
+                .iter()
+                .any(|word| flags.iter().any(|flag| word.text.starts_with(flag)))
+        };
+        match super::program(&first.text) {
+            "git" => git_reads(words),
+            "less" => !writes_with(&["-o", "-O", "--log"]),
+            "sort" => !writes_with(&["-o", "--output"]),
+            "mktemp" => true,
+            name => super::record::only_reads(name),
+        }
+    })
+}
+
+/// Whether a git call beside an alias changes no file that Git reads before the alias, as far as other rules do not
+/// judge it: a read, an alias or a program beside Git that the guard follows, or `git config`.
+fn git_reads(words: &[Word]) -> bool {
+    // Their commands are judged as texts of their own, and a write of settings by its own rules.
+    const FOLLOWED: [&str; 5] = [
+        "config",
+        "submodule",
+        "for-each-repo",
+        "whatchanged",
+        "pack-redundant",
+    ];
+    let (_, at) = scan(words, super::git::GLOBAL, true);
+    let named = words.get(at).filter(|name| name.is_known());
+    only_reads_files(words)
+        || named.is_some_and(|name| {
+            FOLLOWED.contains(&&*name.text) || !super::git_names::BUILT_IN.contains(&&*name.text)
+        })
 }
 
 /// Whether a git command can write no settings file: a command of Git itself that writes none, with no setting given.

@@ -22,6 +22,7 @@ const DELETE_UNNAMED: &str = "deletes branches, and the command does not name ea
 const MERGE: &str = "merges directly";
 const RULES: &str = "changes the branch rules of the host";
 const HIDDEN: &str = "cannot read";
+const ALONE: &str = "only in a command whose other programs only read";
 const PLACE: &str = "Git reads its aliases from a place";
 const WRITES_READ: &str = "writes a file that Git can read its aliases from";
 const KILL: &str = "picks processes by their name";
@@ -598,7 +599,7 @@ fn a_git_alias_is_judged_by_the_command_it_runs() -> Tested {
         ],
         Some(BASE),
     );
-    rows[10].1 = Some(MERGE);
+    (rows[7].1, rows[8].1, rows[10].1) = (Some(ALONE), Some(ALONE), Some(MERGE));
     rows.extend(all(
         &[
             "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='push -f origin HEAD:main' git p",
@@ -858,7 +859,6 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("git PUSH -f origin main".to_owned(), Some(BASE)),
         ("git lg > \"$OUT\"".to_owned(), Some(WRITES_READ)),
         ("git lg > \"$TMPDIR/log.txt\"".to_owned(), None),
-        ("mkdir below2 && git -C below2 st".to_owned(), None),
         (format!("HOME={odd} git w2"), Some(BASE)),
         (format!("HOME={odd} git nu"), Some(HIDDEN)),
         (format!("git -C {bare} bp"), Some(BASE)),
@@ -886,11 +886,8 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
             Some(HIDDEN),
         ),
         ("git -c alias.zq=status -C \"$D\" zq".to_owned(), None),
-        ("git -c alias.zq=status --work-tree=. zq".to_owned(), None),
     ];
     let written = [
-        format!("cp x {far}/.git/inc.cfg && git -C {far} st"),
-        format!("echo x | tee {far}/.git/inc.cfg && git -C {far} st"),
         format!("echo x > {far}/.git/inc.cfg && git --git-dir={far}/.git st"),
         format!("echo x > {far}/.git/inc.cfg && git -C {far} st"),
         format!("HOME={other} git lg -3 > {other}/inc"),
@@ -900,11 +897,18 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     ];
     let passed = [
         format!("git log -1 -- .gitconfig && HOME={other} git lg -3"),
-        "npx prettier --write src/config.ts && git st".to_owned(),
-        "npx vitest run src/app.config.test.ts; git st".to_owned(),
         "for f in a b; do git lg > \"$f.log\"; done".to_owned(),
         "PATH=/usr/bin:/bin git -C \"$D\" push origin feature".to_owned(),
         "export PATH=/usr/bin:$PATH; git -C \"$D\" push origin feature".to_owned(),
+    ];
+    let alone = [
+        format!("sh -c 'cp x {far}/.git/inc.cfg; true' && git -C {far} st"),
+        format!("git checkout x -- {far}/.git/inc.cfg && git -C {far} st"),
+        "mkdir below2 && git -C below2 st".to_owned(),
+        "npx prettier --write src/config.ts && git st".to_owned(),
+        "npx vitest run src/app.config.test.ts; git st".to_owned(),
+        format!("cp x {far}/.git/inc.cfg && git -C {far} st"),
+        format!("echo x | tee {far}/.git/inc.cfg && git -C {far} st"),
     ];
     // Writes beside an alias that Git can read its aliases from.
     let placed = [
@@ -922,6 +926,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     ];
     // Names that a folder Git picks as it runs, or a variable, stands before.
     let hidden = [
+        "git -c alias.zq=status --work-tree=. zq",
         "git --work-tree=. st",
         "git -c 'alias.zq=!git status' --work-tree=. zq",
         "git -C \"$(git rev-parse --show-toplevel)\" co develop",
@@ -966,6 +971,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     rows.extend(hidden.map(|command| (command, Some(HIDDEN))));
     rows.extend(placed.iter().map(|command| (command.as_str(), Some(PLACE))));
     rows.extend(passed.iter().map(|command| (command.as_str(), None)));
+    rows.extend(alone.iter().map(|command| (command.as_str(), Some(ALONE))));
     rows.extend(
         written
             .iter()

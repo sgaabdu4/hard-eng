@@ -111,6 +111,12 @@ pub(crate) fn refusal_in(
     // Settings that one git call reads from another folder are read there, when nothing else in the command can write
     // them first or at the same time. An alias is never judged beside a write to a file of settings.
     let beside = aliases::Beside::of(command);
+    // A call that the words of another program may start is a guess, so its alias is not refused for the programs
+    // beside it.
+    let beside_carried = aliases::Beside {
+        others_read: true,
+        ..beside.clone()
+    };
     let mut moved_before = false;
     while let Some((text, is_temporary, starter, before)) = texts.pop() {
         if !seen.insert((text.clone(), is_temporary, starter, before.clone())) {
@@ -248,7 +254,7 @@ pub(crate) fn refusal_in(
                             base,
                             around.as_ref(),
                             &mut inner_carried,
-                            (&set, &aliased, &beside),
+                            (&set, &aliased, &beside_carried),
                         )
                         .filter(is_read)
                     });
@@ -437,6 +443,8 @@ pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Option<Vec<PathBuf>> {
 
 const WRITES_READ: &str = "This command writes a file that Git can read its aliases from, or a file that a variable names, beside a Git alias, so the guard cannot see what the alias runs. Write the file in a command of its own, or write the whole git command.";
 
+const ALONE: &str = "A Git alias is read only in a command whose other programs only read, because another program can change what Git reads first. Run the alias in a command of its own, or write the whole git command.";
+
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ash", "ksh"];
 /// Programs that have no way to write a file when no redirect names one.
 const READERS: [&str; 9] = [
@@ -506,7 +514,8 @@ fn judge(
             texts.extend(git::texts(words));
             // Settings read from another folder of the person are read there, when no other part of the command can
             // write them first.
-            let home = if git::alias_used_in(words, path_moved).is_none() {
+            let uses_alias = git::alias_used_in(words, path_moved).is_some();
+            let home = if !uses_alias {
                 aliases::Home::default()
             } else if beside.written {
                 return Some(git::alias_refusal());
@@ -526,17 +535,18 @@ fn judge(
                     _ => return Some(git::alias_refusal()),
                 }
             };
+            if uses_alias && !beside.others_read {
+                return Some(Refusal::Named(ALONE.to_owned()));
+            }
             let home = aliases::Home { path_moved, ..home };
             let folder = around.and_then(request::Surroundings::folder);
             match git::alias_texts(words, folder, set, (aliased, &home)) {
                 Ok(aliased) => texts.extend(aliased),
                 Err(refusal) => return Some(refusal),
             }
-            let options = options::scan(words, git::GLOBAL, true).0;
-            let git_folder = aliases::call_folder(&options, folder);
-            if git::alias_used_in(words, path_moved).is_some()
-                && beside.writes_read((folder, git_folder.as_deref()), &home)
-            {
+            let git_folder =
+                || aliases::call_folder(&options::scan(words, git::GLOBAL, true).0, folder);
+            if uses_alias && beside.writes_read((folder, git_folder().as_deref()), &home) {
                 return Some(Refusal::Named(WRITES_READ.to_owned()));
             }
             return git::carried_option(words, &call.assignments)

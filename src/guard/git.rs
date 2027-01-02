@@ -225,12 +225,11 @@ pub(super) fn alias_texts(
             }
         }
     }
-    // With another work tree Git hands the alias a repository that the guard does not follow, so only a plain alias
-    // that the same call gives is read.
+    // With another work tree Git hands the alias a repository that the guard does not follow.
     let names_tree = options
         .iter()
         .any(|option| matches!(option, Argument::Value(name, _) if &**name == "--work-tree"));
-    if names_tree && given.is_none_or(|alias| alias.trim_start().starts_with('!')) {
+    if names_tree {
         return Err(folder_refusal());
     }
     let aliases: Vec<String> = match given {
