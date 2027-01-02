@@ -238,7 +238,8 @@ fn prose(text: &str) -> impl Iterator<Item = (u32, &str)> {
 }
 
 /// The files and folders that a decision holds for, with their line. Only one form counts: `Applies to: `src/pay/`, `src/bill.ts``. A decision that no longer counts holds for none.
-fn holds_for(text: &str) -> Vec<(u32, &str)> {
+/// The second value says that nobody accepted the page yet: the newest line of its status says proposed or draft.
+fn holds_for(text: &str) -> (Vec<(u32, &str)>, bool) {
     const OVER: [&str; 5] = [
         "superseded",
         "deprecated",
@@ -293,6 +294,7 @@ fn holds_for(text: &str) -> Vec<(u32, &str)> {
     // Below the bare word stands the history of the status, up to the next heading.
     let mut in_status = false;
     let mut is_title = false;
+    let mut is_proposed = false;
     for (at, line) in prose(text).filter(|(_, line)| !line.trim().is_empty()) {
         let is_underline = ["---", "==="].iter().any(|mark| line.starts_with(mark));
         if line.starts_with('#') || is_underline && !is_title {
@@ -301,15 +303,25 @@ fn holds_for(text: &str) -> Vec<(u32, &str)> {
         let status = after(line, "status");
         in_status |= status.as_deref() == Some("");
         let told = status.or_else(|| in_status.then(|| bare(line)));
-        if is_followed(line) || told.is_some_and(|told| is_over(&told)) {
-            return Vec::new();
+        if is_followed(line) || told.as_deref().is_some_and(is_over) {
+            return (Vec::new(), false);
+        }
+        if let Some(told) = told.filter(|told| !told.is_empty()) {
+            let told = told.trim_start_matches(AROUND);
+            // A date or a note below the status says nothing about it.
+            let starts = |words: &[&str]| words.iter().any(|word| told.starts_with(word));
+            if starts(&["proposed", "draft"]) {
+                is_proposed = true;
+            } else if starts(&["accepted", "approved", "adopted", "implemented"]) {
+                is_proposed = false;
+            }
         }
         if after(line, "applies to").is_some() {
             places.extend(line.split('`').skip(1).step_by(2).map(|it| (at, it)));
         }
         is_title = after(line, "status").as_deref() == Some("");
     }
-    places
+    (places, is_proposed)
 }
 
 /// The decisions of `rev` that name a changed path or a folder above it, each with that name.
@@ -333,10 +345,11 @@ pub(crate) fn decisions_on(
         let Some(text) = std::str::from_utf8(&text).ok() else {
             continue;
         };
-        if is_only_proposed(text) {
+        let (places, is_proposed) = holds_for(text);
+        if is_proposed {
             continue;
         }
-        let named = holds_for(text).into_iter().find(|(_, place)| {
+        let named = places.into_iter().find(|(_, place)| {
             let part = place.trim_start_matches("./").trim_end_matches('/');
             // It counts from the package of the decision, or from the top folder. The nearest one that stands is meant.
             let folders = Path::new(&page).ancestors().skip(1);
@@ -357,23 +370,6 @@ pub(crate) fn decisions_on(
         }
     }
     Ok(found)
-}
-
-/// Nobody accepted the page yet.
-fn is_only_proposed(text: &str) -> bool {
-    let mut lines = prose(text)
-        .map(|(_, line)| line.replace(['*', '#', '_', '|', '-', '>', ':'], " "))
-        .map(|line| line.trim().to_ascii_lowercase())
-        .filter(|line| !line.is_empty());
-    let Some(status) = lines.find(|line| line.starts_with("status")) else {
-        return false;
-    };
-    let said = status.trim_start_matches("status").trim();
-    let next = lines.next().unwrap_or_default();
-    let said = if said.is_empty() { &next } else { said };
-    ["proposed", "draft"]
-        .iter()
-        .any(|word| said.starts_with(word))
 }
 
 /// Both texts of such a changed file are worth keeping for the rules of this file.
@@ -861,7 +857,7 @@ impl<'a> Reader<'a> {
             let Some(text) = world.text(document) else {
                 continue;
             };
-            for (line, place) in holds_for(&text) {
+            for (line, place) in holds_for(&text).0 {
                 let part = place.trim_start_matches("./").trim_end_matches('/');
                 if part.is_empty() {
                     continue;
