@@ -639,6 +639,15 @@ fn a_changed_layout_of_pages_that_cannot_be_named_needs_a_page_inside_it() -> Te
         "web/src/Shell.vue",
         "<template><main><RouterView /></main></template>\n",
     )])?;
+    let bare = form(&base, &["--app", "web", "--width", "390"]);
+    project.run(&bare)?.says(
+        1,
+        &[],
+        &[
+            "Next step: add --route /",
+            "add a --route of a page that web/src/Shell.vue wraps",
+        ],
+    );
     let words = form(&base, &["--app", "web", "--width", "390", "--route", "/"]);
     project.run(&words)?.says(
         1,
