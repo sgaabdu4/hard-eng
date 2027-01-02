@@ -1191,6 +1191,25 @@ fn a_decision_superseded_as_part_of_other_work_is_not_named() -> Tested {
 }
 
 #[test]
+fn a_decision_is_proposed_by_the_newest_line_of_its_status_history() -> Tested {
+    let lab = Lab::new("review-decision-history")?;
+    let page = |history: &str| {
+        format!("# Two people\n\n## Status\n\n{history}\n## Applies to\n\nApplies to: `src/pay/`\n")
+    };
+    let accepted = page("Proposed 2026-01-05\n\nAccepted 2026-01-20\n");
+    lab.commit("docs/adr/0001-accepted.md", &accepted)?;
+    let reopened = page("Accepted 2026-01-05\n\nProposed 2026-01-20\n");
+    lab.commit("docs/adr/0002-reopened.md", &reopened)?;
+    lab.commit("docs/adr/0003-draft.md", &page("Draft\n"))?;
+    lab.git(&["branch", "-f", "main"])?;
+    lab.commit("src/pay/refund.ts", "export const most = 500;\n")?;
+    let brief = lab.review(&[])?;
+    let told = "says that the decision ends:\n  docs/adr/0001-accepted.md (for src/pay/)\n\n";
+    assert!(brief.out.contains(told), "{brief:?}");
+    Ok(())
+}
+
+#[test]
 fn a_plan_that_is_older_than_the_change_is_not_told_as_its_goal() -> Tested {
     let lab = Lab::new("review-old-goal")?;
     let plan = |row: &str| format!(r#"{{"outcome":"Small faults are gone.","criteria":[{row}]}}"#);
