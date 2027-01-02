@@ -520,12 +520,13 @@ impl Trial {
             .split_once("\nChanged files:\n  ")
             .ok_or("no changed file")?;
         let file = file.lines().next().ok_or("no name")?;
+        let line = changed_line(&git(&self.project, &["diff", "-U0", &diff, "--", file])?)?;
         let reply = self.machine.top.join("reply.json");
         let end = hard_eng::tools::sha256_hex(format!("end of {diff}").as_bytes());
         let end = end.chars().take(12).collect::<String>();
         fs::write(
             &reply,
-            json!({"diff": diff, "end": end, "findings": [], "checked": [format!("{file}:1")]})
+            json!({"diff": diff, "end": end, "findings": [], "checked": [format!("{file}:{line}")]})
                 .to_string(),
         )?;
         Ok(reply)
@@ -1049,4 +1050,20 @@ fn a_ci_job_that_the_host_did_not_run_is_refused_by_decide() -> Tested {
         assert!(why.contains(&line), "{line} is not in {why}");
     }
     Ok(())
+}
+
+/// The first line that a diff changed: an added line where the hunk adds one, else the first line it takes out.
+fn changed_line(diff: &str) -> Result<u32, Box<dyn Error>> {
+    let hunk = diff
+        .lines()
+        .find_map(|line| line.strip_prefix("@@ -"))
+        .ok_or("no hunk")?;
+    let (old, new) = hunk.split_once(" +").ok_or("no new side")?;
+    let side = |text: &str| -> (u32, u32) {
+        let text = text.split(' ').next().unwrap_or_default();
+        let (at, count) = text.split_once(',').unwrap_or((text, "1"));
+        (at.parse().unwrap_or(0), count.parse().unwrap_or(0))
+    };
+    let ((old_at, _), (new_at, added)) = (side(old), side(new));
+    Ok(if added > 0 { new_at } else { old_at })
 }
