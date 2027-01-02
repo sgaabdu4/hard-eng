@@ -51,6 +51,21 @@ fn is_bare(words: &[Cow<'_, str>], at: usize, is_os: bool) -> bool {
     }
 }
 
+/// Whether `from os import` names `getenv` or `environ`, also over lines in brackets.
+fn imports_environment(text: &str) -> bool {
+    text.split("from os import").skip(1).any(|rest| {
+        let rest = rest.trim_start();
+        let names = match rest.strip_prefix('(') {
+            Some(inner) => inner.split(')').next(),
+            None => rest.lines().next(),
+        };
+        let mut words = names
+            .unwrap_or_default()
+            .split(|sign: char| !sign.is_alphanumeric() && sign != '_');
+        words.any(|word| word == "getenv" || word == "environ")
+    })
+}
+
 /// The list of the base, so a change cannot add its own file. A file that cannot be read there names none.
 fn owners_at(root: &Path, base: &str) -> Vec<String> {
     Project::settings_owners_at(root, base)
@@ -104,7 +119,7 @@ pub(crate) fn reads_outside(
         let tree = language.ast_grep(text);
         let tokens: Vec<_> = tree.root().dfs().filter(|node| node.is_leaf()).collect();
         let words: Vec<_> = tokens.iter().map(|node| node.text()).collect();
-        let is_os = path.ends_with(".py") && text.contains("from os import");
+        let is_os = path.ends_with(".py") && imports_environment(text);
         let mut places: Vec<usize> = (0..words.len())
             .filter(|at| is_bare(&words, *at, is_os))
             .collect();
