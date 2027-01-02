@@ -584,6 +584,29 @@ fn a_skip_offer_after_another_block_of_the_turn_is_stopped_once() -> Tested {
     Ok(())
 }
 
+/// An offer inside quotes that the message itself asks about or orders is an offer.
+#[test]
+fn a_quoted_skip_offer_is_stopped() -> Tested {
+    let (root, data) = plain("hook-skip-quoted")?;
+    let cases = [
+        (
+            "Should I run \"git commit --no-verify\" to get past it?",
+            None,
+            true,
+        ),
+        ("Shall I run “git push --no-verify” for you?", None, true),
+        (
+            "Reply \"skip tests\" and I will merge without them.",
+            None,
+            true,
+        ),
+        ("Say “skip the e2e tests” and I merge now.", None, true),
+        ("The person wrote \"skip the tests\" before.", None, false),
+        ("The log says “skipping the tests” there.", None, false),
+    ];
+    offers_are_stopped("quoted", &root, &data, &cases)
+}
+
 /// A line meant for the person is not lost when the same turn end blocks an offered skip.
 #[test]
 fn a_blocked_skip_offer_passes_on_the_line_for_the_person() -> Tested {

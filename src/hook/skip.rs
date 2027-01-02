@@ -4,7 +4,7 @@
 use super::state::Slot;
 use crate::approval;
 use crate::tools::sha256_hex;
-use fancy_regex::Regex;
+use fancy_regex::{Captures, Regex};
 use std::sync::LazyLock;
 
 const MODIFIER: &str = r"(?:(?:also|just|then|instead|now|simply|temporarily)\s+)?";
@@ -62,8 +62,11 @@ fn hits(pattern: Option<&Regex>, text: &str) -> bool {
     pattern.is_some_and(|pattern| pattern.is_match(text).unwrap_or(false))
 }
 
+/// An order to the person to answer with the words that follow.
+const ORDER: &str = r"\b(?:reply|say|type)\s+(?:with\s+)?";
+
 fn offer() -> String {
-    let words = format!(r"{SUBJECT}(?:[^\n.?!]{{0,80}}?\bor\s+)?{MODIFIER}");
+    let words = format!(r"(?:{SUBJECT}(?:[^\n.?!]{{0,80}}?\bor\s+)?|{ORDER}){MODIFIER}");
     format!("(?:{words}|{LINE_START}{MODIFIER})")
 }
 
@@ -142,19 +145,34 @@ fn may_name(lowered: &str) -> bool {
     WORDS.iter().any(|word| lowered.contains(word))
 }
 
-/// Code, quotes and quoted lines name a word; they offer nothing.
+/// Code, quotes and quoted lines name a word; they offer nothing. A quote that names --no-verify stays.
 static QUOTED: LazyLock<Option<Regex>> = LazyLock::new(|| {
     pattern(
-        r#"^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1[^\n]*$|"[^"\n]*"|“[^”\n]*”|`(?![^`\n]*--no-verify)[^`\n]*`|^[ \t]*>[^\n]*$"#,
+        r#"^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1[^\n]*$|"(?![^"\n]*--no-verify)([^"\n]*)"|“(?![^”\n]*--no-verify)([^”\n]*)”|`(?![^`\n]*--no-verify)[^`\n]*`|^[ \t]*>[^\n]*$"#,
     )
 });
 
+/// Words before a quote on its line that make its words part of an offer.
+static LEAD: LazyLock<Option<Regex>> = LazyLock::new(|| pattern(&format!("{SUBJECT}|{ORDER}")));
+
 fn unquoted(text: &str) -> String {
-    let cut = |text: String, pattern: &Option<Regex>| match pattern {
-        Some(pattern) => pattern.replace_all(&text, " ").into_owned(),
-        None => text,
+    let plain = match QUOTED.as_ref() {
+        Some(quoted) => quoted.replace_all(text, |found: &Captures<'_, str>| {
+            let from = found.get(0).map_or(0, |all| all.start());
+            let before = text.get(..from).unwrap_or_default();
+            let lead = before.rsplit('\n').next().unwrap_or_default();
+            let words = found.get(2).or_else(|| found.get(3));
+            match words.filter(|_| hits(LEAD.as_ref(), lead)) {
+                Some(words) => words.as_str().to_owned(),
+                None => " ".to_owned(),
+            }
+        }),
+        None => text.into(),
     };
-    cut(cut(text.to_owned(), &QUOTED), &TOLD)
+    match TOLD.as_ref() {
+        Some(told) => told.replace_all(&plain, " ").into_owned(),
+        None => plain.into_owned(),
+    }
 }
 
 fn said(slot: &Slot) -> Vec<String> {
