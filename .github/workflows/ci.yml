@@ -490,20 +490,9 @@ jobs:
         working-directory: ${{ env.CARGO_TARGET_DIR }}
         run: test "$CACHE_HIT" = true || rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
 
-  # The jobs check and verify are the ones that projects get. This one releases from its work branch, so no night is due.
-  night:
-    if: github.event_name == 'schedule' && github.event.repository.default_branch != 'main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      head: ${{ steps.due.outputs.head }}
-    steps:
-      - id: due
-        run: echo "head=" >> "$GITHUB_OUTPUT"
-
   check:
-    needs: [stage, night]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.night.outputs.head != '') && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.check != 'covered' && needs.stage.outputs.check != 'nothing')) }}
+    needs: stage
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.check != 'covered' && needs.stage.outputs.check != 'nothing')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env: &own-env
@@ -513,7 +502,7 @@ jobs:
     steps: &own-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || needs.night.outputs.head || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - *public-program
@@ -537,8 +526,8 @@ jobs:
           retention-days: 14
 
   verify:
-    needs: [stage, night]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.night.outputs.head != '') && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.verify != 'covered' && needs.stage.outputs.verify != 'nothing')) }}
+    needs: stage
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.verify != 'covered' && needs.stage.outputs.verify != 'nothing')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env: *own-env

@@ -782,7 +782,15 @@ fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
             .iter()
             .any(|left| text.contains(left))
     );
-    let written: Value = yaml_serde::from_str(&text)?;
+    // The night run is for a project that releases from a work branch, and this repository does not.
+    let night = [
+        "(github.event_name != 'schedule' || needs.night.outputs.head != '') && ",
+        " || needs.night.outputs.head",
+    ];
+    let no_night = night
+        .iter()
+        .fold(text.clone(), |text, part| text.replace(part, ""));
+    let written: Value = yaml_serde::from_str(&no_night)?;
     let ours: Value = yaml_serde::from_str(&fs::read_to_string(WORKFLOW)?)?;
     let branch = written.pointer("/on/push/branches/0");
     assert_eq!(branch, Some(&Value::from("it's")));

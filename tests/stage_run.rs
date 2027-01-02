@@ -4652,13 +4652,6 @@ fn base_workflow() -> Value {
                 ]
             },
             "fixture": fixture_job(&toolchain, &cache("tests"), &tools, &keep_always),
-            "night": {
-                "if": "github.event_name == 'schedule' && github.event.repository.default_branch != 'main'",
-                "runs-on": "ubuntu-24.04",
-                "timeout-minutes": 5,
-                "outputs": {"head": "${{ steps.due.outputs.head }}"},
-                "steps": [{"id": "due", "run": "echo \"head=\" >> \"$GITHUB_OUTPUT\""}]
-            },
             "check": own_job("check"),
             "verify": own_job("verify")
         }
@@ -4919,8 +4912,8 @@ fn fixture_packages() -> Value {
 
 fn own_job(part: &str) -> Value {
     json!({
-        "needs": ["stage", "night"],
-        "if": format!("${{{{ !cancelled() && (github.event_name != 'schedule' || needs.night.outputs.head != '') && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.{part} != 'covered' && needs.stage.outputs.{part} != 'nothing')) }}}}"),
+        "needs": "stage",
+        "if": format!("${{{{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.{part} != 'covered' && needs.stage.outputs.{part} != 'nothing')) }}}}"),
         "runs-on": "ubuntu-24.04",
         "timeout-minutes": 15,
         "env": {
@@ -4931,7 +4924,7 @@ fn own_job(part: &str) -> Value {
             {
                 "uses": CHECKOUT,
                 "with": {
-                    "ref": "${{ github.event.pull_request.head.sha || needs.night.outputs.head || github.sha }}",
+                    "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
                     "fetch-depth": 0,
                     "persist-credentials": false
                 }
@@ -5081,11 +5074,9 @@ fn a_project_job_is_left_out_only_on_a_base_push_whose_stage_job_passed_and_said
                         "true",
                     ] {
                         for others in ["covered", "run"] {
-                            let night = if event == "schedule" { B40 } else { "" };
                             let mut facts = BTreeMap::from([
                                 ("github.event_name", event),
                                 ("github.ref", branch),
-                                ("needs.night.outputs.head", night),
                             ]);
                             let stage = starts(&jobs["stage"]["if"], &facts, false)?;
                             let (result, own, others) = if stage {
@@ -5120,16 +5111,6 @@ fn a_project_job_is_left_out_only_on_a_base_push_whose_stage_job_passed_and_said
             .flat_map(|base| words.map(|[own, others]| ["push", base, "success", own, others]))
             .collect();
         assert_eq!(left_out, wanted, "{part}");
-        let names = [part, other].map(|name| format!("needs.stage.outputs.{name}"));
-        let quiet_night = BTreeMap::from([
-            ("github.event_name", "schedule"),
-            ("github.ref", bases[0]),
-            ("needs.night.outputs.head", ""),
-            ("needs.stage.result", "skipped"),
-            (names[0].as_str(), ""),
-            (names[1].as_str(), ""),
-        ]);
-        assert!(!starts(&jobs[part]["if"], &quiet_night, false)?, "{part}");
     }
     Ok(())
 }
