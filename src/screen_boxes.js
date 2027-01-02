@@ -388,8 +388,10 @@
     const texts = [];
     while (walker.nextNode()) {
       const parent = walker.currentNode.parentElement;
-      if (parent.closest("svg, style, script, template, noscript")) continue;
-      if (parent.checkVisibility() && style(parent).visibility !== "hidden")
+      if (parent.closest("style, script, template, noscript, svg title, svg desc")) continue;
+      let boxed = parent;
+      while (boxed !== element && style(boxed).display === "contents") boxed = boxed.parentElement;
+      if (boxed.checkVisibility() && style(parent).visibility !== "hidden")
         texts.push(walker.currentNode.textContent);
     }
     return texts.join("").replace(/\s+/g, " ").trim();

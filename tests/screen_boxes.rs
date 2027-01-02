@@ -509,6 +509,12 @@ fn a_button_whose_words_break_into_two_lines_is_new() -> Fine {
         "<button style='{drawn};width:100px'>Save the order<span style='display:none'> while the changes of this form go to the server</span></button>"
     ));
     let wide = bar(&format!("<button style='{drawn}'>Save the order</button>"));
+    let unboxed = bar(&format!(
+        "<button style='{drawn};width:100px'>Save the order<span style='display:contents'> while the changes of this form go to the server</span></button>"
+    ));
+    let vector = bar(&format!(
+        "<button style='{drawn};width:100px'><svg width=64 height=16><text x=0 y=12 font-size=2>while the changes of this form go to the server</text></svg> Save the order</button>"
+    ));
     let icon = bar(&format!(
         "<button style='{drawn}'><svg aria-hidden=true width=16 height=16 style='vertical-align:middle'><rect width=16 height=16 /></svg> Save</button>"
     ));
@@ -531,7 +537,11 @@ fn a_button_whose_words_break_into_two_lines_is_new() -> Fine {
             ("/styled", &styled),
             ("/unseen", &unseen),
         ],
-        &[("/meant", &meant)],
+        &[
+            ("/meant", &meant),
+            ("/unboxed", &unboxed),
+            ("/vector", &vector),
+        ],
     )
 }
 
