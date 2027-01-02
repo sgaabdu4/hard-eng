@@ -310,7 +310,6 @@ pub(crate) fn must_fix(file: &str) -> String {
 }
 
 /// A branch with a long file that round 1 read, and one open point in `file`.
-#[track_caller]
 pub(crate) fn read_once(name: &str, file: &str) -> Result<Lab, Box<dyn Error>> {
     let lab = Lab::new(name)?;
     lab.commit("long.txt", &"a long line of the first round\n".repeat(40))?;
@@ -326,7 +325,6 @@ pub(crate) fn is_whole(brief: &Said) {
 }
 
 /// Round 1 reads a branch that renames `base.txt`; then `main` adds a line to the old name.
-#[track_caller]
 pub(crate) fn renamed(name: &str) -> Result<Lab, Box<dyn Error>> {
     let lab = Lab::new(name)?;
     lab.git(&["switch", "-q", "main"])?;
@@ -343,7 +341,6 @@ pub(crate) fn renamed(name: &str) -> Result<Lab, Box<dyn Error>> {
 }
 
 /// Runs each Git command of a brief, from a folder of the project.
-#[track_caller]
 pub(crate) fn read_by_commands(
     lab: &Lab,
     brief: &Said,
@@ -389,7 +386,6 @@ pub(crate) struct Printed {
 }
 
 /// Makes the folder of each part with the printed command.
-#[track_caller]
 pub(crate) fn parts(said: &Said) -> Result<Vec<Printed>, Box<dyn Error>> {
     let mut found = Vec::new();
     let (_, steps) = said.err.split_once("Next step: ").ok_or("no step")?;
@@ -424,7 +420,6 @@ impl Lab {
         self.start(&[&args[..], more].concat())
     }
 
-    #[track_caller]
     pub(crate) fn reply_on_part(&self, part: &Printed, json: &str) -> Result<Said, Box<dyn Error>> {
         let brief = self.on_part(part, &[])?;
         assert_eq!(brief.code, Some(0), "{brief:?}");
@@ -458,7 +453,6 @@ pub(crate) fn large(name: &str) -> Result<Lab, Box<dyn Error>> {
 }
 
 /// A branch with one part for each file of 300 new lines, where only the first one is not read.
-#[track_caller]
 pub(crate) fn three_parts(name: &str) -> Result<(Lab, Printed), Box<dyn Error>> {
     let lab = Lab::new(name)?;
     lab.git(&["switch", "-q", "-C", "work", "main"])?;
@@ -498,7 +492,6 @@ pub(crate) fn commit_five(lab: &Lab) -> Tested {
 }
 
 /// Open rounds of another branch that change the same files in as many ways, as a project with a long history has.
-#[track_caller]
 pub(crate) fn open_rounds_beside(lab: &Lab, files: &[&str], count: usize) -> Tested {
     let base = code("base", 80);
     lab.git(&["switch", "-q", "main"])?;
@@ -593,7 +586,6 @@ pub(crate) fn sum_test(title: &str, wanted: u32) -> String {
 }
 
 /// A project with one package, whose change has a must-fix point.
-#[track_caller]
 pub(crate) fn project_with_point(name: &str) -> Result<Lab, Box<dyn Error>> {
     let lab = Lab::new(name)?;
     lab.git(&["switch", "-q", "main"])?;
