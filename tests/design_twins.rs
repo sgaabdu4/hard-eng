@@ -1,3 +1,4 @@
+mod program_file;
 mod scratch;
 mod screens;
 mod ws;
@@ -211,6 +212,49 @@ fn a_renamed_copy_of_a_part_beside_the_tiers_is_named_as_a_copy_and_an_old_one_i
             "{told}"
         );
     }
+    Ok(())
+}
+
+fn started(repo: &ws::Repo, file: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    repo.append(file, "export const edited = 1;\n")?;
+    let counting = repo.root.with_file_name("counting");
+    let log = counting.join("started");
+    std::fs::create_dir_all(&counting)?;
+    std::fs::write(&log, "")?;
+    let path = std::env::var("PATH")?;
+    program_file::program_file(
+        &counting.join("git"),
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nPATH='{path}'\nexec git \"$@\"\n",
+            hard_eng::git::path_text(&log)?
+        ),
+    )?;
+    let path = format!("{}:{path}", hard_eng::git::path_text(&counting)?);
+    let ran = screens::check_with(repo, &[("PATH", path.as_str())])?;
+    assert_eq!(own(ran.found()), Vec::<String>::new(), "{}", ran.said);
+    Ok(std::fs::read_to_string(&log)?
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
+#[test]
+fn an_edit_of_an_old_part_beside_the_tiers_starts_git_three_more_times_than_in_a_tier() -> Fine {
+    let tiered = started(
+        &repo("design-twins-starts-tiered")?,
+        &format!("{PARTS}/atoms/Label.tsx"),
+    )?;
+    let beside = started(
+        &repo("design-twins-starts-beside")?,
+        &format!("{PARTS}/feature/Steps.tsx"),
+    )?;
+    assert_eq!(
+        beside.len(),
+        tiered.len() + 3,
+        "{}\n---\n{}",
+        beside.join("\n"),
+        tiered.join("\n")
+    );
     Ok(())
 }
 
