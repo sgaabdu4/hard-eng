@@ -443,6 +443,23 @@ fn a_test_site_of_a_worker_has_no_database_of_the_live_site() -> Tested {
             true,
         ),
         (pages.to_owned() + &block("preview", &id("one")), true),
+        // A database or a server that only one side names makes it not sure.
+        (
+            block("production", &id("one")) + &block("staging", &table("staging")),
+            false,
+        ),
+        (
+            two(
+                "APPWRITE_DATABASE_ID = \"live\"",
+                "APPWRITE_DB_ID = \"staging\"",
+            ),
+            false,
+        ),
+        (
+            block("production", &table("live")) + &block("staging", &id("one")),
+            false,
+        ),
+        (two("DB_ID = \"\"", "DB_ID = \"\""), false),
         (
             block("production", &id("one")) + &block(odd, &id("one")),
             true,
