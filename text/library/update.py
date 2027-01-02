@@ -227,8 +227,9 @@ UNSLOP_ABOUT = (
 )
 UNSLOP_OWN = (
     "- Write the five lines in DESIGN.md right under its opening YAML block, "
-    "so each later page follows them without this guide.\n"
-    "- The moment never pushes what the person came for below the first screen, "
+    "so each later page follows them without this guide. A new colour or font goes "
+    "into that block first.\n"
+    "- A moment never pushes what the person came for below the first screen, "
     "and never outweighs the main action."
 )
 REPOSITORY_VARIABLES = (
@@ -738,12 +739,8 @@ def run(chosen, sources):
             "file": "guides.zip",
             "sha256": hashlib.sha256(archive).hexdigest(),
         },
-        "files": {
-            name: hashlib.sha256(members[name]).hexdigest() for name in sorted(members)
-        },
-        "design": {
-            name: hashlib.sha256(plain[name]).hexdigest() for name in sorted(plain)
-        },
+        "files": {name: hashlib.sha256(members[name]).hexdigest() for name in sorted(members)},
+        "design": {name: hashlib.sha256(plain[name]).hexdigest() for name in sorted(plain)},
     }
     (chosen["out"] / "guides.zip").write_bytes(archive)
     (chosen["out"] / "design").mkdir(exist_ok=True)

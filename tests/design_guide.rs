@@ -17,6 +17,7 @@ fn read(name: &str) -> Result<String, Box<dyn Error>> {
 fn the_direction_guide_of_unslop_is_read_before_a_first_page() -> Result<(), Box<dyn Error>> {
     let guide = read("unslop/direction")?;
     for words in [
+        "**Product.**",
         "**Character.**",
         "**World.**",
         "**Moments.**",
@@ -24,6 +25,7 @@ fn the_direction_guide_of_unslop_is_read_before_a_first_page() -> Result<(), Box
         "Template check",
         "Damir Sokolovsky",
         "under its opening YAML block",
+        "A new colour or font goes into that block first.",
         "never outweighs the main action",
     ] {
         assert!(guide.contains(words), "{words}: {guide}");

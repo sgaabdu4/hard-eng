@@ -1,8 +1,8 @@
 import importlib.util
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,8 +38,11 @@ class DesignGuide(unittest.TestCase):
             "- [ ] Template check": b"- [ ] Other check",
         }
         for old, new in cases.items():
-            with self.subTest(old), patch.object(
-                update, "fetch", return_value=upstream(SKILL.replace(old.encode(), new))
+            with (
+                self.subTest(old),
+                patch.object(
+                    update, "fetch", return_value=upstream(SKILL.replace(old.encode(), new))
+                ),
             ):
                 self.assertIn(old.encode(), SKILL)
                 with self.assertRaises(update.Refused):
@@ -50,12 +53,15 @@ class DesignGuide(unittest.TestCase):
 
     def test_the_guides_beside_the_archive_are_written_and_recorded(self) -> None:
         plain = {"makers.json": b"[]\n", "unslop-direction.txt": b"guide\n"}
-        with tempfile.TemporaryDirectory() as folder, patch.object(
-            update, "build", return_value={"index.json": b"[]\n"}
-        ), patch.object(update, "beside", return_value=plain):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(update, "build", return_value={"index.json": b"[]\n"}),
+            patch.object(update, "beside", return_value=plain),
+        ):
             out = Path(folder)
             chosen = {kind: "0" * 40 for kind in update.UPSTREAM}
-            update.run({**chosen, "newest": False, "out": out}, {})
+            with patch("builtins.print"):
+                update.run({**chosen, "newest": False, "out": out}, {})
             record = json.loads((out / "SOURCE.json").read_text())
             self.assertEqual(sorted(record["design"]), sorted(plain))
             for name, text in plain.items():
@@ -65,10 +71,11 @@ class DesignGuide(unittest.TestCase):
     def test_beside_holds_the_design_index_the_guide_and_its_licence(self) -> None:
         with patch.object(update, "unslop_guide", return_value=("guide\n", b"terms")):
             plain = update.beside({"unslop": COMMIT}, {"unslop": "unslop"})
-        self.assertEqual(plain["unslop-direction.txt"], b"guide\n")
-        self.assertEqual(plain["unslop-LICENSE.txt"], b"terms")
+        self.assertEqual(
+            sorted(plain), ["makers.json", "unslop-LICENSE.txt", "unslop-direction.txt"]
+        )
         listed = json.loads(plain["makers.json"])
-        self.assertEqual([entry["name"] for entry in listed], ["unslop/direction"])
+        self.assertEqual(listed, [{"name": "unslop/direction", "about": update.UNSLOP_ABOUT}])
 
 
 if __name__ == "__main__":
