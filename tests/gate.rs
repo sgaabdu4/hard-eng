@@ -1,4 +1,5 @@
 mod scratch;
+mod steps;
 
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,6 +10,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use steps::copy_gate;
 
 type Tested = Result<(), Box<dyn Error>>;
 
@@ -34,9 +36,11 @@ const PROGRAMS: [(&str, &str); 2] = [
     (
         "all",
         r#"#!/bin/sh
-echo "all $*" >> "$CALLS"
+# A run of a test part asks for a log file too; the calls are told without it.
+said="$*"; words=${said% --logfile *}
+echo "all $words" >> "$CALLS"
 [ -z "${RUST_TEST_THREADS:-}" ] || echo "threads $RUST_TEST_THREADS" >> "$CALLS"
-case "$*" in
+case "$words" in
     *--list*) [ -z "${GIT_DIR:-}${GIT_INDEX_FILE:-}" ] || echo "GIT_DIR=$GIT_DIR" >> "$CALLS"; cat "$TESTS"; exit "${LISTED:-0}" ;;
     *screen_browser::*) exit "${BROWSER:-0}" ;;
     *caught::script*) sh release/x.sh || { echo "thread 'caught::script' panicked at tests/all/../caught.rs:9:5:"; echo "test result: FAILED"; exit 101; } ;;
@@ -384,10 +388,7 @@ fn the_lint_part_refuses_a_switch_off_in_any_file() -> Tested {
     let world = World::new("gate-switch-off", &["one::works"])?;
     let root = world.dir.join("project");
     fs::create_dir_all(root.join("src"))?;
-    fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("gate.sh"),
-        root.join("gate.sh"),
-    )?;
+    copy_gate(&root)?;
     let git = hard_eng::work::tool_command(Path::new("git"), &root)
         .args(["init", "-q"])
         .status()?;
@@ -437,8 +438,7 @@ fn the_lint_part_refuses_a_test_file_that_a_list_lacks_and_a_name_with_no_file()
     let world = World::new("gate-lists", &["one::works"])?;
     let root = world.dir.join("project");
     fs::create_dir_all(root.join("tests/all"))?;
-    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
-    fs::copy(own.join("gate.sh"), root.join("gate.sh"))?;
+    copy_gate(&root)?;
     let git = hard_eng::work::tool_command(Path::new("git"), &root)
         .args(["init", "-q"])
         .status()?;
@@ -810,12 +810,11 @@ fn an_old_git_is_named_before_any_test() -> Tested {
 /// A small project with one rule, one test and one check, whose state is the landed one.
 fn ruled(world: &World) -> Result<PathBuf, Box<dyn Error>> {
     let root = world.dir.join("project");
-    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
     fs::create_dir_all(root.join("tests/all"))?;
     fs::create_dir_all(root.join(".agents"))?;
     fs::create_dir_all(root.join("rules"))?;
     fs::create_dir_all(root.join("src"))?;
-    fs::copy(own.join("gate.sh"), root.join("gate.sh"))?;
+    copy_gate(&root)?;
     fs::write(root.join("src/cli.rs"), COMMANDS)?;
     fs::write(root.join("ci.yml"), "run: hard-eng one --base x\n")?;
     fs::write(root.join("tests/all/main.rs"), "mod one;\n")?;

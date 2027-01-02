@@ -27,10 +27,15 @@ impl World {
             root: top.join("project"),
             top,
         };
-        for file in ["gate.sh", ".githooks/pre-push"] {
+        for file in ["gate.sh", "gate-steps.sh", ".githooks/pre-push"] {
+            let from = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+            // While part 1 runs the scripts of the last public version, that version may have no file of steps.
+            if file == "gate-steps.sh" && !from.exists() {
+                continue;
+            }
             let to = world.root.join(file);
             fs::create_dir_all(to.parent().ok_or("no folder")?)?;
-            fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join(file), to)?;
+            fs::copy(from, to)?;
         }
         let cargo = world.top.join("bin/cargo");
         fs::create_dir(world.top.join("bin"))?;
