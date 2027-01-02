@@ -80,8 +80,11 @@ impl Split {
     }
 }
 
-/// The files that a mark names by their folder or name. Git says which files have a mark. A mark that two
-/// made-up files of the same ending have too, one beside the file and one at the top of the repository, is one
+/// The first characters of the made-up names, so that a pattern which leaves out one of them cannot leave out all.
+const FIRSTS: [char; 4] = ['a', 'm', 'z', '0'];
+
+/// The files that a mark names by their folder or name. Git says which files have a mark. A mark that each
+/// made-up file of the same ending has too, those beside the file and those at the top of the repository, is one
 /// for every file, and it leaves no file out.
 fn marked(root: &Path, base: &str, files: &[String]) -> Result<BTreeSet<String>, GitError> {
     let has_mark = |text: &[u8]| {
@@ -101,17 +104,20 @@ fn marked(root: &Path, base: &str, files: &[String]) -> Result<BTreeSet<String>,
     }
     let up = up_to_top(root);
     let stem = format!("hard-eng-probe-{}", base.get(..12).unwrap_or(base));
-    let probes = |file: &String| {
-        let name = match Path::new(file)
+    let probes = |file: &String| -> Vec<String> {
+        let ending = Path::new(file)
             .extension()
-            .and_then(|ending| ending.to_str())
-        {
-            Some(ending) => format!("{stem}.{ending}"),
-            None => stem.clone(),
-        };
-        let beside = Path::new(file).with_file_name(&name);
-        let beside = beside.to_str().unwrap_or_default().to_owned();
-        [beside, format!("{up}{name}")]
+            .and_then(|ending| ending.to_str());
+        let names = FIRSTS.map(|first| match ending {
+            Some(ending) => format!("{first}-{stem}.{ending}"),
+            None => format!("{first}-{stem}"),
+        });
+        let beside = names.iter().map(|name| {
+            let beside = Path::new(file).with_file_name(name);
+            beside.to_str().unwrap_or_default().to_owned()
+        });
+        let top = names.iter().map(|name| format!("{up}{name}"));
+        beside.chain(top).collect()
     };
     // One start of Git answers for the files and the made-up names.
     let mut asked: BTreeSet<String> = files.iter().flat_map(probes).collect();
@@ -119,10 +125,10 @@ fn marked(root: &Path, base: &str, files: &[String]) -> Result<BTreeSet<String>,
     let given = git::attributes(root, &Vec::from_iter(asked), &MARKS)?;
     let has = |path: &String, mark: &str| given.contains(&(path.clone(), mark.to_owned()));
     let is_narrow = |file: &&String| {
-        let [beside, top] = probes(file);
+        let probes = probes(file);
         MARKS
             .iter()
-            .any(|mark| has(file, mark) && !(has(&beside, mark) && has(&top, mark)))
+            .any(|mark| has(file, mark) && !probes.iter().all(|probe| has(probe, mark)))
     };
     Ok(files.iter().filter(is_narrow).cloned().collect())
 }
