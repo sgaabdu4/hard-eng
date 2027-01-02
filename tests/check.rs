@@ -1161,6 +1161,123 @@ fn a_value_that_a_later_level_empties_allows_no_skip() -> Result<(), Box<dyn Err
     Ok(())
 }
 
+/// The names of `names` whose skip stops, each skipped in a test of one spec beside the workflow.
+fn refused_skips(
+    name: &str,
+    files: &[(&str, &str)],
+    names: &[&'static str],
+) -> Result<Vec<&'static str>, Box<dyn Error>> {
+    let repo = ready(name)?;
+    for (path, body) in files {
+        let path = repo.root.join(path);
+        fs::create_dir_all(path.parent().unwrap_or(&repo.root))?;
+        fs::write(path, body)?;
+    }
+    let mut forms = vec![
+        "import { expect, test } from \"@playwright/test\";".to_owned(),
+        "test(\"pays\", async () => {".to_owned(),
+    ];
+    for name in names {
+        forms.push(format!(
+            "  test.skip(!process.env.{name}, \"needs the local fake that {name} starts\");"
+        ));
+    }
+    forms.push("  expect(1).toBe(1);\n});".to_owned());
+    let spec = repo.root.join("packages/shared/src/skips.spec.ts");
+    fs::write(spec, forms.join("\n") + "\n")?;
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr) + &text(&out.stdout);
+    let refused = |at: usize| errors.contains(&format!("skips.spec.ts:{} switch-off", at + 3));
+    Ok(names
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| refused(*at))
+        .map(|(_, name)| *name)
+        .collect())
+}
+
+#[test]
+fn a_skip_counts_only_a_step_whose_command_starts_playwright() -> Result<(), Box<dyn Error>> {
+    let step = |run: &str, name: &str| {
+        format!("      - run: {run}\n        env:\n          {name}: \"1\"\n")
+    };
+    let steps = [
+        step("echo \"we do not run playwright test here\"", "ECHO_FAKE"),
+        step("printf 'bunx playwright test'", "PRINTF_FAKE"),
+        step("grep \"playwright test\" notes.txt", "QUOTED_FAKE"),
+        step("bunx playwright install", "INSTALL_FAKE"),
+        step("bun run lint", "LINT_FAKE"),
+        step("bunx playwright test\n        if: false", "OFF_STEP_FAKE"),
+        step(
+            "bunx playwright test\n        if: ${{ false }}",
+            "OFF_EXPRESSION_FAKE",
+        ),
+        step("playwright test", "PLAIN_FAKE"),
+        step("npx --yes playwright test", "NPX_FAKE"),
+        step("pnpm exec playwright test", "PNPM_FAKE"),
+        step(
+            "yarn playwright test --shard=${{ matrix.shard }}/2",
+            "YARN_FAKE",
+        ),
+        step("xvfb-run -a bunx playwright test", "SCREEN_FAKE"),
+        step("hard-eng stack -- playwright test", "STACK_FAKE"),
+        step("bun run e2e\n        working-directory: web", "SCRIPT_FAKE"),
+        step("cd web && npm run all", "CHAIN_FAKE"),
+        step("pnpm --dir web e2e", "DIR_FAKE"),
+        step(
+            "bunx playwright test\n        if: ${{ !cancelled() }}",
+            "IF_FAKE",
+        ),
+    ];
+    let off = step("bunx playwright test", "OFF_JOB_FAKE");
+    let workflow = format!(
+        "on: push\njobs:\n  off:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n{off}  e2e:\n    runs-on: ubuntu-latest\n    steps:\n{}",
+        steps.concat()
+    );
+    let package = "{\"name\":\"web\",\"scripts\":{\"e2e\":\"playwright test\",\"all\":\"npm run e2e\",\"lint\":\"echo playwright test\"}}\n";
+    let refused = refused_skips(
+        "check-skip-command",
+        &[
+            (".github/workflows/e2e.yml", &workflow),
+            ("web/package.json", package),
+        ],
+        &[
+            "OFF_JOB_FAKE",
+            "ECHO_FAKE",
+            "PRINTF_FAKE",
+            "QUOTED_FAKE",
+            "INSTALL_FAKE",
+            "LINT_FAKE",
+            "OFF_STEP_FAKE",
+            "OFF_EXPRESSION_FAKE",
+            "PLAIN_FAKE",
+            "NPX_FAKE",
+            "PNPM_FAKE",
+            "YARN_FAKE",
+            "SCREEN_FAKE",
+            "STACK_FAKE",
+            "SCRIPT_FAKE",
+            "CHAIN_FAKE",
+            "DIR_FAKE",
+            "IF_FAKE",
+        ],
+    )?;
+    assert_eq!(
+        refused,
+        [
+            "OFF_JOB_FAKE",
+            "ECHO_FAKE",
+            "PRINTF_FAKE",
+            "QUOTED_FAKE",
+            "INSTALL_FAKE",
+            "LINT_FAKE",
+            "OFF_STEP_FAKE",
+            "OFF_EXPRESSION_FAKE",
+        ]
+    );
+    Ok(())
+}
+
 #[test]
 fn only_a_call_on_a_test_function_switches_a_test_off() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-product-words")?;

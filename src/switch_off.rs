@@ -391,20 +391,177 @@ fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
             continue;
         }
         let jobs = workflow.get("jobs").and_then(yaml_serde::Value::as_mapping);
-        for (_, job) in jobs.into_iter().flatten() {
+        for (_, job) in jobs.into_iter().flatten().filter(|(_, job)| !is_never(job)) {
             let steps = job.get("steps").and_then(yaml_serde::Value::as_sequence);
-            let steps: Vec<&yaml_serde::Value> = steps.into_iter().flatten().collect();
-            let runs = |step: &&yaml_serde::Value| {
-                step.get("run")
+            for step in steps.into_iter().flatten().filter(|step| !is_never(step)) {
+                let Some(run) = step.get("run").and_then(yaml_serde::Value::as_str) else {
+                    continue;
+                };
+                let in_defaults = |level: &yaml_serde::Value| {
+                    let run = level.get("defaults")?.get("run")?;
+                    run.get("working-directory")?.as_str().map(str::to_owned)
+                };
+                let own = step.get("working-directory");
+                let folder = own
                     .and_then(yaml_serde::Value::as_str)
-                    .is_some_and(|run| run.contains("playwright test"))
-            };
-            for step in steps.iter().filter(|step| runs(step)) {
-                set.extend(set_for_step([&workflow, job, step]));
+                    .map(str::to_owned)
+                    .or_else(|| in_defaults(job))
+                    .or_else(|| in_defaults(&workflow));
+                let folder = top.join(folder.unwrap_or_default());
+                if starts_playwright(&folder, &filled_in(run).0, 0) {
+                    set.extend(set_for_step([&workflow, job, step]));
+                }
             }
         }
     }
     set
+}
+
+/// A job or a step whose `if:` is a plain false never runs.
+fn is_never(level: &yaml_serde::Value) -> bool {
+    match level.get("if") {
+        Some(yaml_serde::Value::Bool(held)) => !held,
+        Some(yaml_serde::Value::String(text)) => {
+            let text = text.trim();
+            let inner = text
+                .strip_prefix("${{")
+                .and_then(|rest| rest.strip_suffix("}}"));
+            inner.unwrap_or(text).trim() == "false"
+        }
+        _ => false,
+    }
+}
+
+/// A text with `x` for each `${{ }}` expression, and whether it holds a value even where each expression that can be
+/// empty is empty.
+fn filled_in(text: &str) -> (String, bool) {
+    let (mut plain, mut holds, mut rest) = (String::new(), false, text);
+    while let Some((before, after)) = rest.split_once("${{")
+        && let Some((inner, tail)) = after.split_once("}}")
+    {
+        // The last choice of `a || b` is what stands where all before it are empty.
+        let last = inner.rsplit("||").next().unwrap_or_default().trim();
+        let is_text = last.len() > 2 && last.starts_with('\'') && last.ends_with('\'');
+        let is_literal = is_text || matches!(last, "true" | "false") || last.parse::<f64>().is_ok();
+        holds |= !before.is_empty() || is_literal;
+        plain.push_str(before);
+        plain.push('x');
+        rest = tail;
+    }
+    plain.push_str(rest);
+    (plain, holds || !rest.is_empty())
+}
+
+/// Scripts that start other scripts are followed this far.
+const SCRIPT_DEPTH: usize = 4;
+
+/// Whether a command of the text starts the tests of Playwright, itself or through a script of a package.
+fn starts_playwright(folder: &Path, text: &str, depth: usize) -> bool {
+    let mut folder = folder.to_owned();
+    crate::guard::programs(text).iter().any(|words| {
+        if let [first, .., to] | [first @ to] = words.as_slice()
+            && first == "cd"
+        {
+            folder.push(to);
+            return false;
+        }
+        let first = words.first().map_or("", String::as_str);
+        // These put their own words before the command that they start.
+        let is_wrapped = matches!(first, "xvfb-run" | "cross-env")
+            && (1..words.len())
+                .any(|at| command_starts(&folder, words.get(at..).unwrap_or_default(), depth));
+        let behind = words.iter().position(|word| word == "--");
+        let behind = behind.and_then(|at| words.get(at + 1..));
+        is_wrapped
+            || command_starts(&folder, words, depth)
+            || behind.is_some_and(|words| command_starts(&folder, words, depth))
+    })
+}
+
+fn command_starts(folder: &Path, words: &[String], depth: usize) -> bool {
+    let Some((first, rest)) = words.split_first() else {
+        return false;
+    };
+    let first = first.rsplit('/').next().unwrap_or(first);
+    match first {
+        "npx" | "bunx" => {
+            let at = rest.iter().position(|word| !word.starts_with('-'));
+            is_test_run(at.and_then(|at| rest.get(at..)).unwrap_or_default())
+        }
+        "bun" | "npm" | "pnpm" | "yarn" => script_starts(folder, first, rest, depth),
+        _ => is_test_run(words),
+    }
+}
+
+/// `playwright test`, also by the file of its package.
+fn is_test_run(words: &[String]) -> bool {
+    let Some((first, rest)) = words.split_first() else {
+        return false;
+    };
+    if first == "node" {
+        return is_test_run(rest);
+    }
+    let last = first.rsplit('/').next().unwrap_or(first);
+    let is_it = last.split('@').next() == Some("playwright")
+        || first.starts_with("@playwright/test")
+        || first.ends_with("playwright/cli.js")
+        || first.ends_with("playwright/test/cli.js");
+    let told = rest.iter().find(|word| !word.starts_with('-'));
+    is_it && told.is_some_and(|word| word == "test")
+}
+
+/// A package manager starts Playwright itself, or a script of a package whose text does.
+fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -> bool {
+    let mut folder = folder.to_owned();
+    let mut package = None;
+    let mut words = words.iter();
+    let mut is_run = false;
+    while let Some(word) = words.next() {
+        let (option, value) = match word.split_once('=') {
+            Some((option, value)) => (option, Some(value.to_owned())),
+            None => (word.as_str(), None),
+        };
+        match option {
+            "--cwd" | "--prefix" | "--dir" | "-C" => {
+                folder.push(value.or_else(|| words.next().cloned()).unwrap_or_default());
+            }
+            "--filter" | "-F" | "--workspace" | "-w" | "workspace" => {
+                package = value.or_else(|| words.next().cloned());
+            }
+            "-r" | "--recursive" | "--workspaces" => package = Some(String::new()),
+            "run" | "run-script" => is_run = true,
+            "exec" | "x" | "dlx" if !is_run => {
+                let rest: Vec<String> = words.skip_while(|word| *word == "--").cloned().collect();
+                return is_test_run(&rest);
+            }
+            option if option.starts_with('-') => {}
+            name => {
+                let rest: Vec<String> = words.cloned().collect();
+                let is_own = manager != "npm"
+                    && is_test_run(&[&[name.to_owned()], rest.as_slice()].concat());
+                // `npm` starts a script by its bare name only for `test`, and `bun test` is a runner of its own.
+                let is_script = is_run
+                    || match manager {
+                        "npm" => matches!(name, "test" | "t"),
+                        "bun" => name != "test",
+                        _ => true,
+                    };
+                if is_own || !is_script || depth >= SCRIPT_DEPTH {
+                    return is_own;
+                }
+                let wanted = crate::guard::Packed {
+                    name: if name == "t" { "test" } else { name }.to_owned(),
+                    package,
+                    after: rest,
+                    ..Default::default()
+                };
+                return crate::live_data::packaged(&folder, &wanted)
+                    .iter()
+                    .any(|(folder, text)| starts_playwright(Path::new(folder), text, depth + 1));
+            }
+        }
+    }
+    false
 }
 
 /// The names that hold a value in the environment of a step: a later level replaces the value of an earlier one, and an
