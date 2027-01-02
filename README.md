@@ -25,7 +25,7 @@ flowchart LR
 | :---: | :---: | :---: | :---: |
 | kinds of checks, from leaked passwords to slow database calls | times it stopped good work, in 36 trial runs of correct work | to check a small edit in a real web app, each time the agent stops | words are all that an agent must read at its start |
 
-[Why](#why) · [Example](#example) · [Checks](#checks) · [Stacks and tools](#stacks-and-tools) · [How a change travels](#how-a-change-travels) · [Hard problems](#hard-problems) · [Architecture](#architecture) · [Learning](#learning) · [Start](#start)
+[Why](#why) · [Example](#example) · [Checks](#checks) · [Stacks and tools](#stacks-and-tools) · [How a change travels](#how-a-change-travels) · [Hard problems](#hard-problems) · [Architecture](#architecture) · [Learning](#learning) · [Start](#start) · [Limits](#limits)
 
 ---
 
@@ -177,14 +177,18 @@ A release, a deletion and a change of live data still wait for a person's yes: t
 | Agents go in circles: repair one fault, meet the next | every fault in one answer, with file, line and next step | the agent repairs them in one go |
 | A strict check stops good work | the rules are tried on bad **and** good code, and each part on more than 70 cases from real projects | 0 wrong stops in 36 runs of correct work |
 | A strict check is slow | only what the change reaches, and nothing twice that has passed | about 2 seconds at the end of a turn |
-| A Git command throws away unsaved work | before it runs, the changed, staged and untracked files and links are copied to Hard Eng's data folder on this machine, at most 2,000 files and 100 MB for one command. New files with secrets that Git does not ignore are copied too. A copy goes after 14 days at the next copy or check, and sooner when all are over 1 GB. Ignored files, submodules, a repository inside the project and a staged text that differs from the working file are not kept | the command runs, and in Claude Code and Codex one line says where the copy is |
-| An agent goes around the check | a guard reads each shell command, and `decide` takes only proofs from GitHub's own run | the agent's own `gh pr merge` is refused |
+| A Git command throws away unsaved work | before it runs, the changed and untracked files are copied to Hard Eng's data folder, up to 2,000 files and 100 MB, kept 14 days | the command runs, and in Claude Code and Codex one line says where the copy is |
+| An agent goes around the check | a guard reads each shell command, also inside `sh -c`, `eval`, `python -c` and `node -e`, and `decide` takes only proofs from GitHub's own run | `--no-verify`, a new hooks path, a new `gh` alias, a merge through `gh pr merge` or `gh api` are refused |
+| A repair comes with a test that would pass anyway | the test that the plan names as the proof of a fix runs on the old code, where its own check must fail, and on the new code, where it must pass | push and merge wait for that proof |
+| A reviewer finds new faults each round | a second agent reads the change; a fault that comes back asks for another design, not a patch | after 4 rounds with a must-fix point, only a smaller branch is read again, and the agent is told to take the failing part out |
 | A green test that tests nothing | mutation testing: `.he/hard-eng faults` plants small faults in TypeScript and JavaScript and runs the tests | each planted fault that no test finds is named by file and line |
 | Old code has thousands of findings | they are counted once, and only new ones stop a change | the count goes down with each ordinary request |
 
 **How this was measured:** [`evals/`](evals/) has 24 tasks for an agent: half are correct work, half hide a fault. Each one ran three times, and code graded the answers. 69 of 72 were right (25 December 2026).
 
-**What stands behind it:** about 200,000 lines of Rust and 4,800 tests.
+**How Hard Eng holds itself:** each line of its release notes needs a new test that fails on the last public version and passes on the new one. A version goes into main only after a run beside the last public one on the same real cases, with no row worse. Tests hold this page to the code too: its tables, counts, platforms and drawings.
+
+**What stands behind it:** more than 200,000 lines of Rust in the program, and 5,000 tests that hold it.
 
 ## Architecture
 
@@ -248,4 +252,10 @@ It gets the program, compares its checksum, and shows the next steps. After that
 | See each setting | `.he/hard-eng read settings` |
 | See each command | `.he/hard-eng help` |
 
-Runs on Macs with Apple silicon and on Linux with an Intel or AMD processor.
+## Limits
+
+- Runs on Macs with Apple silicon and on Linux with an Intel or AMD processor. There is no build for Windows, an Intel Mac or Linux on ARM.
+- WebKit runs on Linux only.
+- It runs no tests of Go, Rust, Java, Kotlin, Ruby or other languages it does not judge. It names such files.
+- It opens web pages only, not the screens of a phone app, and builds no Xcode project outside a Flutter app.
+- On GitLab, `delivered`, `request closes` and the check of an iPhone app are not there yet.
