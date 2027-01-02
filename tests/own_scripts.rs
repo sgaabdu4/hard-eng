@@ -406,9 +406,12 @@ fn a_store_that_cannot_be_written_leaves_bunx_out_and_goes_on_with_bun() -> Test
     assert_eq!(code, Some(0), "{told}");
     // Another account could add a program to a folder that the group can write.
     mode(&beside, 0o775)?;
+    // And one that can write the folder of bun could swap it.
+    mode(&tools, 0o775)?;
     let (code, told) = install()?;
     assert_eq!(code, Some(0), "{told}");
     assert_eq!(fs::metadata(&beside)?.permissions().mode() & 0o7777, 0o755);
+    assert_eq!(fs::metadata(&tools)?.permissions().mode() & 0o7777, 0o755);
 
     let refused = |told_of: &str| -> Tested {
         mode(&beside, 0o555)?;
@@ -421,6 +424,15 @@ fn a_store_that_cannot_be_written_leaves_bunx_out_and_goes_on_with_bun() -> Test
         );
         let (code, told) = installed?;
         assert_ne!(code, Some(0), "{told_of}: {told}");
+        let step = "Remove it, then run hard-eng tools install bun again.";
+        let named = format!(
+            "{} is not safe to put on PATH",
+            hard_eng::git::shown(&beside)
+        );
+        assert!(
+            told.contains(&named) && told.contains(step),
+            "{told_of}: {told}"
+        );
         Ok(())
     };
     // The right text in a file that others can write, or that does not run, is not the script.
@@ -436,5 +448,44 @@ fn a_store_that_cannot_be_written_leaves_bunx_out_and_goes_on_with_bun() -> Test
     }
     fs::write(beside.join("git"), "#!/bin/sh\n")?;
     refused("another file")?;
+    Ok(())
+}
+
+#[test]
+fn a_script_of_a_store_that_cannot_be_written_gets_no_bad_folder_on_path() -> Tested {
+    let (repo, data) = with_bun(
+        "own-scripts-bad-folder",
+        "command -v git >../../../log && { command -v bunx >>../../../log || true; }",
+    )?;
+    let tools = data.join("hard-eng/tools/bun");
+    let pin = hard_eng::tools::embedded_lock()?;
+    let pin = &pin.tools.get("bun").ok_or("no pin")?.version;
+    let beside = tools.join(format!("bin-{pin}"));
+    let mode = |folder: &Path, mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode));
+    let program = |name: &str| -> Tested {
+        fs::write(beside.join(name), "#!/bin/sh\necho planted\n")?;
+        mode(&beside.join(name), 0o755)?;
+        Ok(())
+    };
+    // A wrong bunx alone, then beside a program of another name.
+    for planted in ["bunx", "git"] {
+        fs::create_dir_all(&beside)?;
+        program(planted)?;
+        mode(&beside, 0o555)?;
+        mode(&tools, 0o555)?;
+        let is_writable = fs::write(tools.join("new"), "").is_ok();
+        let ran = with_data(&repo, &data, &["scripts", "--base", &repo.base]);
+        mode(&tools, 0o755)?;
+        mode(&beside, 0o755)?;
+        assert!(
+            !is_writable,
+            "this user can still write into a read-only folder"
+        );
+        let (code, told) = ran?;
+        assert_eq!(code, Some(0), "{planted}: {told}");
+        assert!(told.contains("bunx is left out"), "{planted}: {told}");
+        let found = fs::read_to_string(repo.root.with_file_name("log"))?;
+        assert!(!found.contains("/tools/bun/bin-"), "{planted}: {found}");
+    }
     Ok(())
 }

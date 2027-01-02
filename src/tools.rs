@@ -110,6 +110,8 @@ pub enum ToolsError {
         actual: String,
     },
     Linked(String),
+    /// A folder that goes on PATH, and that hard-eng cannot make safe.
+    BunxFolder(String),
     Io(String),
     NoDataFolder,
     NotInstalled {
@@ -192,6 +194,10 @@ impl fmt::Display for ToolsError {
             ToolsError::Linked(path) => write!(
                 out,
                 "{path} is a symbolic link, so the tools installed under it cannot be trusted. Remove the link, then run hard-eng tools install."
+            ),
+            ToolsError::BunxFolder(path) => write!(
+                out,
+                "{path} is not safe to put on PATH: it holds more than the bunx that hard-eng writes, or another account owns or can change it. Remove it, then run hard-eng tools install bun again."
             ),
             ToolsError::Io(reason) => write!(
                 out,
@@ -709,8 +715,8 @@ fn bunx_text(version: &str) -> String {
 
 /// A step of CI calls `bunx`, which the archive of bun does not hold as a file. It goes into a folder
 /// beside the version folder, because each program judges that folder by its content hash.
-/// The folder goes on PATH and may come back from a cache, so it holds that script and no more, and no
-/// other account can write into it.
+/// The folder goes on PATH and may come back from a cache, so it holds that script and no more. It, the
+/// script and the folder of the tool are of this account, and no other one can write into them.
 pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError> {
     let named = version.file_name().and_then(|name| name.to_str());
     let named = named.filter(|name| name.starts_with(|first: char| first.is_ascii_digit()));
@@ -720,8 +726,19 @@ pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError>
     let folder = tool.join(format!("bin-{named}"));
     let script = folder.join("bunx");
     let text = bunx_text(named);
-    if fs::symlink_metadata(&folder).is_ok_and(|found| !found.is_dir()) {
-        fs::remove_file(&folder).map_err(io_error)?;
+    // Who can write into the folder of the tool can swap the folder below it.
+    let above = fs::symlink_metadata(tool).map_err(io_error)?;
+    if !is_own(&above) {
+        return Err(ToolsError::BunxFolder(crate::git::shown(tool)));
+    }
+    if is_open_to_others(&above) {
+        close_to_others(tool, &above)?;
+    }
+    match fs::symlink_metadata(&folder) {
+        Ok(found) if !found.is_dir() => fs::remove_file(&folder).map_err(io_error)?,
+        // Its owner can fill it again at any time.
+        Ok(found) if !is_own(&found) => fs::remove_dir_all(&folder).map_err(io_error)?,
+        _ => {}
     }
     fs::create_dir_all(&folder).map_err(io_error)?;
     if is_open_to_others(&fs::symlink_metadata(&folder).map_err(io_error)?) {
@@ -752,12 +769,24 @@ pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError>
     written.map(|()| Some(folder))
 }
 
-/// If the file is the script as it is written here: no link, mode 0755 and this text.
+/// If the file is the script as it is written here: no link, of this account, mode 0755 and this text.
 fn is_bunx(script: &Path, text: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    fs::symlink_metadata(script)
-        .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o7777 == 0o755)
-        && fs::read(script).is_ok_and(|held| held == text.as_bytes())
+    fs::symlink_metadata(script).is_ok_and(|found| {
+        found.is_file() && is_own(&found) && found.permissions().mode() & 0o7777 == 0o755
+    }) && fs::read(script).is_ok_and(|held| held == text.as_bytes())
+}
+
+fn is_own(found: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    found.uid() == nix::unistd::geteuid().as_raw()
+}
+
+/// Takes the right to write from the group and the others, and leaves the other bits.
+fn close_to_others(folder: &Path, found: &fs::Metadata) -> Result<(), ToolsError> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = found.permissions().mode() & 0o7755;
+    fs::set_permissions(folder, fs::Permissions::from_mode(mode)).map_err(io_error)
 }
 
 /// If the group or others can write into it.
@@ -779,16 +808,19 @@ fn tell_left_out(error: &ToolsError) {
     eprintln!("hard-eng: bunx is left out, because it cannot be written beside bun: {error}");
 }
 
-/// If the folder beside the version holds anything but the script as it is written here, is open to
-/// others, or cannot be read. `tools install` puts it on PATH for later steps, so such a folder still stops it.
-fn holds_other(version: &Path) -> bool {
-    let Some(named) = version.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    let folder = version.with_file_name(format!("bin-{named}"));
-    match fs::symlink_metadata(&folder) {
+/// The folder that stops `tools install`, which puts the folder beside the version on PATH for later
+/// steps: that of the tool when another account owns it or can write into it, else the one beside the
+/// version when it holds anything but the script as it is written here, or cannot be read.
+fn unsafe_folder(version: &Path) -> Option<PathBuf> {
+    let (tool, named) = (version.parent()?, version.file_name()?.to_str()?);
+    let is_kept = |found: &fs::Metadata| is_own(found) && !is_open_to_others(found);
+    if !fs::symlink_metadata(tool).is_ok_and(|found| is_kept(&found)) {
+        return Some(tool.to_owned());
+    }
+    let folder = tool.join(format!("bin-{named}"));
+    let is_unsafe = match fs::symlink_metadata(&folder) {
         Err(error) => error.kind() != io::ErrorKind::NotFound,
-        Ok(found) if !found.is_dir() || is_open_to_others(&found) => true,
+        Ok(found) if !found.is_dir() || !is_kept(&found) => true,
         Ok(_) => fs::read_dir(&folder).map_or(true, |mut entries| {
             entries.any(|entry| {
                 !entry.is_ok_and(|entry| {
@@ -796,7 +828,8 @@ fn holds_other(version: &Path) -> bool {
                 })
             })
         }),
-    }
+    };
+    is_unsafe.then_some(folder)
 }
 
 fn length(value: usize) -> [u8; 8] {
@@ -981,11 +1014,14 @@ pub fn install(
     refuse_links(data, name, &tool.version)?;
     let bunx = |dir: &Path| match name {
         "bun" => match bunx_beside(dir) {
-            Err(error) if !holds_other(dir) => {
-                tell_left_out(&error);
-                Ok(())
-            }
-            done => done.map(drop),
+            Ok(_) => Ok(()),
+            Err(error) => match unsafe_folder(dir) {
+                Some(folder) => Err(ToolsError::BunxFolder(crate::git::shown(&folder))),
+                None => {
+                    tell_left_out(&error);
+                    Ok(())
+                }
+            },
         },
         _ => Ok(()),
     };
