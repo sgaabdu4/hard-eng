@@ -610,19 +610,22 @@ program_of() {
 # so `ps` tells it there, behind the arguments. Neither the lister nor this shell carries the mark, since it is unset first.
 marked() {
     if [ -d /proc/self ]; then
-        grep -lzxF -- "$run_mark" /proc/[0-9]*/environ 2>/dev/null | sed 's|^/proc/||; s|/environ$||'
+        # The list of processes can be longer than one command takes, so it goes through xargs; printf is built in.
+        printf '%s\0' /proc/[0-9]*/environ | xargs -0 grep -lzxF -- "$run_mark" 2>/dev/null | sed 's|^/proc/||; s|/environ$||'
         return 0
     fi
-    /bin/ps -A -E -ww -o pid=,command= | awk -v mark="$run_mark" '{ for (i = 2; i <= NF; i++) if ($i == mark) { print $1; next } }'
+    # A list that could not be read would let every leftover live on unseen.
+    said=$(/bin/ps -A -E -ww -o pid=,command=) || { echo "gate: ps could not list the processes." >&2; return 1; }
+    printf '%s\n' "$said" | awk -v mark="$run_mark" '$1 ~ /^[0-9]+$/ { for (i = 2; i <= NF; i++) if ($i == mark) { print $1; next } }'
 }
 
 # Names and ends what still runs with the mark. A process that ends this moment gets a second; the rest fails the run.
 end_left() {
     unset HARD_ENG_TEST_RUN
-    left=$(marked)
+    left=$(marked) || return 1
     [ -n "$left" ] || return 0
     sleep 1
-    left=$(marked)
+    left=$(marked) || return 1
     [ -n "$left" ] || return 0
     for pid in $left; do
         printf 'gate: still running: %s %s\n' "$pid" "$(ps -o command= -p "$pid" 2>/dev/null | cut -c1-200)" >&2
@@ -647,7 +650,7 @@ guarded() {
     export "$run_mark"
     guard=$(mktemp -d)
     other=
-    trap '[ -z "$other" ] || { kill "$other"; wait "$other"; } 2>/dev/null || :; end_left >/dev/null 2>&1 || :; rm -rf -- "$guard" "$guard.beside" "$guard.digests" 2>/dev/null || :' EXIT
+    trap '[ -z "$other" ] || { kill "$other"; wait "$other"; } 2>/dev/null || :; end_left || :; rm -rf -- "$guard" "$guard.beside" "$guard.digests" 2>/dev/null || :' EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM

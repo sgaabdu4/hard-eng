@@ -38,12 +38,12 @@ fn gate(dir: &Path, leave: Option<&Path>) -> Result<(Option<i32>, String), Box<d
     Ok((out.status.code(), String::from_utf8(out.stderr)?))
 }
 
+/// Whether the process runs. One that ended but that no parent has reaped yet does not.
 fn lives(pid: &str) -> Result<bool, Box<dyn Error>> {
-    Ok(Command::new("kill")
-        .args(["-0", pid])
-        .output()?
-        .status
-        .success())
+    let out = Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()?;
+    Ok(out.status.success() && !String::from_utf8(out.stdout)?.trim_start().starts_with('Z'))
 }
 
 #[test]

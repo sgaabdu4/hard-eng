@@ -139,8 +139,11 @@ fn an_endless_loop_reaches_the_limit_of_work_that_all_starts_share() -> Test {
 fn a_process_that_left_the_group_and_holds_the_output_does_not_hold_the_job() -> Test {
     let begun = std::time::Instant::now();
     let out = limited(60, 2, 60).output(shell(
-        "echo report; perl -MPOSIX -e 'setsid; exec @ARGV' sleep 60 & exit 0",
+        "echo report; perl -MPOSIX -e 'setsid; exec @ARGV' sleep 60 & echo $! >&2; exit 0",
     ))?;
+    // The case leaves its process behind on purpose, so it ends it itself: no test may leave one running.
+    let left = String::from_utf8(out.stderr.clone())?.trim().to_owned();
+    Command::new("kill").arg(&left).status()?;
     assert!(out.status.success(), "{:?}", out.status);
     assert_eq!(out.stdout, b"report\n");
     assert!(begun.elapsed() < Duration::from_secs(30));

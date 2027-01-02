@@ -59,7 +59,9 @@ def marked(setting: str) -> list[int]:
         wanted = setting.encode()
         return [int(one.name) for one in PROCESSES.iterdir() if one.name.isdigit() and wanted in _environment(one)]
     words = ["/bin/ps", "-A", "-E"] if sys.platform == "darwin" else ["ps", "-A", "e"]
-    said = subprocess.run([*words, "-ww", "-o", "pid=,command="], capture_output=True, text=True, errors="replace", check=False)
+    # `ps` shows its own environment too, so it gets none of the marks.
+    quiet = {name: value for name, value in os.environ.items() if name not in (MARK, "HARD_ENG_TEST_RUN")}
+    said = subprocess.run([*words, "-ww", "-o", "pid=,command="], capture_output=True, text=True, errors="replace", check=False, env=quiet)
     if said.returncode:
         # A list that could not be read would let every leftover live on unseen.
         raise RuntimeError(f"{' '.join(words)} could not list the processes: {said.stderr.strip()}")

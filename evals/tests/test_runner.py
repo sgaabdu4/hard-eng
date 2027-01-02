@@ -926,6 +926,11 @@ class Grade(unittest.TestCase):
 
 
 class Children(unittest.TestCase):
+    def test_a_system_without_proc_does_not_take_its_own_lister_for_a_leftover(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="evals-test-") as folder:
+            with mock.patch("sandbox.PROCESSES", Path(folder, "nothing")), mock.patch.dict(os.environ, {"HARD_ENG_TEST_RUN": "alone"}):
+                self.assertEqual(sandbox.marked("HARD_ENG_TEST_RUN=alone"), [])
+
     def test_a_system_without_proc_still_ends_a_child_in_a_session_of_its_own(self) -> None:
         # A Mac has no /proc: there a child that left the group of its command lived on for hours.
         with tempfile.TemporaryDirectory(prefix="evals-test-") as folder:
