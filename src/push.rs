@@ -704,8 +704,9 @@ impl Push<'_> {
         let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-push").map_err(io)?;
         let steps = Step::of(&self.top, base, commit)?;
         let whole = Step::whole(base, commit);
-        let mut versions = written(&self.top, &steps)?;
-        let whole = written(&self.top, [&whole])?;
+        let mut shared = git::Blobs::new();
+        let mut versions = written(&self.top, &steps, &mut shared)?;
+        let whole = written(&self.top, [&whole], &mut shared)?;
         know_base(&mut versions, &whole);
         let pushed = Pushed::write(folder.path(), once(versions.into_iter().chain(whole)))?;
         self.judged_by_scan(branch, base, folder.path(), &pushed, words)
@@ -720,8 +721,10 @@ impl Push<'_> {
         commit: &str,
         words: &str,
     ) -> Result<Summary, CheckError> {
-        let mut judged = written(&self.top, [&Step::whole(base, commit)])?;
-        let mut versions = written(&self.top, &Step::of(&self.top, base, commit)?)?;
+        let mut shared = git::Blobs::new();
+        let mut judged = written(&self.top, [&Step::whole(base, commit)], &mut shared)?;
+        let steps = Step::of(&self.top, base, commit)?;
+        let mut versions = written(&self.top, &steps, &mut shared)?;
         know_base(&mut versions, &judged);
         judged.retain(|version| self.top.join(&version.path).starts_with(&self.full));
         versions.retain(|version| !judged.iter().any(|whole| whole.holds(version)));

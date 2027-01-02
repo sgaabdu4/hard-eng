@@ -22,7 +22,7 @@ pub(super) struct Pushed {
 pub(super) struct Version {
     pub(super) commit: String,
     pub(super) path: String,
-    pub(super) bytes: Vec<u8>,
+    pub(super) bytes: Arc<[u8]>,
     pub(super) lines: Option<BTreeMap<u32, String>>,
     /// The packed states of the file in the parents and the base, which are sent or read.
     pub(super) known: Vec<Arc<[u8]>>,
@@ -69,11 +69,15 @@ impl Step {
     }
 
     /// The files that the commit writes. Of a merge, the lines that no parent holds.
-    pub(super) fn written(&self, top: &Path) -> Result<Vec<Version>, CheckError> {
+    pub(super) fn written(
+        &self,
+        top: &Path,
+        shared: &mut git::Blobs,
+    ) -> Result<Vec<Version>, CheckError> {
         let mut parents = self.from.iter();
         let mut versions: Vec<Version> = Vec::new();
         if let Some(first) = parents.next() {
-            for file in git::written_between(top, first, &self.commit)? {
+            for file in git::written_between(top, first, &self.commit, shared)? {
                 versions.push(Version {
                     commit: self.commit.clone(),
                     path: file.path,
@@ -85,7 +89,7 @@ impl Step {
         }
         for parent in parents {
             let mut others: BTreeMap<String, git::Written> =
-                git::written_between(top, parent, &self.commit)?
+                git::written_between(top, parent, &self.commit, shared)?
                     .into_iter()
                     .map(|file| (file.path.clone(), file))
                     .collect();
@@ -113,11 +117,12 @@ impl Step {
 pub(super) fn written<'a>(
     top: &Path,
     steps: impl IntoIterator<Item = &'a Step>,
+    shared: &mut git::Blobs,
 ) -> Result<Vec<Version>, CheckError> {
     let mut versions = Vec::new();
     let mut started: BTreeMap<String, Vec<Arc<[u8]>>> = BTreeMap::new();
     for step in steps {
-        for mut version in step.written(top)? {
+        for mut version in step.written(top, shared)? {
             match started.get(&version.path) {
                 Some(start) => version.known.extend(start.iter().cloned()),
                 None => {
@@ -197,7 +202,7 @@ impl Pushed {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(io)?;
         }
-        fs::write(target, version.bytes).map_err(io)?;
+        fs::write(target, &version.bytes).map_err(io)?;
         match version.lines {
             Some(lines) => self
                 .added
