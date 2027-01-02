@@ -136,6 +136,7 @@ impl Pushed {
             added: Added {
                 lines: Vec::new(),
                 unknown: Vec::new(),
+                known: std::collections::BTreeMap::new(),
             },
             copies: Vec::new(),
         };

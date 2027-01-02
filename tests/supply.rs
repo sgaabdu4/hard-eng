@@ -1275,3 +1275,164 @@ fn each_package_counts_as_new_when_the_lock_of_the_base_cannot_be_read() -> Fine
     has(&check(&repo)?, false, &["lodash@4.17.20: GHSA-new"]);
     Ok(())
 }
+
+type Entries<'a> = [(&'a str, &'a [u8])];
+
+fn zipped(
+    members: &Entries<'_>,
+    method: zip::CompressionMethod,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, content) in members {
+        let options = zip::write::SimpleFileOptions::default().compression_method(method);
+        zip.start_file(*name, options)?;
+        zip.write_all(content)?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
+fn tarred(members: &Entries<'_>) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut tar = tar::Builder::new(Vec::new());
+    for (name, content) in members {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, name, *content)?;
+    }
+    Ok(tar.into_inner()?)
+}
+
+/// The archive in the form that the end of its name tells.
+fn packed(name: &str, members: &Entries<'_>) -> Result<Vec<u8>, Box<dyn Error>> {
+    Ok(match name.rsplit('.').next() {
+        Some("zip") => zipped(members, zip::CompressionMethod::Deflated)?,
+        Some("jar") => zipped(members, zip::CompressionMethod::Stored)?,
+        Some("tar") => tarred(members)?,
+        _ => {
+            let mut gzip =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            gzip.write_all(&tarred(members)?)?;
+            gzip.finish()?
+        }
+    })
+}
+
+fn put(repo: &Repo, path: &str, bytes: &[u8]) -> Result<String, Box<dyn Error>> {
+    fs::write(repo.root.join(path), bytes)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", path])?;
+    git(&repo.root, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn a_member_of_an_archive_that_did_not_change_is_no_finding_again() -> Fine {
+    let mut repo = project("supply-archive-members")?;
+    let start = repo.base.clone();
+    let database = ["postgres://shop:hx7Kq2mVb9", "@db.example-shop.com/shop"].concat();
+    let old = format!("{PLANTED}\nurl = '{database}'\n");
+    let inner = zipped(
+        &[("a.md", PLANTED.as_bytes())],
+        zip::CompressionMethod::Stored,
+    )?;
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(PLANTED.as_bytes())?;
+    let notes = gzip.finish()?;
+    for name in ["guides.zip", "guides.jar", "guides.tar", "guides.tgz"] {
+        git(&repo.root, &["reset", "-q", "--hard", &start])?;
+        let mut members: Vec<(&str, &[u8])> = vec![
+            ("a.md", old.as_bytes()),
+            ("certs/a.pfx", b"store\n"),
+            ("notes.md.gz", &notes),
+        ];
+        if name == "guides.jar" {
+            members.push(("inner.zip", &inner));
+        }
+        repo.base = put(&repo, name, &packed(name, &members)?)?;
+        members.push(("b.md", b"b\n"));
+        fs::write(repo.root.join(name), packed(name, &members)?)?;
+        has(&check(&repo)?, true, &[]);
+
+        let longer = format!("{old}more = PLANTED-another-value\n");
+        members[0].1 = longer.as_bytes();
+        fs::write(repo.root.join(name), packed(name, &members)?)?;
+        let out = check(&repo)?;
+        has(&out, false, &[&format!("{name}:1 test.planted (secrets)")]);
+        assert!(!said(&out).contains("pkcs12"), "{}", said(&out));
+    }
+    Ok(())
+}
+
+/// The stand-in scanners, with one that names each made-up value by the rule for a plain password.
+fn password_scanners(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let folder = scratch(name)?;
+    for entry in fs::read_dir(ws::command::SCANNERS.1)? {
+        let entry = entry?;
+        let text = fs::read_to_string(entry.path())?;
+        let target = folder.join(entry.file_name());
+        fs::write(&target, text.replace("test.planted", "hard-eng.password"))?;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(folder)
+}
+
+#[test]
+fn a_member_path_is_judged_as_the_path_of_a_file() -> Fine {
+    let repo = project("supply-archive-paths")?;
+    let scanners = password_scanners("supply-archive-paths-scanners")?;
+    let env = [(
+        ws::command::SCANNERS.0,
+        hard_eng::git::path_text(&scanners)?,
+    )];
+    let text = "password: 'PLANTED-password123'\n";
+    let judged = |name: &str, member: &str| -> Result<Output, Box<dyn Error>> {
+        let archive = packed(name, &[(member, text.as_bytes())])?;
+        fs::write(repo.root.join(name), archive)?;
+        let out = repo.run_with_env("check", &env)?;
+        fs::remove_file(repo.root.join(name))?;
+        Ok(out)
+    };
+    for name in ["guides.zip", "guides.jar", "guides.tar", "guides.tgz"] {
+        // A tar file cannot hold the last of these names.
+        let is_zip = name.ends_with(".zip") || name.ends_with(".jar");
+        let out = judged(name, "x/skills/guide.md")?;
+        has(&out, true, &[]);
+        let stops = format!("{name}:1 hard-eng.password (secrets)");
+        has(&judged(name, "x/notes.txt")?, false, &[&stops]);
+        if is_zip {
+            has(&judged(name, "x/skills/../notes.md")?, false, &[&stops]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_earlier_commit_of_an_archive_answers_only_for_the_members_that_it_brought() -> Fine {
+    let mut repo = project("supply-archive-commits")?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let old: (&str, &[u8]) = ("a.md", PLANTED.as_bytes());
+    let more: (&str, &[u8]) = ("b.md", b"b\n");
+    let first = put(&repo, "guides.zip", &packed("guides.zip", &[old])?)?;
+    let second = put(&repo, "guides.zip", &packed("guides.zip", &[old, more])?)?;
+    let short = |commit: &str| commit.get(..12).map(str::to_owned).ok_or("short");
+    let out = check(&repo)?;
+    has(&out, false, &["guides.zip:1 test.planted (secrets)"]);
+    assert!(!said(&out).contains("in commit"), "{}", said(&out));
+
+    put(
+        &repo,
+        "guides.zip",
+        &packed("guides.zip", &[("a.md", b"a\n"), more])?,
+    )?;
+    let line = format!("guides.zip:1 test.planted in commit {}", short(&first)?);
+    let out = check(&repo)?;
+    has(&out, false, &[&line]);
+    assert!(!said(&out).contains(&short(&second)?), "{}", said(&out));
+
+    // A file that Git ignores now is read by nobody, so it makes no member known.
+    git(&repo.root, &["reset", "-q", "--hard", &first])?;
+    git(&repo.root, &["rm", "-q", "--cached", "guides.zip"])?;
+    fs::write(repo.root.join(".git/info/exclude"), "guides.zip\n")?;
+    git(&repo.root, &["commit", "-qm", "gone"])?;
+    has(&check(&repo)?, false, &[&line]);
+    Ok(())
+}

@@ -38,6 +38,7 @@ fn added(files: &[(&str, &[u32])]) -> Added {
     Added {
         lines: lines.collect(),
         unknown: Vec::new(),
+        known: Default::default(),
     }
 }
 

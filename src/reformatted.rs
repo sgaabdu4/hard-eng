@@ -245,6 +245,7 @@ impl<'a> Reformatted<'a> {
         let added = Added {
             lines,
             unknown: added.unknown.clone(),
+            known: added.known.clone(),
         };
         Ok(Some(Narrowed { added, files }))
     }

@@ -34,3 +34,4 @@ Fixes on test rows	plan_run::a_test_row_keeps_its_fixes_and_same_cause
 Reason of a case	review_run::a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case
 Re-run of failed jobs	decide::a_job_carried_over_by_a_rerun_of_failed_jobs_names_the_rerun_of_all_jobs
 Same cause	review_run::a_repair_covers_each_other_place_of_the_change_with_the_same_cause
+Archive members	supply::a_member_of_an_archive_that_did_not_change_is_no_finding_again

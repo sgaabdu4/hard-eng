@@ -577,10 +577,7 @@ impl Scope {
         changes: &[Change],
     ) -> Result<Added, CheckError> {
         if self.picked.is_empty() {
-            return Ok(Added {
-                lines: Vec::new(),
-                unknown: Vec::new(),
-            });
+            return Ok(Added::default());
         }
         Ok(git::added_lines_matching(root, base, changes, |path| {
             self.is_counted(path)

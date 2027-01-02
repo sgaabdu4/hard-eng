@@ -3,6 +3,7 @@ use crate::forms;
 use crate::index_times;
 use crate::private::PrivateFolder;
 use crate::project::Project;
+use crate::secrets::looks_packed;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -1399,10 +1400,15 @@ pub struct AddedLine {
     pub text: String,
 }
 
+/// The bytes of a file by its path.
+pub type Known = BTreeMap<String, Arc<[u8]>>;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Added {
     pub lines: Vec<AddedLine>,
     pub unknown: Vec<String>,
+    /// The base bytes of each changed file that is packed in the base and now.
+    pub known: Known,
 }
 
 /// Whether a remote has an address here, and `core.hooksPath`, from one start of Git.
@@ -1797,12 +1803,11 @@ pub(crate) fn added_lines_keeping(
     include: impl Fn(&str) -> bool,
     keep: impl Fn(&str) -> bool,
 ) -> Result<(Added, BTreeMap<String, Texts>), GitError> {
-    let mut added = Added {
-        lines: Vec::new(),
-        unknown: Vec::new(),
-    };
+    let mut added = Added::default();
     let mut kept = BTreeMap::new();
-    changed_sources(root, base, Some(changes), include, |path, source| {
+    let mut known = BTreeMap::new();
+    let changes = (Some(changes), &mut known);
+    changed_sources(root, base, changes, include, |path, source| {
         let Some(lines) = source_lines(&source) else {
             added.unknown.push(path);
             return Ok(());
@@ -1827,6 +1832,7 @@ pub(crate) fn added_lines_keeping(
         }
         Ok(())
     })?;
+    added.known = known;
     Ok((added, kept))
 }
 
@@ -2148,7 +2154,7 @@ fn has_no_lines(entry: &Entry) -> bool {
 fn changed_sources(
     root: &Path,
     base: &str,
-    changes: Option<&[Change]>,
+    (changes, known): (Option<&[Change]>, &mut Known),
     include: impl Fn(&str) -> bool,
     mut visit: impl FnMut(String, Source) -> Result<(), GitError>,
 ) -> Result<(), GitError> {
@@ -2167,12 +2173,18 @@ fn changed_sources(
             visit(entry.path, Source::Unknown)?;
             continue;
         }
-        let head = read_text(root, &entry.path)?;
+        let head = read_bytes(root, &entry.path)?;
         let before = if matches!(entry.status, 'M') {
-            olds.next().and_then(|blob| String::from_utf8(blob).ok())
+            olds.next().and_then(|blob| {
+                if looks_packed(&blob) && head.as_deref().is_some_and(looks_packed) {
+                    known.insert(entry.path.clone(), blob.as_slice().into());
+                }
+                String::from_utf8(blob).ok()
+            })
         } else {
             Some(String::new())
         };
+        let head = head.and_then(|bytes| String::from_utf8(bytes).ok());
         let source = match (before, head) {
             (Some(before), Some(head)) => Source::Changed(before, head),
             _ => Source::Unknown,
@@ -2201,12 +2213,17 @@ fn changed_sources(
 }
 
 fn read_text(root: &Path, path: &str) -> Result<Option<String>, GitError> {
+    let bytes = read_bytes(root, path)?;
+    Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
+}
+
+fn read_bytes(root: &Path, path: &str) -> Result<Option<Vec<u8>>, GitError> {
     if !is_project_file(root, path) {
         return Ok(None);
     }
     let bytes = fs::read(root.join(path))
         .map_err(|error| GitError(format!("the changed file {path} cannot be read: {error}")))?;
-    Ok(String::from_utf8(bytes).ok())
+    Ok(Some(bytes))
 }
 
 pub struct TreeHasher {
@@ -4009,6 +4026,8 @@ pub(crate) struct Earlier {
     pub(crate) lines: Option<BTreeSet<u32>>,
     /// The text of the same file in the base, which is sent already.
     pub(crate) sent: Arc<str>,
+    /// The packed states of the same file in the base, the working tree and the parents.
+    pub(crate) known: Vec<Arc<[u8]>>,
 }
 
 pub(crate) fn earlier(
@@ -4062,10 +4081,32 @@ pub(crate) fn earlier(
         Some(lines)
     };
     let mut sent: BTreeMap<&str, Arc<str>> = BTreeMap::new();
+    let packed: BTreeMap<&str, Arc<[u8]>> = contents
+        .iter()
+        .filter(|(_, bytes)| looks_packed(bytes))
+        .map(|(id, bytes)| (*id, bytes.as_slice().into()))
+        .collect();
+    let mut here: BTreeMap<&str, Option<Arc<[u8]>>> = BTreeMap::new();
     let mut found = Vec::new();
     for one in passed {
         let lines = added(one);
         if lines.as_ref().is_none_or(|lines| !lines.is_empty()) {
+            let mut known: Vec<Arc<[u8]>> = Vec::new();
+            if packed.contains_key(one.after.as_str()) {
+                let tree = here.entry(&one.path).or_insert_with(|| {
+                    let bytes = read
+                        .contains(one.path.as_str())
+                        .then(|| read_project_file(root, &one.path));
+                    let bytes = bytes.flatten().filter(|bytes| looks_packed(bytes));
+                    bytes.map(Arc::from)
+                });
+                let base = old.get(&one.path).map(String::as_str);
+                let states = base
+                    .into_iter()
+                    .chain(one.before.iter().map(String::as_str));
+                let states = states.filter_map(|id| packed.get(id));
+                known.extend(states.chain(tree.as_ref()).cloned());
+            }
             found.push(Earlier {
                 path: one.path.clone(),
                 commit: one.commit.clone(),
@@ -4081,6 +4122,7 @@ pub(crate) fn earlier(
                         base.unwrap_or_default().into()
                     })
                     .clone(),
+                known,
             });
         }
     }

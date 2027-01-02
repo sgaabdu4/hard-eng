@@ -57,6 +57,7 @@ fn changed(path: &str, size: u64, lines: &[u32]) -> File {
         commit: None,
         is_name: false,
         sent: "".into(),
+        judged_as: None,
     }
 }
 
@@ -579,6 +580,7 @@ fn added(lines: &[(&str, u32)], unknown: &[&str]) -> Added {
             })
             .collect(),
         unknown: unknown.iter().map(|path| (*path).to_owned()).collect(),
+        known: Default::default(),
     }
 }
 
@@ -2134,6 +2136,21 @@ fn tarred(members: &[(&str, &[u8])]) -> Result<Vec<u8>, Box<dyn Error>> {
 
 const BEFORE: &[u8] = b"#!/bin/sh\nexit 0\n";
 
+/// A tar file as its own copy holds it: the bytes of its members are blank, but for the line ends.
+fn blanked(tar: &[u8], member: &[u8]) -> Vec<u8> {
+    let mut copy = tar.to_vec();
+    let mut at = 0;
+    while let Some(rest) = copy.get_mut(at..at + member.len()) {
+        if rest == member {
+            rest.iter_mut()
+                .filter(|byte| **byte != b'\n')
+                .for_each(|byte| *byte = b' ');
+        }
+        at += 1;
+    }
+    copy
+}
+
 #[test]
 fn a_packed_file_in_a_tar_or_behind_other_bytes_is_opened() -> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-hidden")?;
@@ -2143,9 +2160,13 @@ fn a_packed_file_in_a_tar_or_behind_other_bytes_is_opened() -> Result<(), Box<dy
     let tar = tarred(&[("x.gz", &gz)])?;
     let gap = [tar.as_slice(), &[0; 4096], &tarred(&[("y.gz", &gz)])?].concat();
     for (name, content, copies) in [
-        ("a.tar", tar.clone(), vec![&tar, &gz]),
-        ("a.tgz", gzipped(&tar)?, vec![&gzipped(&tar)?, &tar, &gz]),
-        ("two.tar", gap.clone(), vec![&gap, &gz]),
+        ("a.tar", tar.clone(), vec![&blanked(&tar, &gz), &gz]),
+        (
+            "a.tgz",
+            gzipped(&tar)?,
+            vec![&gzipped(&tar)?, &blanked(&tar, &gz), &gz],
+        ),
+        ("two.tar", gap.clone(), vec![&blanked(&gap, &gz), &gz]),
         (
             "a.run",
             [BEFORE, &zip].concat(),

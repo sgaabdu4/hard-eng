@@ -416,6 +416,7 @@ fn without_indent(
     Ok(Some(git::Added {
         lines: added.lines.iter().filter(is_new).cloned().collect(),
         unknown: added.unknown.clone(),
+        known: added.known.clone(),
     }))
 }
 
@@ -441,6 +442,7 @@ fn without_same_code(
     Ok(Some(git::Added {
         lines: lines.cloned().collect(),
         unknown: added.unknown.clone(),
+        known: added.known.clone(),
     }))
 }
 
@@ -487,6 +489,7 @@ fn without_moved(
     Ok(Some(git::Added {
         lines: added.lines.iter().filter(is_new).cloned().collect(),
         unknown: added.unknown.clone(),
+        known: added.known.clone(),
     }))
 }
 
