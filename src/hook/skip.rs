@@ -233,16 +233,25 @@ fn offer_line(pattern: Option<&Regex>, text: &str) -> String {
 /// The problem of a text that offers a skip the person did not name first. In a turn that a block made go on, each offer
 /// is stopped once: a new turn forgets what was stopped.
 pub(super) fn offered(session: &str, text: &str, what: &str, is_continued: bool) -> Option<String> {
+    let slot = Slot::said(session);
+    let mut named = said(&slot);
+    // The first end of a new turn forgets what was stopped, also where it offers nothing.
+    let held = named.len();
+    if !is_continued {
+        named.retain(|line| !line.starts_with(STOPPED));
+    }
+    let forgot = named.len() < held;
     let lowered = text.to_lowercase();
     if !may_name(&lowered) {
+        if forgot {
+            slot.keep(&named.join("\n"));
+        }
         return None;
     }
     let plain = unquoted(&lowered);
     let found = SKIPS
         .iter()
         .filter(|skip| hits(skip.offered.as_ref(), &plain));
-    let slot = Slot::said(session);
-    let mut named = said(&slot);
     let mut fresh = Vec::new();
     let unsaid: Vec<&Skip> = found
         .filter(|skip| !named.iter().any(|name| name == skip.name))
@@ -255,10 +264,7 @@ pub(super) fn offered(session: &str, text: &str, what: &str, is_continued: bool)
             is_new
         })
         .collect();
-    if !fresh.is_empty() {
-        if !is_continued {
-            named.retain(|line| !line.starts_with(STOPPED));
-        }
+    if forgot || !fresh.is_empty() {
         named.append(&mut fresh);
         // A stop that cannot be kept would come again at each turn end.
         if !slot.keep(&named.join("\n")) && is_continued {

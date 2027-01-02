@@ -598,6 +598,9 @@ fn a_skip_offer_after_another_block_of_the_turn_is_stopped_once() -> Tested {
         assert!(stops(true, "Shall I override the guard here?")?);
         assert!(!stops(true, skip)?);
         assert!(stops(false, skip)?, "a new turn");
+        assert!(!stops(true, "Done.")?);
+        assert!(!stops(false, "Done.")?);
+        assert!(stops(true, skip)?, "a new turn that first ended without an offer");
     }
     Ok(())
 }
