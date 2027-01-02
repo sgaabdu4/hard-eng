@@ -409,7 +409,8 @@ impl Beside {
     /// readers.
     pub(super) fn others_read(&self) -> bool {
         *self.others_read.get_or_init(|| {
-            super::shell::read(&self.command).is_ok_and(|reading| alone(&self.command, &reading))
+            super::shell::read(&self.command)
+                .is_ok_and(|reading| alone(&self.command, &reading, None))
         })
     }
 
@@ -575,22 +576,8 @@ fn reads_only(command: &str) -> bool {
 
 /// Whether one git call with an alias is the only program of the command that can change a file before Git reads its
 /// settings: beside it stand only `git config`, moves of the folder, `export`, `echo`, `mktemp` and readers that start
-/// no program, with no text that runs.
-pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
-    alone_beside(command, reading, None)
-}
-
-/// Whether one git call that the words of `carrier` start is alone by the same rule, the carrier standing in the
-/// place of its git call.
-pub(super) fn alone_carried(
-    command: &str,
-    reading: &super::shell::Reading,
-    (carrier, tail): (&Call, usize),
-) -> bool {
-    alone_beside(command, reading, Some((carrier, tail)))
-}
-
-fn alone_beside(
+/// no program, with no text that runs. A `carrier` whose last words start the git call stands in its place.
+pub(super) fn alone(
     command: &str,
     reading: &super::shell::Reading,
     carrier: Option<(&Call, usize)>,

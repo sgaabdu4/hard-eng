@@ -143,8 +143,8 @@ pub(crate) fn refusal_in(
         if uses_alias && text == command {
             beside
                 .others_read
-                .get_or_init(|| aliases::alone(&text, &reading));
-        } else if uses_alias && !aliases::alone(&text, &reading) {
+                .get_or_init(|| aliases::alone(&text, &reading, None));
+        } else if uses_alias && !aliases::alone(&text, &reading, None) {
             return Some(ALONE.to_owned());
         }
         // Folders of settings exported before every call count as if they stood in front of each git.
@@ -255,9 +255,7 @@ pub(crate) fn refusal_in(
                 let carried_alone = OnceCell::new();
                 let carried_alone = || {
                     *carried_alone.get_or_init(|| {
-                        tail.is_some_and(|tail| {
-                            aliases::alone_carried(&text, &reading, (call, tail))
-                        })
+                        tail.is_some_and(|tail| aliases::alone(&text, &reading, Some((call, tail))))
                     })
                 };
                 let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
