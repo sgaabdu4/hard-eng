@@ -44,6 +44,11 @@ const SERVERS: [&str; 3] = ["endpoint", "host", "url"];
 const OTHER_ADDRESS: [&str; 8] = [
     "auth", "callback", "failure", "login", "oauth", "redirect", "site", "success",
 ];
+/// A last word of a setting that tunes the database and names no place.
+const TUNING: [&str; 18] = [
+    "cache", "debug", "interval", "limit", "log", "logs", "max", "min", "ms", "pool", "retries",
+    "retry", "seconds", "secs", "size", "timeout", "ttl", "verbose",
+];
 /// Words that a build puts before the name of a setting.
 const PUBLIC: [&str; 7] = ["app", "expo", "next", "nuxt", "public", "react", "vite"];
 /// What a name says of a database when it holds no other word.
@@ -88,7 +93,12 @@ impl Beside {
             let plain = rest.cloned().collect::<String>();
             let is_named = plain.contains(backend)
                 && (has(&INSIDE) || plain.contains("tablesdb") || has(&SERVERS));
-            !has(&OTHER_ADDRESS) && (is_named || PLAIN.contains(&&*plain) || plain == "endpoint")
+            let is_tuning = words
+                .last()
+                .is_some_and(|word| TUNING.contains(&word.as_str()));
+            !is_tuning
+                && !has(&OTHER_ADDRESS)
+                && (is_named || PLAIN.contains(&&*plain) || plain == "endpoint")
         };
         let texts = vars.iter().filter(|(name, _)| is_beside(name));
         let texts = texts.filter_map(|(name, value)| {
@@ -97,19 +107,13 @@ impl Beside {
             let host = host.and_then(|url| url.host_str().map(str::to_lowercase));
             Some((name.clone(), host.unwrap_or_else(|| text.to_owned())))
         });
-        Beside(texts.filter(|(_, text)| !is_tuning(text)).collect())
+        Beside(texts.collect())
     }
 
     /// Only what is surely the same is stopped: a setting that one side alone names, or that is not filled, leaves it open.
     fn is_apart(&self, other: &Beside) -> bool {
         self.0 != other.0 || !self.0.values().all(|text| is_filled(text))
     }
-}
-
-/// A number or a switch tunes the database and names no place.
-fn is_tuning(text: &str) -> bool {
-    let is_number = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    is_number || text == "true" || text == "false"
 }
 
 /// An id that somebody or the pipeline still fills in names no database.
