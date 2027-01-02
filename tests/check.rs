@@ -3896,6 +3896,65 @@ fn a_quiet_return_before_the_first_check_is_a_switch_off() -> Result<(), Box<dyn
         "  } finally {",
         "  }",
         "});",
+        "test(\"in an else\", async () => {",
+        "  if (process.env.LOCAL_FAKE) {",
+        "    expect(1).toBe(1);",
+        "  } else {",
+        "    return;",
+        "  }",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"in a short else\", async () => {",
+        "  if (process.env.LOCAL_FAKE) console.log(1);",
+        "  else return;",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"in loops\", async () => {",
+        "  for (const one of [1]) {",
+        "    if (!process.env.LOCAL_FAKE) return;",
+        "  }",
+        "  for (let at = 0; at < 1; at++) if (!process.env.LOCAL_FAKE) return;",
+        "  while (process.env.CI) {",
+        "    if (!process.env.LOCAL_FAKE) return;",
+        "  }",
+        "  do {",
+        "    if (!process.env.LOCAL_FAKE) return;",
+        "  } while (process.env.CI);",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"in a switch\", async () => {",
+        "  switch (process.env.LOCAL_FAKE) {",
+        "    case undefined:",
+        "      return;",
+        "    case \"\": {",
+        "      return;",
+        "    }",
+        "    case \"0\":",
+        "      if (process.env.CI) return;",
+        "      break;",
+        "    default:",
+        "      return;",
+        "  }",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"in a labeled block\", async () => {",
+        "  block: {",
+        "    if (!process.env.LOCAL_FAKE) return;",
+        "  }",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"a switch that checks\", async () => {",
+        "  switch (process.env.LOCAL_FAKE) {",
+        "    case undefined:",
+        "      expect(1).toBe(1);",
+        "      return;",
+        "  }",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"after a loop that checks\", async () => {",
+        "  for (const one of [1]) expect(one).toBe(1);",
+        "  if (!process.env.LOCAL_FAKE) return;",
+        "});",
     ];
     let spec = repo.root.join("packages/shared/src/late.spec.ts");
     fs::write(spec, forms.join("\n") + "\n")?;
@@ -3907,7 +3966,10 @@ fn a_quiet_return_before_the_first_check_is_a_switch_off() -> Result<(), Box<dyn
         .filter_map(|line| line.split_once(" switch-off: "))
         .filter_map(|(place, _)| place.strip_prefix("packages/shared/src/"))
         .collect();
-    let expected = [4, 11, 28, 36, 42, 44].map(|line| format!("late.spec.ts:{line}"));
+    let rows = [
+        4, 11, 28, 36, 42, 44, 59, 65, 70, 72, 74, 77, 84, 86, 89, 92, 98,
+    ];
+    let expected = rows.map(|line| format!("late.spec.ts:{line}"));
     assert_eq!(found, expected, "{errors}");
     Ok(())
 }

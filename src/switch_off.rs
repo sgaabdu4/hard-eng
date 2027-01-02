@@ -876,7 +876,7 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
 }
 
 /// The rows of the returns that end a test with no check, among the statements that run before its first check, also in a
-/// try block, a block of its own or a branch of an outer `if`.
+/// try block, a block of its own, a branch of an outer `if`, a loop, a case of a switch or a labeled statement.
 fn guard_rows(
     statements: Vec<Node<'_>>,
     checks: &dyn Fn(Node<'_>) -> bool,
@@ -885,36 +885,52 @@ fn guard_rows(
     for statement in statements {
         match statement.kind() {
             "statement_block" => guard_rows(children(statement), checks, rows),
-            "try_statement" => {
-                let body = field(statement, "body").map(children);
-                guard_rows(body.unwrap_or_default(), checks, rows);
+            "try_statement" | "for_statement" | "for_in_statement" | "while_statement"
+            | "do_statement" | "labeled_statement" => {
+                guard_rows(field(statement, "body").into_iter().collect(), checks, rows);
+            }
+            "switch_statement" => {
+                let cases = field(statement, "body").map(children).unwrap_or_default();
+                for case in cases {
+                    let own = children(case);
+                    quiet_end(&own, checks, rows);
+                    guard_rows(own, checks, rows);
+                }
             }
             "if_statement" => {
-                // An `else` changes nothing: where the condition holds, the test still ends in the first branch.
-                // The guard ends the test with a return, with or without a value, and checks nothing on its way.
-                let quiet = field(statement, "consequence")
-                    .filter(|then| !checks(*then))
-                    .and_then(|then| match then.kind() {
-                        "statement_block" => children(then).last().copied(),
-                        _ => Some(then),
-                    })
-                    .filter(|last| last.kind() == "return_statement");
-                if let Some(quiet) = quiet {
-                    rows.insert(quiet.start_position().row);
+                let then = field(statement, "consequence");
+                let other = field(statement, "alternative")
+                    .and_then(|other| children(other).first().copied());
+                for branch in then.into_iter().chain(other) {
+                    quiet_end(&[branch], checks, rows);
+                    guard_rows(vec![branch], checks, rows);
                 }
-                let then = field(statement, "consequence").into_iter();
-                let other = field(statement, "alternative").map(children);
-                guard_rows(
-                    then.chain(other.unwrap_or_default()).collect(),
-                    checks,
-                    rows,
-                );
             }
             _ => {}
         }
         if checks(statement) {
             break;
         }
+    }
+}
+
+/// A branch that checks nothing and ends with a return, with or without a value, ends the test where it is taken.
+fn quiet_end(
+    statements: &[Node<'_>],
+    checks: &dyn Fn(Node<'_>) -> bool,
+    rows: &mut BTreeSet<usize>,
+) {
+    if statements.iter().any(|one| checks(*one)) {
+        return;
+    }
+    match statements.last() {
+        Some(last) if last.kind() == "return_statement" => {
+            rows.insert(last.start_position().row);
+        }
+        Some(last) if last.kind() == "statement_block" => {
+            quiet_end(&children(*last), checks, rows);
+        }
+        _ => {}
     }
 }
 
