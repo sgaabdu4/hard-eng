@@ -1,3 +1,4 @@
+use crate::added_places;
 use crate::by_tool::ByTool;
 use crate::deploy_change::{Before, Weighed};
 use crate::deploy_start;
@@ -44,9 +45,10 @@ const DEPLOYS: [&str; 4] = [
 /// Each name that a row can give as its rule.
 pub(crate) fn named() -> BTreeSet<String> {
     let mut all = Engine::embedded().map_or_else(|_| BTreeSet::new(), |engine| engine.ids());
-    let lists: [&[&str]; 6] = [
+    let lists: [&[&str]; 7] = [
         &DEPLOYS,
         &environments::RULES,
+        &environments::CODE_RULES,
         &query_columns::RULES,
         &style::RULES,
         &docs::RULES,
@@ -116,6 +118,9 @@ pub(crate) fn read_of(
             }
             if environments::RULES.contains(&rule.as_str()) {
                 return has(&environments::is_read);
+            }
+            if environments::CODE_RULES.contains(&rule.as_str()) {
+                return has(&|file| added_places::language(file).is_some());
             }
             if docs::RULES.contains(&rule.as_str()) {
                 return has(&|file| docs::is_document(file));

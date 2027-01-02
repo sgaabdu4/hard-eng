@@ -21,6 +21,8 @@ use std::fmt;
 use std::path::Path;
 
 pub(crate) const RULES: [&str; 7] = [MISSING, TYPE, VALUE, SHARED, FILE, SECRET, TRACKER];
+/// The rules that are read in code and not in settings files.
+pub(crate) const CODE_RULES: [&str; 2] = [typed::RULE, reads::RULE];
 const MISSING: &str = "settings-missing";
 const TYPE: &str = "settings-type";
 const VALUE: &str = "settings-value";

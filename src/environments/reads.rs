@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const RULE: &str = "settings-read";
+pub(super) const RULE: &str = "settings-read";
 /// Each read as its tokens, so a comment or the text of a string is none.
 const READS: [&[&str]; 13] = [
     &["process", "[", "\"", "env", "\"", "]"],

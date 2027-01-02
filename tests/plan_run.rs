@@ -233,6 +233,20 @@ fn a_plan_may_name_files_that_the_work_adds_and_a_fault_stops_it() -> Tested {
 }
 
 #[test]
+fn the_rules_that_are_read_in_code_prove_a_row() -> Tested {
+    let project = Project::new("plan-code-rules")?;
+    let row = |name: &str| {
+        format!(r#"{{"id":"{name}","text":"t","proof":{{"kind":"rule","rule":"{name}"}}}}"#)
+    };
+    let rows = criteria(&[row("live-value"), row("settings-read")]);
+    project.write(&[(CRITERIA, &rows)])?;
+    project.plan("plan")?.says(0, &["2 rows, 0 wait"]);
+    project.commit(&[(CRITERIA, &rows), ("src/a.ts", "export const a = 1;\n")])?;
+    project.plan("verify")?.says(0, &["pass for 2 rows"]);
+    Ok(())
+}
+
+#[test]
 fn a_rule_that_check_prints_proves_a_row_and_a_wrong_name_lists_them() -> Tested {
     let project = Project::new("plan-printed-rules")?;
     let rows = |names: &[&str]| {

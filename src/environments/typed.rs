@@ -8,7 +8,7 @@ use ast_grep_core::tree_sitter::LanguageExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const RULE: &str = "live-value";
+pub(super) const RULE: &str = "live-value";
 /// A shorter value stands in code for other reasons.
 const SHORTEST: usize = 8;
 
