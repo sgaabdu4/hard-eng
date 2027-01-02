@@ -1617,22 +1617,17 @@ pub(crate) fn attributes(
     paths: &[String],
     marks: &[&str],
 ) -> Result<BTreeSet<(String, String)>, GitError> {
-    const AT_ONCE: usize = 500;
+    let args = [&["check-attr", "--stdin", "-z"], marks].concat();
+    let asked: String = paths.iter().map(|path| format!("{path}\0")).collect();
+    let data = succeeded(&args, fed(root, &args, asked)?)?;
+    let values: Vec<_> = utf8(&data)?.split_terminator('\0').collect();
     let mut found = BTreeSet::new();
-    for part in paths.chunks(AT_ONCE) {
-        let mut args = vec!["check-attr", "-z"];
-        args.extend(marks);
-        args.push("--");
-        args.extend(part.iter().map(String::as_str));
-        let data = git(root, &args, None)?;
-        let values: Vec<_> = utf8(&data)?.split_terminator('\0').collect();
-        for row in values.chunks(3) {
-            let [path, mark, value] = row else {
-                return Err(GitError("git check-attr returned a partial record".into()));
-            };
-            if matches!(*value, "set" | "true") {
-                found.insert(((*path).to_owned(), (*mark).to_owned()));
-            }
+    for row in values.chunks(3) {
+        let [path, mark, value] = row else {
+            return Err(GitError("git check-attr returned a partial record".into()));
+        };
+        if matches!(*value, "set" | "true") {
+            found.insert(((*path).to_owned(), (*mark).to_owned()));
         }
     }
     Ok(found)

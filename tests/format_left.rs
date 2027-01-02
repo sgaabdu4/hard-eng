@@ -295,3 +295,52 @@ fn a_mark_for_every_file_leaves_no_file_out_and_a_mark_on_a_folder_or_a_name_doe
     assert_eq!(wrong, Vec::<String>::new());
     Ok(())
 }
+
+#[test]
+fn a_mark_for_every_file_is_known_however_git_is_told_it() -> Fine {
+    let repo = ready("format-left-told")?;
+    let own = "packages/app-one/src/long.ts";
+    let long: String = (0..1_100)
+        .map(|n| format!("export const  a{n} = {n};\n"))
+        .collect();
+    fs::write(repo.root.join(own), &long)?;
+    let top = ".gitattributes";
+    let info = ".git/info/attributes";
+    let folder = "packages/app-one/src/.gitattributes";
+    // A mark on a folder makes Git be asked in the row of the file outside the tree.
+    let some = "docs/** linguist-generated\n";
+    let rows: [(&[(&str, &str)], bool); 5] = [
+        (&[(top, "[attr]made linguist-generated\n*.ts made\n")], true),
+        (&[(top, "\"*.ts\" linguist-generated\n")], true),
+        (&[(top, some), (info, "*.ts linguist-generated\n")], true),
+        (
+            &[(
+                top,
+                "*.ts linguist-generated\nmoney.ts -linguist-generated\n",
+            )],
+            true,
+        ),
+        (&[(folder, "* linguist-vendored\n")], false),
+    ];
+    let mut wrong = Vec::new();
+    for (marks, is_judged) in rows {
+        fs::create_dir_all(repo.root.join(".git/info"))?;
+        for (file, text) in marks {
+            fs::write(repo.root.join(file), text)?;
+        }
+        let (_, said) = run(&repo, "check")?;
+        let found = findings(&said, own);
+        let is_long = found.iter().any(|line| line.contains(" file-length: "));
+        let is_untidy = jobs(&said, own).contains("js-format");
+        if (is_long, is_untidy) != (is_judged, is_judged) {
+            wrong.push(format!(
+                "{marks:?}: file-length {is_long}, js-format {is_untidy}, wanted {is_judged}"
+            ));
+        }
+        for (file, _) in marks {
+            fs::remove_file(repo.root.join(file))?;
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+    Ok(())
+}

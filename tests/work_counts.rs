@@ -223,7 +223,10 @@ fn check_asks_git_for_no_base_text_for_the_jobs_without_a_time_limit_of_a_change
     let log_path = hard_eng::git::path_text(&log)?;
     fs::write(
         &wrapper,
-        format!("#!/bin/sh\necho \"$*\" >> '{log_path}'\nPATH='{path_now}' exec git \"$@\"\n"),
+        // What `check-attr` is asked comes on its input, so that is logged too.
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{log_path}'\ncase \"$*\" in\n*\" check-attr \"*) tee -a '{log_path}.asked' | PATH='{path_now}' git \"$@\" ;;\n*) PATH='{path_now}' exec git \"$@\" ;;\nesac\n"
+        ),
     )?;
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
     let path = format!("{}:{path_now}", hard_eng::git::path_text(&bin)?);
@@ -260,7 +263,10 @@ fn check_asks_git_for_no_base_text_for_a_new_workflow_with_a_job_without_a_time_
     let log_path = hard_eng::git::path_text(&log)?;
     fs::write(
         &wrapper,
-        format!("#!/bin/sh\necho \"$*\" >> '{log_path}'\nPATH='{path_now}' exec git \"$@\"\n"),
+        // What `check-attr` is asked comes on its input, so that is logged too.
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{log_path}'\ncase \"$*\" in\n*\" check-attr \"*) tee -a '{log_path}.asked' | PATH='{path_now}' git \"$@\" ;;\n*) PATH='{path_now}' exec git \"$@\" ;;\nesac\n"
+        ),
     )?;
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
     let path = format!("{}:{path_now}", hard_eng::git::path_text(&bin)?);
@@ -296,20 +302,22 @@ fn check_asks_git_about_the_marks_of_the_changed_files_only() -> Tested {
     let log_path = hard_eng::git::path_text(&log)?;
     fs::write(
         &wrapper,
-        format!("#!/bin/sh\necho \"$*\" >> '{log_path}'\nPATH='{path_now}' exec git \"$@\"\n"),
+        // What `check-attr` is asked comes on its input, so that is logged too.
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{log_path}'\ncase \"$*\" in\n*\" check-attr \"*) tee -a '{log_path}.asked' | PATH='{path_now}' git \"$@\" ;;\n*) PATH='{path_now}' exec git \"$@\" ;;\nesac\n"
+        ),
     )?;
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
     let path = format!("{}:{path_now}", hard_eng::git::path_text(&bin)?);
     repo.run_with_env("check", &[("PATH", &path)])?;
+    let paths = fs::read_to_string(format!("{log_path}.asked"))?;
     let log = fs::read_to_string(&log)?;
-    let asked: Vec<&str> = log
+    let starts = log
         .lines()
         .filter(|line| line.contains(" check-attr "))
-        .collect();
-    assert!(!asked.is_empty(), "{log}");
-    assert!(
-        !asked.iter().any(|line| line.contains("hard-eng-probe-")),
-        "{asked:?}"
-    );
+        .count();
+    // The made-up names go in the starts that ask about the changed files, with no start of their own.
+    assert_eq!(starts, 3, "{log}");
+    assert!(paths.contains("hard-eng-probe-"), "{paths:?}");
     Ok(())
 }
