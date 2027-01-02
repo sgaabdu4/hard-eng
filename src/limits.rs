@@ -194,9 +194,10 @@ impl Meter {
     }
 }
 
-/// The time left from `now` to the end that the CI job names. A value that is not a whole number of seconds is no end.
+/// The time left from `now` to the end that the CI job names. A value that is not a whole number of seconds, or one
+/// too large for the clock, is no end.
 fn until(given: Option<&str>, now: SystemTime) -> Option<Duration> {
-    let end = UNIX_EPOCH + Duration::from_secs(given?.trim().parse().ok()?);
+    let end = UNIX_EPOCH.checked_add(Duration::from_secs(given?.trim().parse().ok()?))?;
     Some(end.duration_since(now).unwrap_or_default())
 }
 
