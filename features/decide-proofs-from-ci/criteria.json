@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "With --proofs-from-ci the host job verify stands for the stored proof runs of decide and merge. The review must still be stored on the machine that runs them.",
-  "scope": "The proof runs of decide and merge on GitHub; the stored review is asked for as before.",
+  "scope": "The proof runs of decide and merge on GitHub; the stored review is asked for as before. Assumed: merge names the rows that no command of hard-eng ran on every merge, also without --proofs-from-ci and on GitLab, as decide already does.",
   "undo": "Revert the commit of this request.",
   "criteria": [
     { "id": "host", "text": "With the flag a file with no stored run holds when a job of verify is expected, and the proof line names that job.",
