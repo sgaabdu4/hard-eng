@@ -3,7 +3,7 @@
 set -eu
 case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
 
-case "$(uname -s) $(uname -m)" in
+case "$(uname -sm)" in
     "Linux x86_64") platform=linux-x64 ;;
     "Darwin arm64") platform=darwin-arm64 ;;
     *) platform=none ;;

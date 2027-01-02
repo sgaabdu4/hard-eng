@@ -2390,3 +2390,45 @@ fn a_listed_folder_that_the_written_jobs_cannot_hold_is_refused() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn the_launcher_asks_the_machine_once_and_starts_the_build_for_its_system() -> Tested {
+    let project = Project::new("pin-uname")?;
+    project.installed()?;
+    let archive = gzip(b"#!/bin/sh\necho started\n")?;
+    project.serve(&archive)?;
+    let mut lock = "hard-eng-lock 1\n".to_owned();
+    for platform in ["darwin-arm64", "linux-x64"] {
+        let text = format!("#!/bin/sh\necho {platform}\n");
+        let program = sha256(text.as_bytes());
+        executable(&project.place(&program), text.as_bytes())?;
+        let archive = "0".repeat(64);
+        lock += &format!("{platform} {archive} {program} https://example.invalid/a.gz\n");
+    }
+    write(&project.root, LOCK, &lock)?;
+    let asked = project.dir.join("asked");
+    let machine = |system: &str, arch: &str| -> Result<Output, Box<dyn Error>> {
+        let uname = format!(
+            "#!/bin/sh\necho call >>'{}'\ncase $1 in -s) echo {system} ;; -m) echo {arch} ;; -sm) echo {system} {arch} ;; esac\n",
+            path_text(&asked)?
+        );
+        executable(&project.dir.join("bin/uname"), uname.as_bytes())?;
+        write(&project.dir, "asked", "")?;
+        project.start(&["check"], &project.root)
+    };
+    for (system, arch, build) in [
+        ("Linux", "x86_64", "linux-x64"),
+        ("Darwin", "arm64", "darwin-arm64"),
+    ] {
+        let out = machine(system, arch)?;
+        assert_eq!(said(&out), format!("{build}\n"));
+        assert_eq!(fs::read_to_string(&asked)?.lines().count(), 1, "{system}");
+    }
+    for (system, arch) in [("Darwin", "x86_64"), ("Linux", "aarch64")] {
+        let out = machine(system, arch)?;
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        let refused = format!("there is no build for {system} {arch}.");
+        assert!(said(&out).contains(&refused), "{}", said(&out));
+    }
+    Ok(())
+}
