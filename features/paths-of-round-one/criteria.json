@@ -23,6 +23,15 @@
       }
     },
     {
+      "id": "checked-was-taken-out",
+      "text": "In a file that the change deleted or only shortened, a clean first reply is refused when \"checked\" names a line the change did not take out.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_clean_first_reply_names_no_line_that_the_change_did_not_take_out"
+      }
+    },
+    {
       "id": "findings-and-later-rounds",
       "text": "A first reply with a finding, and a clean later round, need no \"checked\".",
       "proof": {
