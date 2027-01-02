@@ -30,7 +30,8 @@ Bun.serve({
     if (path === "/end") process.exit(4);
     if (mark && path === "/a.html") await Bun.write(mark, "asked");
     if (path === "/slow") {
-      if (mark) await Bun.write(mark, "slow");
+      // A file of its own, so that the other app's start cannot write over it.
+      if (mark) await Bun.write(mark + ".slow", "slow");
       await Bun.sleep(600_000);
     }
     const file = Bun.file("." + (path === "/" ? "/index.html" : path));
@@ -624,11 +625,31 @@ fn an_app_that_ends_and_a_signal_stop_the_run_and_leave_nothing() -> Tested {
     let mut child = project
         .screen_in(&project.root, &hangs)?
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(fs::File::create(project.top.path().join("told"))?)
         .spawn()?;
-    let end = Instant::now() + Duration::from_secs(60);
-    while fs::read_to_string(project.mark()).ok().as_deref() != Some("slow") {
-        assert!(Instant::now() < end, "the page was never opened");
+    // A chosen limit: many runs at once share one memory booking, and the wait for it has no upper bound.
+    let end = Instant::now() + Duration::from_secs(300);
+    let slow = project.mark().with_extension("slow");
+    while !slow.exists() {
+        let told = || fs::read_to_string(project.top.path().join("told")).unwrap_or_default();
+        let late = Instant::now() >= end;
+        let ended = child.try_wait()?;
+        // A run that still goes would go on into later tests, so it ends before the test fails.
+        if late && ended.is_none() {
+            // TERM ends the app, which runs in a process group of its own, as the end of this test shows. The kill is
+            // for a run that TERM does not end.
+            Command::new("kill")
+                .args(["-TERM", &child.id().to_string()])
+                .status()?;
+            let stop = Instant::now() + Duration::from_secs(5);
+            while child.try_wait()?.is_none() && Instant::now() < stop {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            child.kill()?;
+            child.wait()?;
+        }
+        assert!(!late, "the page was never opened: {}", told());
+        assert!(ended.is_none(), "the run ended: {}", told());
         std::thread::sleep(Duration::from_millis(50));
     }
     let sent = Command::new("kill")
