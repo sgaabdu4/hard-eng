@@ -3609,3 +3609,34 @@ fn a_quiet_return_before_the_first_check_is_a_switch_off() -> Result<(), Box<dyn
     assert_eq!(found, ["late.spec.ts:4", "late.spec.ts:11"], "{errors}");
     Ok(())
 }
+
+/// "fails" and "now" can tell a cause; a filler word or fewer than four words tell none.
+#[test]
+fn a_skip_reason_may_say_what_fails_now() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-skip-words")?;
+    fs::create_dir_all(repo.root.join(".github/workflows"))?;
+    let workflow = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bunx playwright test\n        env:\n          LOCAL_FAKE: \"1\"\n";
+    fs::write(repo.root.join(".github/workflows/e2e.yml"), workflow)?;
+    let forms = [
+        "import { expect, test } from \"@playwright/test\";",
+        "test(\"pays\", async () => {",
+        "  test.skip(!process.env.LOCAL_FAKE, \"the charge fails without the fake that LOCAL_FAKE starts\");",
+        "  test.skip(!process.env.LOCAL_FAKE, \"only LOCAL_FAKE answers now\");",
+        "  test.skip(!process.env.LOCAL_FAKE, \"the payment fake is broken without LOCAL_FAKE\");",
+        "  test.skip(!process.env.LOCAL_FAKE, \"needs LOCAL_FAKE running\");",
+        "  expect(1).toBe(1);",
+        "});",
+    ];
+    let spec = repo.root.join("packages/shared/src/words.spec.ts");
+    fs::write(spec, forms.join("\n") + "\n")?;
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr) + &text(&out.stdout);
+    let found: Vec<&str> = errors
+        .lines()
+        .filter(|line| line.contains("(switch-offs-added)"))
+        .filter_map(|line| line.split_once(" switch-off: "))
+        .filter_map(|(place, _)| place.strip_prefix("packages/shared/src/"))
+        .collect();
+    assert_eq!(found, ["words.spec.ts:5", "words.spec.ts:6"], "{errors}");
+    Ok(())
+}

@@ -309,7 +309,7 @@ fn of_a_test<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l 
 }
 
 /// Words that tell no cause of a skip.
-const FILLER: [&str; 11] = [
+const FILLER: [&str; 9] = [
     "flaky",
     "todo",
     "later",
@@ -319,8 +319,6 @@ const FILLER: [&str; 11] = [
     "fixme",
     "broken",
     "tbd",
-    "fails",
-    "now",
 ];
 
 /// The name of the environment variable in `test.skip(<check of process.env.NAME>, "<reason>")` inside a test, when the
