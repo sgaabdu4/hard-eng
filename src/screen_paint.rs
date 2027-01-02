@@ -27,7 +27,6 @@ const TARGET: f64 = 13.0;
 const BENCH: &str = "(() => { const start = performance.now(); let sum = 0; for (let at = 0; at < 1e7; at += 1) sum += at % 7; return sum > 0 ? performance.now() - start : 0; })()";
 const BENCH_RUNS: usize = 5;
 const FIRST: &str = "performance.getEntriesByName(\"first-contentful-paint\")[0]?.startTime ?? -1";
-const STATUS: &str = "performance.getEntriesByType(\"navigation\")[0]?.responseStatus ?? 0";
 /// Each page is loaded this often in each app, base and head in turns; the faster time counts.
 const TAKES: usize = 2;
 
@@ -56,6 +55,8 @@ struct Chrome {
     input: ChildStdin,
     told: mpsc::Receiver<Value>,
     last: u64,
+    /// The status of each answer for a document since the last navigation, with the frame that asked.
+    answers: Vec<(String, u64)>,
     session: Option<String>,
     _folder: TempFolder,
 }
@@ -122,6 +123,7 @@ impl Chrome {
             input,
             told,
             last: 0,
+            answers: Vec::new(),
             session: None,
             _folder: folder,
         };
@@ -183,11 +185,26 @@ impl Chrome {
                         Err(format!("the browser refused {method}"))
                     };
                 }
-                Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Ok(told) => self.note(&told),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return Err("the browser stopped".into());
                 }
             }
+        }
+    }
+
+    /// Keeps the status of a document, which the browser tells apart from any paint, also for an empty error page.
+    fn note(&mut self, told: &Value) {
+        let given = &told["params"];
+        if told["method"] != "Network.responseReceived" || given["type"] != "Document" {
+            return;
+        }
+        if let (Some(frame), Some(status)) = (
+            given["frameId"].as_str(),
+            given["response"]["status"].as_u64(),
+        ) {
+            self.answers.push((frame.to_owned(), status));
         }
     }
 
@@ -211,8 +228,15 @@ impl Chrome {
         Ok(rate)
     }
 
+    /// Whether the latest answer for the document of this frame was an error.
+    fn is_error(&self, frame: &str) -> bool {
+        let last = self.answers.iter().rev().find(|(one, _)| one == frame);
+        last.is_some_and(|(_, status)| *status >= 400)
+    }
+
     /// The milliseconds from the start of the load to the first content.
     fn first(&mut self, address: &str) -> Result<Load, String> {
+        self.answers.clear();
         let gone = self.ask("Page.navigate", &json!({"url": address}))?;
         if gone["errorText"]
             .as_str()
@@ -220,18 +244,15 @@ impl Chrome {
         {
             return Ok(Load::Missing);
         }
+        let frame = gone["frameId"].as_str().unwrap_or_default();
         let until = Instant::now() + WAIT;
         while Instant::now() < until {
             let time = self.evaluate(FIRST).ok().and_then(|time| time.as_f64());
+            if self.is_error(frame) {
+                return Ok(Load::Missing);
+            }
             if let Some(time) = time.filter(|time| *time >= 0.0) {
-                let status = self
-                    .evaluate(STATUS)
-                    .ok()
-                    .and_then(|status| status.as_u64());
-                return Ok(match status {
-                    Some(400..) => Load::Missing,
-                    _ => Load::First(time.round() as u32),
-                });
+                return Ok(Load::First(time.round() as u32));
             }
             std::thread::sleep(PAINT_POLL);
         }
