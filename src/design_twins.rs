@@ -372,6 +372,22 @@ fn base_texts(
     Ok(texts)
 }
 
+/// The changed parts of the base outside the library whose text the rule on styles does not read: one that is gone,
+/// and one of an ending that it does not know.
+pub(crate) fn unstyled<'c>(
+    before: &git::Listed,
+    changes: &'c [Change],
+    library: &[String],
+) -> Vec<&'c str> {
+    changes
+        .iter()
+        .filter(|change| change.deleted || !["tsx", "jsx"].contains(&ending(&change.path)))
+        .map(|change| change.path.as_str())
+        .filter(|path| app_of(path).is_some() && !under(library, path))
+        .filter(|path| before.files.contains(*path) && !before.irregular.contains(*path))
+        .collect()
+}
+
 /// Findings for the parts that a change adds twice or beside the tiers. Git starts only when a changed file may be one.
 pub(crate) fn judge(
     seen: &Seen<'_>,

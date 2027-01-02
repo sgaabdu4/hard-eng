@@ -461,3 +461,31 @@ fn nested_tiers_a_lone_template_folder_and_the_platform_files_of_one_part_are_no
     );
     Ok(())
 }
+
+#[test]
+fn a_twin_that_goes_outside_the_library_starts_no_git_of_its_own() -> Fine {
+    let tiers = json!([format!("{PARTS}/atoms"), format!("{PARTS}/molecules")]);
+    let mut starts = Vec::new();
+    for (name, is_gone) in [("kept", false), ("gone", true)] {
+        let mut repo = with_library(&format!("design-twins-gone-{name}"), &tiers)?;
+        let frame = format!("{PARTS}/admin/AppFrame.tsx");
+        let twin = format!("{PARTS}/feature/AppFrame.tsx");
+        put(&repo, &frame, &part("AppFrame", "main"))?;
+        put(&repo, &twin, &part("AppFrame", "nav"))?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-qm", "frames"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        repo.append(&frame, "export const edited = 1;\n")?;
+        if is_gone {
+            git(&repo.root, &["rm", "-q", &twin])?;
+        }
+        let (found, log) = logged(&repo)?;
+        assert_eq!(found, Vec::<String>::new());
+        let batches = log
+            .iter()
+            .filter(|line| line.ends_with(" cat-file --batch"));
+        starts.push(batches.count());
+    }
+    assert_eq!(starts.first(), starts.last(), "{starts:?}");
+    Ok(())
+}

@@ -160,6 +160,32 @@ fn texts_at(root: &Path, rev: &str, folders: &[String]) -> Result<Files, CheckEr
         .collect())
 }
 
+/// The texts at the base of the library folders, and of the changed parts outside them that no other rule of the job
+/// reads. One start of Git reads both, so the rule on parts built twice needs none.
+fn base_texts(
+    run: &Run<'_>,
+    before: &git::Listed,
+    folders: &[String],
+) -> Result<(Files, Files), CheckError> {
+    let more = design_twins::unstyled(before, run.changes, folders);
+    let regular = before.files.difference(&before.irregular);
+    let library: Vec<&str> = regular
+        .map(String::as_str)
+        .filter(|path| !more.is_empty() && under(folders, path))
+        .collect();
+    if library.is_empty() {
+        return Ok((texts_at(run.root, run.base, folders)?, Files::new()));
+    }
+    let asked: Vec<&str> = library.iter().chain(&more).copied().collect();
+    let read = git::bytes_at(run.root, run.base, &asked)?;
+    let mut read = asked.into_iter().zip(read).map(|(path, bytes)| {
+        let text = String::from_utf8(bytes).ok();
+        (path.to_owned(), text)
+    });
+    let texts = read.by_ref().take(library.len()).collect();
+    Ok((texts, read.collect()))
+}
+
 fn read_at(root: &Path, rev: &str, path: &str) -> Option<String> {
     let bytes = git::file_at(root, rev, path).ok().flatten()?;
     String::from_utf8(bytes).ok()
@@ -374,22 +400,23 @@ fn named(list: &[String]) -> String {
 
 impl Judged {
     /// The new parts, and the folders that leave the settings.
+    /// `before`: the files at the base, none when the base is no commit. Also gives the texts at the base that were read.
     fn parts(
         &mut self,
         run: &Run<'_>,
-        has_base: bool,
+        before: Option<&git::Listed>,
         folders: &[String],
         head: &Library,
         tree: &Tree<'_>,
     ) -> Result<Files, CheckError> {
         // The empty tree, against which the whole project is judged, is no commit, and nothing is new since it.
-        if !has_base {
+        let Some(before) = before else {
             return Ok(Files::new());
-        }
+        };
         let config = run.config;
         // A part of a folder that the settings named before is an old one, also when the folder moved.
         let all_folders = union(&config.base.library, folders);
-        let texts = texts_at(run.root, run.base, &all_folders)?;
+        let (texts, others) = base_texts(run, before, &all_folders)?;
         let old = Library::read(&all_folders, &texts, &|path| {
             read_at(run.root, run.base, path)
         });
@@ -438,7 +465,7 @@ impl Judged {
                 });
             }
         }
-        Ok(texts)
+        Ok(texts.into_iter().chain(others).collect())
     }
 
     /// A plainly new look is the choice of the person.
@@ -715,16 +742,16 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.notes.push(named(&unread));
     }
     let has_base = git::resolve(run.root, run.base).is_ok();
+    let before = has_base
+        .then(|| git::listed(run.root, run.base))
+        .transpose()?;
     let mut texts: BTreeMap<String, Option<String>> = judged
-        .parts(run, has_base, &folders, &head, &tree)?
+        .parts(run, before.as_ref(), &folders, &head, &tree)?
         .into_iter()
         .collect();
     let at = judged.findings.len();
     judged.look(run, has_base)?;
     texts.extend(judged.styles(run, &renames, &tree)?);
-    let before = has_base
-        .then(|| git::listed(run.root, run.base))
-        .transpose()?;
     let twins = design_twins::judge(
         &design_twins::Seen {
             root: run.root,
