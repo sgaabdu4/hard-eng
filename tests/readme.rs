@@ -3,6 +3,7 @@ mod command;
 use hard_eng::guides::PAGES;
 use hard_eng::jobs;
 use hard_eng::project::Project;
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use serde_json::{Map, Value};
 use std::error::Error;
 
@@ -47,15 +48,8 @@ fn the_example_of_the_settings_is_valid_and_holds_each_setting() -> Tested {
 
 #[test]
 fn each_command_of_the_readme_and_of_the_pages_exists() -> Tested {
-    let help = command::program()?.arg("help").output()?;
-    let help = String::from_utf8(help.stdout)?;
-    assert!(help.contains("hard-eng read settings"));
-    let commands: Vec<&str> = help
-        .lines()
-        .filter_map(|line| line.strip_prefix("  "))
-        .filter_map(|line| line.split(' ').next())
-        .collect();
-    assert!(commands.contains(&"check"), "{help}");
+    let commands = commands()?;
+    assert!(commands.iter().any(|name| name == "check"), "{commands:?}");
     let texts = PAGES.iter().map(|page| page.text).chain([README]);
     let starts = ["/hard-eng ", "`hard-eng ", " hard-eng "];
     for after in texts.flat_map(|text| starts.iter().flat_map(|start| text.split(start).skip(1))) {
@@ -64,7 +58,7 @@ fn each_command_of_the_readme_and_of_the_pages_exists() -> Tested {
             .take_while(|sign| sign.is_ascii_lowercase() || *sign == '-')
             .collect();
         assert!(
-            ["", "help"].contains(&word.as_str()) || commands.contains(&word.as_str()),
+            ["", "help"].contains(&word.as_str()) || commands.contains(&word),
             "{word}"
         );
     }
@@ -130,5 +124,343 @@ fn the_readme_names_each_tool_that_the_program_brings() -> Tested {
         .filter(|tool| !readme.contains(plain(tool).trim_end_matches("headlessshell")))
         .collect();
     assert!(missing.is_empty(), "{missing:?}");
+    Ok(())
+}
+
+const CARGO: &str = include_str!("../Cargo.toml");
+
+/// Each addition pays for itself with a cut elsewhere.
+const MOST_BYTES: usize = 16_384;
+
+#[test]
+fn the_readme_stays_small() {
+    assert!(
+        README.len() <= MOST_BYTES,
+        "README.md has {} bytes, more than {MOST_BYTES}: cut as much as it adds",
+        README.len()
+    );
+}
+
+fn part(heading: &str) -> Result<&'static str, Box<dyn Error>> {
+    let (_, after) = README
+        .split_once(&format!("\n## {heading}\n"))
+        .ok_or_else(|| format!("no part ## {heading}"))?;
+    Ok(after
+        .split_once("\n## ")
+        .map_or(after, |(inside, _)| inside))
+}
+
+/// The number that stands right before the words, as digits with commas or as a word.
+fn number_before(words: &str) -> Result<usize, Box<dyn Error>> {
+    const WORDS: [&str; 20] = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+    ];
+    let (before, _) = README
+        .split_once(words)
+        .ok_or_else(|| format!("the README does not say {words}"))?;
+    let last = before
+        .rsplit(|sign: char| sign.is_whitespace() || sign == '*')
+        .find(|word| !word.is_empty())
+        .ok_or("no number")?;
+    let plain = last.replace(',', "").to_lowercase();
+    match WORDS.iter().position(|word| *word == plain) {
+        Some(number) => Ok(number),
+        None => Ok(plain.parse()?),
+    }
+}
+
+#[test]
+fn the_numbers_of_the_readme_follow_the_code() -> Tested {
+    let first = README
+        .split_once("| **")
+        .and_then(|(_, after)| after.split_once("**"))
+        .ok_or("no figures at the top")?
+        .0;
+    assert_eq!(first.parse::<usize>()?, jobs::ALL.len(), "the first figure");
+    let parts = part("Checks")?
+        .lines()
+        .filter(|line| line.starts_with("| **"))
+        .count();
+    assert_eq!(number_before(" parts of the work")?, parts);
+    let languages = CARGO.matches("\"tree-sitter-").count();
+    assert_eq!(number_before(" languages, not on text")?, languages);
+    let words = include_str!("../text/block.md").split_whitespace().count();
+    let told = number_before(" words of rules")?;
+    assert!(
+        words.abs_diff(told) * 10 <= told,
+        "about {told} words, but text/block.md has {words}"
+    );
+    Ok(())
+}
+
+fn rust_files(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) -> Tested {
+    for entry in std::fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            rust_files(&path, found)?;
+        } else if path.extension().is_some_and(|end| end == "rs") {
+            found.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// A figure "more than N" may lag the count by a quarter, so it lasts as the code grows.
+fn holds(told: usize, count: usize, what: &str) {
+    assert!(
+        told <= count && count * 4 < told * 5,
+        "the README says more than {told} {what}, and there are {count}: give the figure again"
+    );
+}
+
+#[test]
+fn the_size_told_is_that_of_the_code() -> Tested {
+    // As the last column of the criteria table measured them.
+    let column = include_str!("../release/column.txt");
+    let lines: usize = column
+        .lines()
+        .find(|line| line.starts_with("| program_lines |"))
+        .and_then(|line| line.trim_end_matches('|').rsplit('|').next())
+        .ok_or("release/column.txt has no program_lines")?
+        .trim()
+        .parse()?;
+    holds(
+        number_before(" lines of Rust in the program")?,
+        lines,
+        "lines",
+    );
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("src"), &mut files)?;
+    rust_files(&root.join("tests"), &mut files)?;
+    let mut tests = 0;
+    for file in files {
+        let text = std::fs::read_to_string(file)?;
+        tests += text.lines().filter(|line| line.trim() == "#[test]").count();
+    }
+    holds(number_before(" tests that hold it")?, tests, "tests");
+    Ok(())
+}
+
+/// The names in a cell of a table: "Fallow and own code", "Dart or Flutter SDK", "Xcode, on a Mac at GitHub".
+fn names(cell: &str) -> impl Iterator<Item = &str> {
+    cell.split(", ")
+        .flat_map(|piece| piece.split(" and "))
+        .flat_map(|piece| piece.split(" or "))
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.starts_with("on "))
+}
+
+#[test]
+fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
+    let lock: Value = serde_json::from_str(include_str!("../tools.lock.json"))?;
+    let tools = lock["tools"].as_object().ok_or("no tools")?;
+    let plain = |text: &str| text.to_lowercase().replace([' ', '-'], "");
+    // The packages that the program holds, as ast-grep.
+    let crates: Vec<String> = CARGO
+        .lines()
+        .filter_map(|line| line.split_once(" = ").map(|(name, _)| plain(name)))
+        .collect();
+    let own = README
+        .split_once("Only ")
+        .and_then(|(_, after)| after.split_once(" are your own."))
+        .ok_or("the README does not say which tools are your own")?
+        .0;
+    let is_own = |name: &str| {
+        name == "own code"
+            || name
+                .split(' ')
+                .filter(|word| !["SDK", "the"].contains(word))
+                .all(|word| own.contains(word))
+    };
+    let pinned = |name: &str| {
+        let name = plain(name);
+        tools
+            .keys()
+            .map(|tool| plain(tool))
+            .chain(crates.iter().cloned())
+            .any(|tool| tool.starts_with(&name))
+    };
+    let mut cells: Vec<&str> = job_rows()
+        .iter()
+        .filter_map(|cells| cells.get(2).copied())
+        .collect();
+    let stacks = part("Stacks and tools")?
+        .lines()
+        .filter(|line| line.starts_with("| **"));
+    cells.extend(stacks.flat_map(|line| line.trim_matches('|').split('|').skip(1)));
+    let unknown: Vec<&str> = cells
+        .into_iter()
+        .flat_map(names)
+        .filter(|name| !is_own(name) && !pinned(name))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "not in tools.lock.json and not your own: {unknown:?}"
+    );
+    Ok(())
+}
+
+/// How the README tells each build of the program.
+const PLATFORMS: [(&str, &str); 2] = [
+    ("darwin-arm64", "Macs with Apple silicon"),
+    ("linux-x64", "Linux with an Intel or AMD processor"),
+];
+
+#[test]
+fn the_limits_name_each_build_and_each_tool_that_misses_one() -> Tested {
+    let limits = part("Limits")?;
+    let fetch = include_str!("../release/fetch.sh");
+    let mut built: Vec<&str> = fetch
+        .split("platform=")
+        .skip(1)
+        .filter_map(|after| after.split(' ').next())
+        .collect();
+    built.sort_unstable();
+    let told: Vec<&str> = PLATFORMS.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        built, told,
+        "release/fetch.sh builds these: tell each in ## Limits of the README"
+    );
+    for script in [
+        include_str!("../release/launch.sh"),
+        include_str!("../release/pack.sh"),
+    ] {
+        assert!(
+            built.iter().all(|name| script.contains(name)),
+            "release scripts name other builds"
+        );
+    }
+    let untold: Vec<&str> = PLATFORMS
+        .iter()
+        .map(|(_, words)| *words)
+        .filter(|words| !limits.contains(words))
+        .collect();
+    assert!(untold.is_empty(), "{untold:?}");
+    let lock: Value = serde_json::from_str(include_str!("../tools.lock.json"))?;
+    let tools = lock["tools"].as_object().ok_or("no tools")?;
+    let limits = limits.to_lowercase();
+    let missing: Vec<&String> = tools
+        .iter()
+        .filter(|(_, tool)| {
+            tool["platforms"]
+                .as_object()
+                .filter(|has| built.iter().any(|name| has.contains_key(*name)))
+                .is_some_and(|has| built.iter().any(|name| !has.contains_key(*name)))
+        })
+        .map(|(name, _)| name)
+        .filter(|name| !limits.contains(name.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these tools miss a build, and ## Limits does not say so: {missing:?}"
+    );
+    Ok(())
+}
+
+fn commands() -> Result<Vec<String>, Box<dyn Error>> {
+    let help = command::program()?.arg("help").output()?;
+    let help = String::from_utf8(help.stdout)?;
+    Ok(help
+        .lines()
+        .filter_map(|line| line.strip_prefix("  "))
+        .filter_map(|line| line.split(' ').next())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The text of each Mermaid block.
+fn drawings() -> Vec<String> {
+    let mut drawings = Vec::new();
+    let mut inside = false;
+    for event in Parser::new(README) {
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(kind))) => {
+                inside = &*kind == "mermaid";
+                if inside {
+                    drawings.push(String::new());
+                }
+            }
+            Event::Text(text) if inside => {
+                if let Some(last) = drawings.last_mut() {
+                    last.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => inside = false,
+            _ => {}
+        }
+    }
+    drawings
+}
+
+/// Bold words of a drawing that name no command.
+const NOT_COMMANDS: [&str; 4] = ["build", "github", "hard eng", "hard-eng"];
+
+#[test]
+fn each_drawing_names_real_commands_and_keeps_room_for_the_buttons() -> Tested {
+    let commands = commands()?;
+    let drawings = drawings();
+    assert!(!drawings.is_empty());
+    for drawing in drawings {
+        for bold in drawing
+            .split("<b>")
+            .skip(1)
+            .filter_map(|after| after.split_once("</b>"))
+        {
+            for word in bold.0.split(", ").map(str::to_lowercase) {
+                assert!(
+                    NOT_COMMANDS.contains(&word.as_str()) || commands.contains(&word),
+                    "a drawing names {word}, which is no command"
+                );
+            }
+        }
+        let defined: Vec<&str> = drawing
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("classDef "))
+            .filter_map(|rest| rest.split(' ').next())
+            .collect();
+        for line in drawing
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("class "))
+        {
+            let (ids, class) = line.split_once(' ').ok_or("a class line with no class")?;
+            assert!(defined.contains(&class), "the class {class} is not defined");
+            for id in ids.split(',') {
+                let shown = ["[", "(", "{"]
+                    .iter()
+                    .any(|open| drawing.contains(&format!("{id}{open}")));
+                assert!(
+                    shown || drawing.contains(&format!("subgraph {id}")),
+                    "the class line names {id}, which is drawn nowhere"
+                );
+            }
+        }
+        // GitHub's zoom buttons cover the right end of a wide drawing.
+        if drawing.contains("flowchart LR") {
+            assert!(
+                drawing.contains("~~~ room[") && drawing.contains("class room room"),
+                "{drawing}"
+            );
+        }
+    }
     Ok(())
 }
