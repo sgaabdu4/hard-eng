@@ -648,6 +648,7 @@ guarded() {
     guard=$(mktemp -d)
     other=
     trap '[ -z "$other" ] || { kill "$other"; wait "$other"; } 2>/dev/null || :; end_left >/dev/null 2>&1 || :; rm -rf -- "$guard" "$guard.beside" "$guard.digests" 2>/dev/null || :' EXIT
+    trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
     export HARD_ENG_TEST_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"

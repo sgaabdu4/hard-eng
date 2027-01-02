@@ -106,6 +106,8 @@ mod format_left;
 mod forms;
 #[path = "../gate.rs"]
 mod gate;
+#[path = "../gate_left.rs"]
+mod gate_left;
 #[path = "../gate_push.rs"]
 mod gate_push;
 #[path = "../git.rs"]
