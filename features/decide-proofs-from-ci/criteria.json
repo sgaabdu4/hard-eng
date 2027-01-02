@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "outcome": "With --proofs-from-ci the host job verify stands for the stored proof runs of decide and merge. The review must still be stored on the machine that runs them.",
+  "scope": "The proof runs of decide and merge on GitHub; the stored review is asked for as before.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "host", "text": "With the flag a file with no stored run holds when a job of verify is expected, and the proof line names that job.",
+      "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "a_criteria_file_counts_as_proved_by_the_host_verify_with_proofs_from_ci" } },
+    { "id": "service", "text": "A service row still needs the run of the person.",
+      "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "a_service_row_still_needs_the_persons_run_with_proofs_from_ci" } },
+    { "id": "no-verify", "text": "With no expected job of verify a file with no stored run is refused.",
+      "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "proofs_from_ci_refuses_when_no_expected_job_is_judged_by_verify" } },
+    { "id": "red", "text": "A failed verify job is a refusal.",
+      "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "a_failed_verify_run_refuses_with_proofs_from_ci" } },
+    { "id": "merge", "text": "merge passes the flag to its decision, and tells that the host job verify stood in for a stored run.",
+      "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "merge_passes_proofs_from_ci_to_its_decision" } },
+    { "id": "unrun", "text": "A row that no command runs is still named when the host job stands in.",
+      "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "a_row_that_no_command_runs_is_still_named_with_proofs_from_ci" } },
+    { "id": "gitlab", "text": "The flag is refused with --gitlab.",
+      "proof": { "kind": "test", "file": "tests/decide_ci_proofs.rs", "test": "proofs_from_ci_is_refused_with_gitlab_and_when_given_twice" } }
+  ]
+}

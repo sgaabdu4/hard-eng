@@ -70,11 +70,12 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
     Ok((line, judged.head, judged.base))
 }
 
-/// What stood in for a review or for an eval of this head.
+/// What stood in for a review, for an eval or for a stored proof run of this head.
 pub(crate) fn stood_in(settled: &Settled) -> String {
     let review = (!settled.is_read).then_some(settled.review.as_str());
     let eval = settled.is_eval_waived.then_some(settled.eval.trim());
-    let said: Vec<&str> = review.into_iter().chain(eval).collect();
+    let proof = Some(settled.proof_from_host.as_str()).filter(|said| !said.is_empty());
+    let said: Vec<&str> = review.into_iter().chain(eval).chain(proof).collect();
     if said.is_empty() {
         return String::new();
     }
@@ -328,14 +329,23 @@ type Parsed = (decide::Config, Method, Option<gitlab::Address>);
 fn parse(words: &[&str]) -> Result<Parsed, String> {
     let mut method = None;
     let mut rest = Vec::new();
-    for pair in words.chunks(2) {
-        match *pair {
-            ["--method", word] => {
+    let mut words = words.iter();
+    while let Some(&flag) = words.next() {
+        // A flag with no value takes no word after it.
+        if flag == cli::PROOFS_FROM_CI {
+            rest.push(flag);
+            continue;
+        }
+        match (flag, words.next()) {
+            ("--method", Some(&word)) => {
                 if method.replace(word).is_some() {
                     return Err("--method is given twice".into());
                 }
             }
-            _ => rest.extend_from_slice(pair),
+            (_, value) => {
+                rest.push(flag);
+                rest.extend(value);
+            }
         }
     }
     let (config, address) = cli::parse_witnessed(&rest, "merge")?;

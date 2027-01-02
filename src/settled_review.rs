@@ -34,6 +34,8 @@ pub struct Settled {
     /// Empty when the change touches no feature with an eval.
     pub eval: String,
     pub is_eval_waived: bool,
+    /// Empty unless the host job stood in for a stored proof run.
+    pub proof_from_host: String,
 }
 
 pub(crate) fn settle(
@@ -41,6 +43,7 @@ pub(crate) fn settle(
     base: &str,
     head: &str,
     branch: Option<&str>,
+    host_proofs: Option<&[String]>,
 ) -> Result<Settled, CheckError> {
     let root = &root.canonicalize().map_err(crate::work::io)?;
     let place = Place { root, base, head };
@@ -62,14 +65,48 @@ pub(crate) fn settle(
         settled.unsettled.push(place.design(what)?);
     }
     let mut not_run = Vec::new();
-    let judged = stored_proof::judge(root, base, &start, head, &mut not_run)?;
+    let mut judged = stored_proof::judge(root, base, &start, head, &mut not_run)?;
+    // A decision that allows needs the green host job, and that job judges each criteria file of the head.
+    let is_verify = |job: &String| jobs::host_job(job) == Some(jobs::VERIFY_HOST);
+    let mut from_host = 0;
+    if host_proofs.is_some_and(|expected| expected.iter().any(is_verify)) {
+        for (_, fault) in &mut judged {
+            if matches!(fault, Some(Fault::NotRun)) {
+                *fault = None;
+                from_host += 1;
+            }
+        }
+    }
     let is_verified =
         |(_, fault): &&(String, Option<Fault>)| !matches!(fault, Some(Fault::TestGone(_)));
-    settled.proof = match judged.iter().filter(is_verified).count() {
-        0 => "Proof: this change has no criteria file.".into(),
-        1 => "Proof: 1 criteria file of this change is verified.".into(),
-        many => format!("Proof: {many} criteria files of this change are verified."),
-    };
+    let here = judged.iter().filter(is_verified).count() - from_host;
+    let mut told = Vec::new();
+    match here {
+        0 => {}
+        1 => told.push("1 criteria file of this change is verified.".to_owned()),
+        many => told.push(format!(
+            "{many} criteria files of this change are verified."
+        )),
+    }
+    let by_host = format!("judged by the host job {}", jobs::VERIFY_HOST);
+    match from_host {
+        0 => {}
+        1 => told.push(format!("1 criteria file of this change was {by_host}.")),
+        many => told.push(format!(
+            "{many} criteria files of this change were {by_host}."
+        )),
+    }
+    if told.is_empty() {
+        told.push("this change has no criteria file.".into());
+    }
+    settled.proof = format!("Proof: {}", told.join(" "));
+    if from_host > 0 {
+        let files = if from_host == 1 { "file" } else { "files" };
+        settled.proof_from_host = format!(
+            "Proof: the host job {} stood in for the stored proof run of {from_host} criteria {files}.",
+            jobs::VERIFY_HOST
+        );
+    }
     if !not_run.is_empty() {
         let rows = not_run.join(", ");
         settled.proof = format!("Proof: no command of hard-eng ran the test of {rows}.");

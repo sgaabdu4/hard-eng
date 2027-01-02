@@ -36,6 +36,8 @@ pub struct Config {
     pub root: PathBuf,
     pub wait: Duration,
     pub step: Duration,
+    /// A criteria file with no stored run counts when the host job `verify` is expected. GitHub only.
+    pub proofs_from_ci: bool,
 }
 
 pub type Read<T> = Result<Result<T, Reason>, CheckError>;
@@ -197,10 +199,11 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
     let base = git::resolve(&config.root, &first.base.sha)?;
     let head_tree = git::tree_of(&config.root, &head)?;
     if let Err(reason) = host.judge_changed(config, &base, &head)? {
-        let settled = settle_request(config, &first, &base, &head)?;
+        let settled = settle_request(config, &first, &base, &head, None)?;
         return Ok(early(reason, settled, &head, &base));
     }
     let expected = expected_jobs(config, &head, &base)?;
+    let host_proofs = config.proofs_from_ci.then_some(expected.as_slice());
 
     let started = Instant::now();
     let ran = loop {
@@ -210,7 +213,7 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         let found = match host.run(config, &head)? {
             Ok(read) => read,
             Err(reason) => {
-                let settled = settle_request(config, &first, &base, &head)?;
+                let settled = settle_request(config, &first, &base, &head, host_proofs)?;
                 return Ok(early(reason, settled, &head, &base));
             }
         };
@@ -232,7 +235,7 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         }
         _ => BTreeMap::new(),
     };
-    let mut settled = settle_request(config, &first, &base, &head)?;
+    let mut settled = settle_request(config, &first, &base, &head, host_proofs)?;
     if expected.iter().any(|job| job == jobs::SCREENS) {
         settled
             .unsettled
@@ -273,8 +276,10 @@ fn settle_request(
     first: &Pull,
     base: &str,
     head: &str,
+    host_proofs: Option<&[String]>,
 ) -> Result<Settled, CheckError> {
-    let mut settled = settle(&config.root, base, head, first.head.git_ref.as_deref())?;
+    let branch = first.head.git_ref.as_deref();
+    let mut settled = settle(&config.root, base, head, branch, host_proofs)?;
     let text = first.body.as_deref().unwrap_or_default();
     let named = [
         signed::at(&config.root, Some(base), head)?,
