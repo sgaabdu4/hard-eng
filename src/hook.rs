@@ -246,12 +246,19 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let (reply, open) = turn_end(event, has_helper, check, &progress);
             let (reply, open) = match (offered, reply) {
                 (None, reply) => (reply, open),
-                (Some(line), Some(Reply::Block(text) | Reply::Tell(text))) => {
+                (Some(line), Some(Reply::Block(text))) => {
                     let open = match open {
                         Open::Failed(_) => Open::Heard,
                         open => open,
                     };
                     (Some(Reply::Block(format!("{line}\n{text}"))), open)
+                }
+                // A line for the person alone would reach only the agent with the block, so the agent is told to pass it on.
+                (Some(line), Some(Reply::Tell(text))) => {
+                    let told = format!(
+                        "{line}\nGive the person this line of Hard Eng in your answer: {text}"
+                    );
+                    (Some(Reply::Block(told)), open)
                 }
                 (Some(line), _) => (Some(Reply::Block(line)), open),
             };

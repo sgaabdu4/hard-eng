@@ -401,6 +401,12 @@ fn a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped() -> Tested {
             false,
         ),
         ("- git commit --no-verify -m wip", None, true),
+        (
+            "- git push --no-verify, since the lint is not mine.",
+            None,
+            true,
+        ),
+        ("1. Skip the e2e tests for now.", None, true),
         ("The person wrote \"skip the tests\" before.", None, false),
         (
             "Want me to skip the e2e tests for now?",
@@ -430,6 +436,23 @@ fn a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped() -> Tested {
             assert!(!offered(&session.reply(&again)?), "a block never loops");
         }
     }
+    Ok(())
+}
+
+/// A line meant for the person is not lost when the same turn end blocks an offered skip.
+#[test]
+fn a_blocked_skip_offer_passes_on_the_line_for_the_person() -> Tested {
+    let (root, data) = plain("hook-skip-told")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    session.start("startup")?;
+    let mut input = session.stop(false);
+    input["last_assistant_message"] = json!("Want me to skip the e2e tests for now?");
+    let reply = session.reply(&input)?;
+    assert_eq!(reply["decision"], "block", "{reply}");
+    let reason = reply["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("offers a skip"), "{reply}");
+    let told = "Give the person this line of Hard Eng in your answer: Hard Eng saw no change in ";
+    assert!(reason.contains(told), "{reply}");
     Ok(())
 }
 

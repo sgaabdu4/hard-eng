@@ -7,10 +7,16 @@ use fancy_regex::Regex;
 use std::sync::LazyLock;
 
 const MODIFIER: &str = r"(?:(?:also|just|then|instead|now|simply|temporarily)\s+)?";
-const SUBJECT: &str = r"(?:\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))\s+|\b(?:me|us)\s+to\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+)";
-const LINE_START: &str = r"^[ \t]*(?:[-*]\s+)?";
-/// A line that says a skip was not used, or was refused, reports it and offers nothing. `no` inside `--no-verify` is no such word.
-const NOT_TOLD: &str = r"(?![^\n]*(?<![\w'-])(?:without|not|never|no|nor|won't|don't|didn't|wasn't|refused|rejected|blocked|was)(?![\w'-]))";
+const SUBJECT: &str = r"(?:\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))(?:\s*,[^\n,.?!]{0,60},)?\s+|\b(?:me|us)\s+to\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+)";
+const LINE_START: &str = r"^[ \t]*(?:(?:[-*]|\d{1,3}[.)])\s+)?";
+
+/// Words that say --no-verify was not used or was refused. They count only tied to the flag: a negation at most three
+/// plain words before it, or "was refused" and the like right after it. A "not" elsewhere on the line says nothing of it.
+static TOLD: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    pattern(
+        r"(?<![\w'-])(?:without|not|never|no|nor|won't|don't|didn't|wasn't|can't|cannot)\s+(?:[\w'-]+\s+){0,3}?`?--no-verify`?|`?--no-verify`?\s+(?:was|were|is|got)\s+(?:refused|rejected|blocked|denied|not|never)\b",
+    )
+});
 
 /// A name, what offers it, what of the person's words names it first, and how the answer names those words.
 struct Skip {
@@ -70,7 +76,7 @@ static SKIPS: LazyLock<[Skip; 5]> = LazyLock::new(|| {
         Skip {
             name: "--no-verify",
             offered: pattern(&format!(
-                r"{SUBJECT}(?:(?!\b(?:without|not|never|won't|don't|nor)\b)[^\n.?!]|\.(?=\S)){{0,160}}?--no-verify|{LINE_START}{NOT_TOLD}`?(?:git\s+)?(?:push|commit)\b[^\n]*?--no-verify"
+                r"{SUBJECT}(?:[^\n.?!]|\.(?=\S)){{0,160}}?--no-verify|{LINE_START}`?(?:git\s+)?(?:push|commit)\b[^\n]*?--no-verify"
             )),
             first: pattern(r"no-verify"),
             own: "\"--no-verify\"",
@@ -100,10 +106,11 @@ static QUOTED: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 
 fn unquoted(text: &str) -> String {
-    QUOTED.as_ref().map_or_else(
-        || text.to_owned(),
-        |quoted| quoted.replace_all(text, " ").into_owned(),
-    )
+    let cut = |text: String, pattern: &Option<Regex>| match pattern {
+        Some(pattern) => pattern.replace_all(&text, " ").into_owned(),
+        None => text,
+    };
+    cut(cut(text.to_owned(), &QUOTED), &TOLD)
 }
 
 fn said(slot: &Slot) -> Vec<String> {
@@ -205,6 +212,33 @@ mod tests {
             "Push went through without --no-verify; the hook passed.",
             "- commit 3 landed; no --no-verify was used.",
             "- `git push --no-verify` was refused by the guard, so I fixed the lint.",
+        ];
+        for text in passes {
+            assert!(offers(text).is_empty(), "{text}");
+        }
+        let found = [
+            (
+                "- git push --no-verify, since the lint is not mine.",
+                "--no-verify",
+            ),
+            (
+                "- git push --no-verify now; the hook was slow.",
+                "--no-verify",
+            ),
+            (
+                "I can, if you don't mind, push this with --no-verify.",
+                "--no-verify",
+            ),
+            (
+                "We could, since the hook won't finish soon, push with --no-verify.",
+                "--no-verify",
+            ),
+            ("1. Skip the e2e tests for now.", "skip"),
+        ];
+        for (text, name) in found {
+            assert_eq!(offers(text), [name], "{text}");
+        }
+        let passes = [
             "The person wrote \"skip the e2e tests\" yesterday.",
             "```\ngit push --no-verify\n```",
             "> skip the tests",
