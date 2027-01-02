@@ -45,12 +45,10 @@ pub(crate) struct Seen<'s> {
     pub root: &'s Path,
     pub base: &'s str,
     /// The files at the base, or none when the base is no commit.
-    pub before: Option<&'s BTreeSet<String>>,
+    pub before: Option<&'s git::Listed>,
     /// The base texts that the design job has read.
     pub texts: &'s BTreeMap<String, Option<String>>,
     pub renames: &'s Renames<'s>,
-    /// The tree of the work tree, which shows where a new file came from.
-    pub tree: Option<&'s str>,
     pub changes: &'s [Change],
     pub files: &'s BTreeSet<String>,
     pub read: &'s dyn Fn(&str) -> Option<String>,
@@ -309,9 +307,6 @@ fn drop_moved<'f>(
     old: &BTreeSet<String>,
 ) -> Result<BTreeSet<Key<'f>>, CheckError> {
     let mut renamed = BTreeSet::new();
-    let Some(tree) = seen.tree else {
-        return Ok(renamed);
-    };
     let fresh: BTreeSet<&str> = suspects
         .iter()
         .filter_map(|key| now.all.get(key))
@@ -321,7 +316,7 @@ fn drop_moved<'f>(
     if fresh.is_empty() || !seen.changes.iter().any(|change| change.deleted) {
         return Ok(renamed);
     }
-    let moved = seen.renames.sources(tree, &fresh)?;
+    let moved = seen.renames.sources(&fresh)?;
     suspects.retain(|key| {
         let files = now.all.get(key).into_iter().flat_map(|part| &part.files);
         let mut from = files.filter_map(|file| moved.get(*file)).peekable();
@@ -343,7 +338,7 @@ fn base_texts(
     suspects: &BTreeSet<Key<'_>>,
     now: &Parts<'_>,
     before: &Parts<'_>,
-    old: &BTreeSet<String>,
+    old: &git::Listed,
 ) -> Result<BTreeMap<String, Option<String>>, CheckError> {
     let mut counted: BTreeSet<&str> = BTreeSet::new();
     for (key, part) in suspects
@@ -361,7 +356,7 @@ fn base_texts(
     let mut unread: Vec<&str> = Vec::new();
     for change in seen.changes {
         let path = change.path.as_str();
-        if !counted.contains(path) || !old.contains(path) {
+        if !counted.contains(path) || !old.files.contains(path) || old.irregular.contains(path) {
             continue;
         }
         match seen.texts.get(path) {
@@ -404,8 +399,8 @@ pub(crate) fn judge(
     let Some(old) = seen.before.filter(|_| !suspects.is_empty()) else {
         return Ok(Vec::new());
     };
-    let before = Parts::of(old);
-    let renamed = drop_moved(seen, &mut suspects, &now, old)?;
+    let before = Parts::of(&old.files);
+    let renamed = drop_moved(seen, &mut suspects, &now, &old.files)?;
     let bases = base_texts(seen, &suspects, &now, &before, old)?;
     let read_base = |path: &str| match bases.get(path) {
         Some(text) => text.clone(),

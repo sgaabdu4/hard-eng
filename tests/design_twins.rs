@@ -286,7 +286,7 @@ fn an_edit_of_an_old_part_beside_the_tiers_starts_git_as_often_as_in_a_tier() ->
             assert_eq!(resolved, 1, "{}", log.join("\n"));
             let listed = log
                 .iter()
-                .filter(|line| line.contains(" ls-tree -r -z --name-only "))
+                .filter(|line| line.contains(" ls-tree -r -z "))
                 .filter(|line| line.ends_with(" -- ."))
                 .count();
             assert_eq!(listed, 1, "{}", log.join("\n"));
@@ -342,6 +342,38 @@ fn a_part_added_beside_the_tiers_while_a_file_goes_looks_up_renames_once_for_des
         .filter(|line| line.contains(" --find-renames=50% -l1000 --diff-filter=R "))
         .count();
     assert_eq!(lookups, 2, "{}", log.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn a_link_at_the_base_that_becomes_a_re_export_is_no_part_there() -> Fine {
+    let tiers = json!([format!("{PARTS}/atoms"), format!("{PARTS}/molecules")]);
+    for (name, library) in [
+        ("design-twins-link", json!([PARTS])),
+        ("design-twins-link-outside", tiers),
+    ] {
+        let mut repo = with_library(name, &library)?;
+        let linked = format!("{PARTS}/feature/Label.tsx");
+        std::os::unix::fs::symlink("../atoms/Label.tsx", repo.root.join(&linked))?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-qm", "link"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        std::fs::remove_file(repo.root.join(&linked))?;
+        put(
+            &repo,
+            &linked,
+            "export { Label } from \"../atoms/Label\";\n",
+        )?;
+        let added = format!("{PARTS}/molecules/Label.tsx");
+        put(&repo, &added, &part("Label", "strong"))?;
+        let ran = check(&repo)?;
+        assert_eq!(
+            own(ran.found()),
+            [format!("{added} part-twice")],
+            "{}",
+            ran.said
+        );
+    }
     Ok(())
 }
 

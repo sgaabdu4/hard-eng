@@ -486,7 +486,7 @@ impl Judged {
 /// The pages that are not at the base under their path or under the path that they came from.
 fn new_pages<'p>(
     run: &Run<'_>,
-    before: Option<&BTreeSet<String>>,
+    before: Option<&git::Listed>,
     renames: &Renames<'_>,
     tree: &Tree<'_>,
     is_in: &dyn Fn(&str) -> bool,
@@ -496,12 +496,9 @@ fn new_pages<'p>(
     let Some(before) = before else {
         return Ok(all.collect());
     };
-    let mut new: BTreeSet<&str> = all.filter(|path| !before.contains(*path)).collect();
-    if let Some(now) = run.tree
-        && run.changes.iter().any(|change| change.deleted)
-        && !new.is_empty()
-    {
-        for (path, from) in renames.sources(now, &new)? {
+    let mut new: BTreeSet<&str> = all.filter(|path| !before.files.contains(*path)).collect();
+    if run.changes.iter().any(|change| change.deleted) && !new.is_empty() {
+        for (path, from) in renames.sources(&new)? {
             if is_in(&from) && matches!(pages::page_of(tree, &from), Page::Yes(_)) {
                 new.remove(path.as_str());
             }
@@ -518,15 +515,7 @@ impl Judged {
         tree: &Tree<'_>,
     ) -> Result<BTreeMap<String, Option<String>>, CheckError> {
         let library = union(&run.config.base.library, &run.config.head.library);
-        let styled = styles::judge(
-            run.root,
-            run.base,
-            run.tree,
-            run.changes,
-            &library,
-            tree,
-            renames,
-        )?;
+        let styled = styles::judge(run.root, run.base, run.changes, &library, tree, renames)?;
         self.findings.extend(styled.findings);
         if !styled.unjudged.is_empty() {
             self.notes.push(format!(
@@ -576,11 +565,8 @@ impl Judged {
         let starts = run.changes.iter().map(|change| change.path.as_str());
         let starts = starts.filter(|path| pages::is_start(path));
         let mut blank: BTreeSet<&str> = starts.filter(is_new_blank).collect();
-        if let Some(now) = run.tree
-            && !blank.is_empty()
-            && run.changes.iter().any(|change| change.deleted)
-        {
-            for (path, from) in renames.sources(now, &blank)? {
+        if !blank.is_empty() && run.changes.iter().any(|change| change.deleted) {
+            for (path, from) in renames.sources(&blank)? {
                 if pages::is_start(&from)
                     && read_at(run.root, run.base, &from).is_some_and(|text| pages::is_blank(&text))
                 {
@@ -600,7 +586,7 @@ impl Judged {
     fn pages(
         &mut self,
         run: &Run<'_>,
-        before: Option<&BTreeSet<String>>,
+        before: Option<&git::Listed>,
         renames: &Renames<'_>,
         library: &[String],
         tree: Tree<'_>,
@@ -709,7 +695,7 @@ impl Judged {
 
 pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut judged = Judged::default();
-    let renames = Renames::new(run.root, run.base);
+    let renames = Renames::new(run.root, run.base, run.tree);
     judged.notes.extend(run.config.note.clone());
     let read = |path: &str| git::project_text(run.root, path);
     let tree = Tree::new(git::tree_paths(run.root, ".")?.into_iter().collect(), &read);
@@ -736,10 +722,9 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let at = judged.findings.len();
     judged.look(run, has_base)?;
     texts.extend(judged.styles(run, &renames, &tree)?);
-    let before: Option<BTreeSet<String>> = has_base
-        .then(|| git::files_at(run.root, run.base, "."))
-        .transpose()?
-        .map(|files| files.into_iter().collect());
+    let before = has_base
+        .then(|| git::listed(run.root, run.base))
+        .transpose()?;
     let twins = design_twins::judge(
         &design_twins::Seen {
             root: run.root,
@@ -747,7 +732,6 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
             before: before.as_ref(),
             texts: &texts,
             renames: &renames,
-            tree: run.tree,
             changes: run.changes,
             files: &tree.files,
             read: &read,

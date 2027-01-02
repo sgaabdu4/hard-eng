@@ -587,7 +587,6 @@ pub(crate) struct Styled {
 pub(crate) fn judge(
     root: &Path,
     base: &str,
-    now: Option<&str>,
     changes: &[Change],
     library: &[String],
     tree: &Tree<'_>,
@@ -606,11 +605,8 @@ pub(crate) fn judge(
     }
     // A file that only got another path has no new line.
     let new: BTreeSet<&str> = lines.keys().map(String::as_str).collect();
-    if let Some(now) = now
-        && changes.iter().any(|change| change.deleted)
-        && !new.is_empty()
-    {
-        for (path, (old, before)) in renames.with_texts(now, &new)? {
+    if changes.iter().any(|change| change.deleted) && !new.is_empty() {
+        for (path, (old, before)) in renames.with_texts(&new)? {
             // The library may style its parts, so what leaves it is new outside.
             if under(library, &old) {
                 continue;

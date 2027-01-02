@@ -651,6 +651,24 @@ fn tree_records(root: &Path, more: &[&str]) -> Result<Vec<(String, String, Strin
         .collect()
 }
 
+/// The files of `root` at a commit, and those among them that are no regular file, such as a link.
+#[derive(Default)]
+pub(crate) struct Listed {
+    pub files: BTreeSet<String>,
+    pub irregular: BTreeSet<String>,
+}
+
+pub(crate) fn listed(root: &Path, rev: &str) -> Result<Listed, GitError> {
+    let mut listed = Listed::default();
+    for (mode, _, path) in tree_records(root, &[rev, "--", "."])? {
+        if !mode.starts_with("100") {
+            listed.irregular.insert(path.clone());
+        }
+        listed.files.insert(path);
+    }
+    Ok(listed)
+}
+
 /// The bytes of each blob, in the order of `ids`, from one start of Git.
 pub(crate) fn blobs(root: &Path, ids: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
     if ids.is_empty() {

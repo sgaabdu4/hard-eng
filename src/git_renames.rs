@@ -13,22 +13,28 @@ struct Rename {
 pub(crate) struct Renames<'a> {
     root: &'a Path,
     base: &'a str,
+    /// The tree of the work tree. With none, nothing is renamed.
+    tree: Option<&'a str>,
     found: OnceCell<Vec<Rename>>,
 }
 
 impl<'a> Renames<'a> {
-    pub(crate) fn new(root: &'a Path, base: &'a str) -> Renames<'a> {
+    pub(crate) fn new(root: &'a Path, base: &'a str, tree: Option<&'a str>) -> Renames<'a> {
         Renames {
             root,
             base,
+            tree,
             found: OnceCell::new(),
         }
     }
 
-    fn all(&self, tree: &str) -> Result<&[Rename], GitError> {
+    fn all(&self) -> Result<&[Rename], GitError> {
         if let Some(found) = self.found.get() {
             return Ok(found);
         }
+        let Some(tree) = self.tree else {
+            return Ok(&[]);
+        };
         let found = asked(self.root, self.base, tree)?;
         Ok(self.found.get_or_init(|| found))
     }
@@ -36,10 +42,9 @@ impl<'a> Renames<'a> {
     /// The old path of each file in `wanted` that was renamed.
     pub(crate) fn sources(
         &self,
-        tree: &str,
         wanted: &BTreeSet<&str>,
     ) -> Result<BTreeMap<String, String>, GitError> {
-        let moved = self.all(tree)?.iter();
+        let moved = self.all()?.iter();
         Ok(moved
             .filter(|one| wanted.contains(one.to.as_str()))
             .map(|one| (one.to.clone(), one.from.clone()))
@@ -49,11 +54,10 @@ impl<'a> Renames<'a> {
     /// The old path and the text at the base of each file in `wanted` that was renamed.
     pub(crate) fn with_texts(
         &self,
-        tree: &str,
         wanted: &BTreeSet<&str>,
     ) -> Result<BTreeMap<String, (String, Option<String>)>, GitError> {
         let moved: Vec<&Rename> = self
-            .all(tree)?
+            .all()?
             .iter()
             .filter(|one| wanted.contains(one.to.as_str()))
             .collect();
@@ -75,7 +79,7 @@ pub(crate) fn renamed(
     tree: &str,
     wanted: &BTreeSet<&str>,
 ) -> Result<BTreeMap<String, (String, Option<String>)>, GitError> {
-    Renames::new(root, base).with_texts(tree, wanted)
+    Renames::new(root, base, Some(tree)).with_texts(wanted)
 }
 
 fn asked(root: &Path, base: &str, tree: &str) -> Result<Vec<Rename>, GitError> {
