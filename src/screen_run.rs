@@ -515,9 +515,9 @@ impl Plan {
         if !self.widths.contains(&screen_paint::PHONE) {
             return Vec::new();
         }
-        let Some(program) = &self.browser else {
+        let Some(program) = &self.browser.clone().or_else(machine_browser) else {
             println!(
-                "screen: not judged: how long each page stays white, because no browser was named; add --browser <file> or run hard-eng tools install chrome-headless-shell"
+                "screen: not judged: how long each page stays white, because no browser was named and the machine has no Chrome; add --browser <file> or run hard-eng tools install chrome-headless-shell"
             );
             return Vec::new();
         };
@@ -582,6 +582,21 @@ impl Plan {
             .filter_map(|((_, route), head)| screen_paint::judge(route, base(route), *head))
             .collect()
     }
+}
+
+/// The Chrome of the machine, which CI uses in place of the pinned one, in the order of the install step there.
+fn machine_browser() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let names = [
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+    ];
+    let mut files = names
+        .iter()
+        .flat_map(|name| std::env::split_paths(&path).map(move |folder| folder.join(name)));
+    files.find(|file| file.is_absolute() && file.is_file())
 }
 
 type MakeStep = fn(String) -> Step;
