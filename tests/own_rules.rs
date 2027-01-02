@@ -2290,3 +2290,33 @@ fn a_file_by_hand_that_a_change_makes_too_long_blocks_and_an_old_or_written_one_
     assert_eq!(long(&repo)?, [over(WIDE, 2_001)]);
     Ok(())
 }
+
+#[test]
+fn the_base_versions_of_the_appwrite_cli_take_the_same_git_processes_for_any_count_of_files() -> Fine
+{
+    let mut counts = Vec::new();
+    for scripts in [1, 20] {
+        let mut repo = ready(&format!("own-git-runs-appwrite-{scripts}"))?;
+        put(&repo, "appwrite.config.json", r#"{"projectId": "p"}"#)?;
+        for number in 0..scripts {
+            let held = "#!/bin/sh\nnpx appwrite-cli@28.2.0 push tables\n";
+            put(&repo, &format!("tools/push{number}.sh"), held)?;
+        }
+        commit(&mut repo)?;
+        put(
+            &repo,
+            "deploy.sh",
+            "#!/bin/sh\nnpx appwrite-cli@28.2.0\nnpx appwrite-cli@27.3.0\n",
+        )?;
+        let (count, ran) = git_runs(&repo)?;
+        assert!(
+            ran.said.contains("deploy.sh:3 appwrite-cli-deletes"),
+            "{}",
+            ran.said
+        );
+        assert!(!ran.said.contains("deploy.sh:2 "), "{}", ran.said);
+        counts.push(count);
+    }
+    assert_eq!(counts.first(), counts.last(), "{counts:?}");
+    Ok(())
+}
