@@ -1413,6 +1413,32 @@ fn the_last_value_of_a_stack_base_counts() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_branch_below_amended_in_the_same_push_is_named_by_its_own_name() -> Fine {
+    let project = lower_moved("push-stack-amended")?;
+    let run = |args: &[&str]| git(&project.root, args);
+    run(&["config", "branch.upper.gh-merge-base", "lower"])?;
+    run(&["rebase", "-q", "origin/lower"])?;
+    run(&["switch", "-q", "lower"])?;
+    write(&project.root, "docs/more.md", "# More\n")?;
+    run(&["add", "-A"])?;
+    run(&["commit", "-q", "--amend", "--no-edit"])?;
+    let lower = project.head()?;
+    run(&["switch", "-q", "upper"])?;
+    let line =
+        |name: &str, commit: &str| format!("refs/heads/{name} {commit} refs/heads/{name} {NONE}\n");
+    let both = |upper: &str| line("lower", &lower) + &line("upper", upper);
+    let step = "run `git rebase lower`";
+    let push = "`git push origin lower upper`";
+    let out = project.push_lines(&both(&project.head()?))?;
+    has(&out, false, &[step, push]);
+    // The told step repairs it.
+    run(&["rebase", "-q", "lower"])?;
+    let out = project.push_lines(&both(&project.head()?))?;
+    has(&out, true, &["lower: pass", "upper: pass"]);
+    Ok(())
+}
+
 /// `check` judges the stack of the branch as the push does, and stops before any job when the push would be refused.
 #[test]
 fn check_stops_before_its_run_when_the_push_would_refuse_the_stack() -> Fine {

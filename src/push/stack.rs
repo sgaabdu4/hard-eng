@@ -216,9 +216,31 @@ impl Push<'_> {
                 steps.unwrap_or_default()
             )));
         }
+        // Where this push or this clone has the branch below further on, origin's is the old one: to stand on it
+        // changes nothing.
+        let is_here = self.pushed.contains_key(&below)
+            || match own_ahead(&self.full, &below) {
+                Some(own) => holds(&self.full, &own, &tip)?,
+                None => false,
+            };
+        let (newest, step, then) = match is_here {
+            true => (
+                format!("the {below} of this clone"),
+                format!("run `git rebase {}`", word(&below)),
+                format!(
+                    "then push both in one push: `git push origin {} {}`.",
+                    word(&below),
+                    word(&local)
+                ),
+            ),
+            false => (
+                shown.clone(),
+                format!("run `git fetch origin` and `git rebase {}`", word(&shown)),
+                AGAIN.into(),
+            ),
+        };
         Ok(Some(format!(
-            "{said}, and {shown} has commits that this branch lacks, so its request would be judged and merged on an old {below}. Next step: run `git fetch origin` and `git rebase {}` (in a stack of `gh stack`: `gh stack rebase`), check again, {AGAIN}",
-            word(&shown)
+            "{said}, and {newest} has commits that this branch lacks, so its request would be judged and merged on an old {below}. Next step: {step} (in a stack of `gh stack`: `gh stack rebase`), check again, {then}"
         )))
     }
 }
