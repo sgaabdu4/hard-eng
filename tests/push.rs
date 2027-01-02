@@ -3818,13 +3818,14 @@ fn the_local_verify_reads_the_attributes_of_a_linked_worktree() -> Fine {
 }
 
 /// Gives a file a time in the past and lets the index note it, so that Git does not read its bytes again.
-fn held_by_the_index(project: &Project, file: &str) -> Fine {
+/// `settings`: words for Git before `add`, so that it reads the file as its filter would.
+fn held_by_the_index(project: &Project, settings: &[&str], file: &str) -> Fine {
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     fs::File::options()
         .write(true)
         .open(project.root.join(file))?
         .set_modified(past)?;
-    git(&project.root, &["add", "--", file])?;
+    git(&project.root, &[settings, &["add", "--", file]].concat())?;
     Ok(())
 }
 
@@ -3836,7 +3837,7 @@ fn the_local_verify_reads_a_file_whose_filter_the_branch_removes() -> Fine {
     shown_filter(&project)?;
     project.commit(".gitattributes", "tests/*.py filter=shown\n")?;
     project.commit("tests/test_app.py", AS_SHOWN)?;
-    held_by_the_index(&project, "tests/test_app.py")?;
+    held_by_the_index(&project, &[], "tests/test_app.py")?;
     project.publish_main()?;
     project.commit(".gitattributes", "*.md text\n")?;
     project.commit(PLAN, &pin("tests/test_app.py", "test_shown"))?;
@@ -3875,6 +3876,9 @@ fn the_local_verify_reads_the_attributes_file_of_the_person() -> Fine {
     let project = filtered_by_the_person("push-pin-own-attributes")?;
     let settings = project.root.with_file_name("settings");
     write(&settings, "git/attributes", "*.py filter=shown\n")?;
+    let named = settings.join("git/attributes");
+    let named = format!("core.attributesFile={}", hard_eng::git::path_text(&named)?);
+    held_by_the_index(&project, &["-c", &named], "tests/test_app.py")?;
     let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
     program.env("XDG_CONFIG_HOME", &settings);
     let out = program.args(["verify", "--base", "origin/main"]).output()?;
