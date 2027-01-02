@@ -1473,5 +1473,6 @@ fn the_program_asks_for_jscpd_5_5_0() -> Result<(), Box<dyn Error>> {
         .output()?;
     let said = String::from_utf8(out.stderr)?;
     assert!(said.contains("jscpd 5.5.0 is not installed"), "{said}");
+    assert!(said.contains(" tools install."), "{said}");
     Ok(())
 }
