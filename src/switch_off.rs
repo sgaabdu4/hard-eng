@@ -371,14 +371,14 @@ fn environment_name<'t>(code: Code<'t>, condition: Node<'t>) -> Option<&'t str> 
 struct Run {
     /// The names of the environment that the workflow, the job or the step itself sets, never another step.
     set: BTreeSet<String>,
-    /// The folder in which the step runs.
-    folder: PathBuf,
     /// Each `playwright test` of the step.
     tests: Vec<Test>,
 }
 
 /// One `playwright test` of a step.
 struct Test {
+    /// The folder in which it starts, which the command can change from that of the step.
+    folder: PathBuf,
     /// The words behind it.
     words: Vec<String>,
     /// The names that the command unsets or empties before it starts.
@@ -388,15 +388,19 @@ struct Test {
 }
 
 impl Run {
-    /// Whether the step runs this test file: the file lies in its folder, and a command that names spec files names it.
+    /// Whether the step runs this test file with the value: the file lies in the folder of a command that keeps the value,
+    /// and a command that names spec files names it.
     fn allows(&self, name: &str, file: &Path) -> bool {
         let holds = |test: &Test| !test.is_cleared && !test.gone.contains(name);
         self.set.contains(name)
-            && file.starts_with(&self.folder)
-            && self.tests.iter().filter(|test| holds(test)).any(|test| {
-                let mut specs = named_specs(&test.words).peekable();
-                specs.peek().is_none() || specs.any(|spec| is_named(file, spec))
-            })
+            && self
+                .tests
+                .iter()
+                .filter(|test| holds(test) && file.starts_with(&test.folder))
+                .any(|test| {
+                    let mut specs = named_specs(&test.words).peekable();
+                    specs.peek().is_none() || specs.any(|spec| is_named(file, spec))
+                })
     }
 }
 
@@ -481,11 +485,17 @@ fn playwright_runs(root: &Path) -> Vec<Run> {
                     .or_else(|| in_defaults(job))
                     .or_else(|| in_defaults(&workflow));
                 let folder = top.join(folder.unwrap_or_default());
-                let tests = starts_playwright(&folder, &filled_in(run).0, 0);
                 // A folder that is not there holds no test.
-                if let Some(folder) = folder.canonicalize().ok().filter(|_| !tests.is_empty()) {
+                let tests: Vec<Test> = starts_playwright(&folder, &filled_in(run).0, 0)
+                    .into_iter()
+                    .filter_map(|mut test| {
+                        test.folder = test.folder.canonicalize().ok()?;
+                        Some(test)
+                    })
+                    .collect();
+                if !tests.is_empty() {
                     let set = set_for_step([&workflow, job, step]);
-                    runs.push(Run { set, folder, tests });
+                    runs.push(Run { set, tests });
                 }
             }
         }
@@ -568,16 +578,11 @@ const SCRIPT_DEPTH: usize = 4;
 
 /// Each command of the text that starts the tests of Playwright, itself or through a script of a package.
 fn starts_playwright(folder: &Path, text: &str, depth: usize) -> Vec<Test> {
-    let mut folder = folder.to_owned();
     let mut found = Vec::new();
     for command in crate::guard::commands_run(text) {
+        let mut folder = folder.to_owned();
+        folder.extend(&command.moves);
         for words in &command.words {
-            if let [first, .., to] | [first @ to] = words.as_slice()
-                && first == "cd"
-            {
-                folder.push(to);
-                continue;
-            }
             let first = words.first().map_or("", String::as_str);
             // These put their own words before the command that they start.
             let wrapped = matches!(first, "xvfb-run" | "cross-env").then(|| 1..words.len());
@@ -607,18 +612,18 @@ fn command_starts(folder: &Path, words: &[String], depth: usize) -> Vec<Test> {
         "npx" | "bunx" => {
             let at = rest.iter().position(|word| !word.starts_with('-'));
             let words = at.and_then(|at| rest.get(at..)).unwrap_or_default();
-            is_test_run(words).into_iter().collect()
+            is_test_run(folder, words).into_iter().collect()
         }
         "bun" | "npm" | "pnpm" | "yarn" => script_starts(folder, first, rest, depth),
-        _ => is_test_run(words).into_iter().collect(),
+        _ => is_test_run(folder, words).into_iter().collect(),
     }
 }
 
 /// `playwright test`, also by the file of its package.
-fn is_test_run(words: &[String]) -> Option<Test> {
+fn is_test_run(folder: &Path, words: &[String]) -> Option<Test> {
     let (first, rest) = words.split_first()?;
     if first == "node" {
-        return is_test_run(rest);
+        return is_test_run(folder, rest);
     }
     let last = first.rsplit('/').next().unwrap_or(first);
     let is_it = last.split('@').next() == Some("playwright")
@@ -628,6 +633,7 @@ fn is_test_run(words: &[String]) -> Option<Test> {
     let told = rest.iter().position(|word| !word.starts_with('-'))?;
     let (told, behind) = rest.get(told..)?.split_first()?;
     (is_it && told == "test").then(|| Test {
+        folder: folder.to_owned(),
         words: behind.to_vec(),
         gone: BTreeSet::new(),
         is_cleared: false,
@@ -656,13 +662,13 @@ fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -
             "run" | "run-script" => is_run = true,
             "exec" | "x" | "dlx" if !is_run => {
                 let rest: Vec<String> = words.skip_while(|word| *word == "--").cloned().collect();
-                return is_test_run(&rest).into_iter().collect();
+                return is_test_run(&folder, &rest).into_iter().collect();
             }
             option if option.starts_with('-') => {}
             name => {
                 let rest: Vec<String> = words.cloned().collect();
                 let own = (manager != "npm")
-                    .then(|| is_test_run(&[&[name.to_owned()], rest.as_slice()].concat()))
+                    .then(|| is_test_run(&folder, &[&[name.to_owned()], rest.as_slice()].concat()))
                     .flatten();
                 // `npm` starts a script by its bare name only for `test`, and `bun test` is a runner of its own.
                 let is_script = is_run

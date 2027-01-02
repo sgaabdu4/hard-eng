@@ -1221,9 +1221,9 @@ fn a_skip_counts_only_a_step_whose_command_starts_playwright() -> Result<(), Box
         ),
         step("xvfb-run -a bunx playwright test", "SCREEN_FAKE"),
         step("hard-eng stack -- playwright test", "STACK_FAKE"),
-        step("bun run --cwd web e2e", "SCRIPT_FAKE"),
-        step("cd web && npm run all", "CHAIN_FAKE"),
-        step("pnpm --dir web e2e", "DIR_FAKE"),
+        step("bun run --cwd packages e2e", "SCRIPT_FAKE"),
+        step("cd packages && npm run all", "CHAIN_FAKE"),
+        step("pnpm --dir packages e2e", "DIR_FAKE"),
         step(
             "bunx playwright test\n        if: ${{ !cancelled() }}",
             "IF_FAKE",
@@ -1239,7 +1239,7 @@ fn a_skip_counts_only_a_step_whose_command_starts_playwright() -> Result<(), Box
         "check-skip-command",
         &[
             (".github/workflows/e2e.yml", &workflow),
-            ("web/package.json", package),
+            ("packages/package.json", package),
         ],
         &[
             "OFF_JOB_FAKE",
@@ -1284,17 +1284,35 @@ fn a_skip_counts_no_step_whose_command_drops_the_value() -> Result<(), Box<dyn E
     let cases = [
         ("UNSET_FAKE", "unset UNSET_FAKE; bunx playwright test"),
         ("ENV_U_FAKE", "env -u ENV_U_FAKE bunx playwright test"),
-        ("ENV_LONG_FAKE", "env --unset=ENV_LONG_FAKE bunx playwright test"),
+        (
+            "ENV_LONG_FAKE",
+            "env --unset=ENV_LONG_FAKE bunx playwright test",
+        ),
         ("PREFIX_FAKE", "PREFIX_FAKE= bunx playwright test"),
-        ("EMPTY_TEXT_FAKE", "EMPTY_TEXT_FAKE=\"\" bunx playwright test"),
+        (
+            "EMPTY_TEXT_FAKE",
+            "EMPTY_TEXT_FAKE=\"\" bunx playwright test",
+        ),
         ("EXPORT_FAKE", "export EXPORT_FAKE=; bunx playwright test"),
         ("BARE_FAKE", "BARE_FAKE=; bunx playwright test"),
-        ("EXPORT_N_FAKE", "export -n EXPORT_N_FAKE; bunx playwright test"),
+        (
+            "EXPORT_N_FAKE",
+            "export -n EXPORT_N_FAKE; bunx playwright test",
+        ),
         ("CLEARED_FAKE", "env -i PATH=\"$PATH\" bunx playwright test"),
         ("DASH_FAKE", "env - bunx playwright test"),
-        ("SCRIPT_FAKE", "unset SCRIPT_FAKE && cd packages && npm run e2e"),
-        ("SHELL_FAKE", "unset SHELL_FAKE; bash -c \"bunx playwright test\""),
-        ("OTHER_FAKE", "unset NOT_IT; env -u NOT_IT bunx playwright test"),
+        (
+            "SCRIPT_FAKE",
+            "unset SCRIPT_FAKE && cd packages && npm run e2e",
+        ),
+        (
+            "SHELL_FAKE",
+            "unset SHELL_FAKE; bash -c \"bunx playwright test\"",
+        ),
+        (
+            "OTHER_FAKE",
+            "unset NOT_IT; env -u NOT_IT bunx playwright test",
+        ),
         ("LATER_FAKE", "bunx playwright test; unset LATER_FAKE"),
         ("APART_FAKE", "(unset APART_FAKE); bunx playwright test"),
         ("SET_FAKE", "SET_FAKE=1 bunx playwright test"),
@@ -1318,6 +1336,47 @@ fn a_skip_counts_no_step_whose_command_drops_the_value() -> Result<(), Box<dyn E
         &names,
     )?;
     assert_eq!(refused, names.get(..12).unwrap_or_default());
+    Ok(())
+}
+
+/// A command that goes to another folder runs only the tests of that folder, so its value allows no skip elsewhere.
+#[test]
+fn a_skip_counts_only_the_folder_that_the_command_runs_in() -> Result<(), Box<dyn Error>> {
+    let cases = [
+        ("CD_FAKE", "cd web && bunx playwright test"),
+        ("PREFIX_FAKE", "npm --prefix web run e2e"),
+        ("DIR_FAKE", "pnpm --dir web e2e"),
+        ("BUN_FAKE", "bun run --cwd web e2e"),
+        ("YARN_FAKE", "yarn --cwd web e2e"),
+        ("EXEC_FAKE", "pnpm --dir web exec playwright test"),
+        ("CHDIR_FAKE", "env -C web bunx playwright test"),
+        ("SHELL_FAKE", "cd web && bash -c \"bunx playwright test\""),
+        ("PARENT_FAKE", "cd packages && bunx playwright test"),
+        (
+            "BACK_FAKE",
+            "cd web && cd ../packages/shared && bunx playwright test",
+        ),
+        ("APART_FAKE", "(cd web); bunx playwright test"),
+    ];
+    let steps: String = cases
+        .iter()
+        .map(|(name, run)| {
+            format!("      - run: |\n          {run}\n        env:\n          {name}: \"1\"\n")
+        })
+        .collect();
+    let workflow =
+        format!("on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n{steps}");
+    let package = "{\"name\":\"web\",\"scripts\":{\"e2e\":\"playwright test\"}}\n";
+    let names: Vec<&str> = cases.iter().map(|(name, _)| *name).collect();
+    let refused = refused_skips(
+        "check-skip-folder",
+        &[
+            (".github/workflows/e2e.yml", &workflow),
+            ("web/package.json", package),
+        ],
+        &names,
+    )?;
+    assert_eq!(refused, names.get(..8).unwrap_or_default());
     Ok(())
 }
 

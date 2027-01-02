@@ -303,6 +303,8 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
 pub(crate) struct Ran {
     /// The words of the command, and without a program that only starts it.
     pub words: Vec<Vec<String>>,
+    /// The folders that the text goes to before this command, each from the one before.
+    pub moves: Vec<String>,
     /// The names that the text unsets or empties for this command.
     pub gone: BTreeSet<String>,
     /// Whether the command gets an empty environment, as after `env -i`.
@@ -317,7 +319,14 @@ pub(crate) fn commands_run(command: &str) -> Vec<Ran> {
         let Ok(mut reading) = shell::read(&text) else {
             continue;
         };
-        for mut call in std::mem::take(&mut reading.calls) {
+        let calls = std::mem::take(&mut reading.calls);
+        let is_cd = |call: &&Call| call.words.first().is_some_and(|word| word.text == "cd");
+        let moved: Vec<(usize, String)> = calls
+            .iter()
+            .filter(is_cd)
+            .filter_map(|call| Some((call.at, call.words.get(1..)?.last()?.text.clone())))
+            .collect();
+        for mut call in calls {
             // What one part does holds for a later command of the same shell, not outside a shell of its own.
             let reaches = |from: usize| {
                 let mut own = reading.subshells.iter().filter(|part| part.contains(&from));
@@ -326,6 +335,8 @@ pub(crate) fn commands_run(command: &str) -> Vec<Ran> {
             let mut here = before.clone();
             let emptied = reading.emptied.iter().filter(|(at, _)| reaches(*at));
             here.gone.extend(emptied.map(|(_, name)| name.clone()));
+            let folders = moved.iter().filter(|(at, _)| reaches(*at));
+            here.moves.extend(folders.map(|(_, folder)| folder.clone()));
             let words = |words: &[Word]| -> Vec<String> {
                 words.iter().map(|word| word.text.clone()).collect()
             };
@@ -339,6 +350,9 @@ pub(crate) fn commands_run(command: &str) -> Vec<Ran> {
                     }
                     Argument::Value(flag, value) if flag == "-u" || flag == "--unset" => {
                         here.gone.insert(value.text);
+                    }
+                    Argument::Value(flag, value) if flag == "-C" || flag == "--chdir" => {
+                        here.moves.push(value.text);
                     }
                     _ => {}
                 }
