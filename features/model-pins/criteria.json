@@ -13,7 +13,7 @@
       "text": "The settings of<br/>this<br/>repository start sessions on claude-opus-5-5 and map the aliases opus, sonnet and haiku to claude-opus-5-5, claude-sonnet-5-6 and claude-haiku-5-5.",
       "proof": {
         "kind": "test",
-        "file": "tests/gate.rs",
+        "file": "tests/proved.rs",
         "test": "sessions_in_this_repository_pin_opus_5_5_and_sonnet_5_6_also_behind_the_aliases"
       }
     }

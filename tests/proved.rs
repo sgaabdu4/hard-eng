@@ -506,3 +506,20 @@ fn a_job_behind_the_question_starts_also_when_nobody_asked_it() -> Tested {
     assert!(reference.contains("needs.gate.result == 'success'"));
     Ok(())
 }
+
+#[test]
+fn sessions_in_this_repository_pin_opus_5_5_and_sonnet_5_6_also_behind_the_aliases() -> Tested {
+    let text =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".claude/settings.json"))?;
+    let file: Value = serde_json::from_str(&text)?;
+    assert_eq!(file["model"], json!("claude-opus-5-5"));
+    assert_eq!(
+        file["env"],
+        json!({
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-6",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"
+        })
+    );
+    Ok(())
+}
