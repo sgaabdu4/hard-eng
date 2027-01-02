@@ -191,3 +191,59 @@ fn design_reads(label: &str, project: Option<&str>, rules: &str, reads: usize) -
     }
     Ok(())
 }
+
+/// Each changed icon asks whether DESIGN.md names a colour, so the answer must not open the file again.
+#[cfg(target_os = "linux")]
+#[test]
+fn check_opens_the_design_no_more_often_for_forty_changed_icons_than_for_one() -> Tested {
+    let one = design_opens("work-counts-one-icon", 1)?;
+    let forty = design_opens("work-counts-forty-icons", 40)?;
+    // Two jobs that open the file at once can count as one open, so the counts may differ by a few.
+    assert!(forty <= one + 3, "one icon: {one}, forty: {forty}");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn design_opens(label: &str, icons: usize) -> Result<usize, Box<dyn Error>> {
+    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+    let mut repo = ready(label)?;
+    let rules = "---\ncolors:\n  ink: '#101010'\n---\n\n# Design\n";
+    fs::write(repo.root.join("DESIGN.md"), rules)?;
+    // Git reads a file again that is as new as its index, which would change the count from run to run.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "rules"])?;
+    git(&repo.root, &["update-index", "--really-refresh"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let icon = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#101010\"/>\n</svg>\n";
+    fs::create_dir_all(repo.root.join("public"))?;
+    for number in 0..icons {
+        fs::write(repo.root.join(format!("public/icon{number}.svg")), icon)?;
+    }
+    let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+    // Two events that are the same and not yet read count as one, so each close parts two opens.
+    watch.add_watch(
+        &repo.root.join("DESIGN.md"),
+        AddWatchFlags::IN_OPEN | AddWatchFlags::IN_CLOSE_NOWRITE,
+    )?;
+    let out = repo.run("check")?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let mut opens = 0;
+    loop {
+        match watch.read_events() {
+            Ok(events) => {
+                let is_open = |mask: AddWatchFlags| mask.contains(AddWatchFlags::IN_OPEN);
+                opens += events.iter().filter(|event| is_open(event.mask)).count();
+            }
+            Err(nix::errno::Errno::EAGAIN) => break,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    assert!(opens > 0);
+    Ok(opens)
+}

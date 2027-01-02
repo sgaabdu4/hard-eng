@@ -8,7 +8,8 @@ use crate::report::Location;
 use reader::{Kind, Reader};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 pub(crate) const DESIGN: &str = "DESIGN.md";
 pub(crate) const FAINT: &str = "ui-faint-text";
@@ -373,9 +374,14 @@ pub(crate) fn reads(path: &str) -> bool {
 }
 
 /// Whether DESIGN.md names colours that the colour rule can compare with.
+/// Each changed icon or manifest asks, so each project is read for it once in a run.
 pub(crate) fn names_colours(root: &Path) -> bool {
-    let design = crate::git::project_text(root, DESIGN).and_then(|text| Design::of(&text));
-    design.is_some_and(|design| !design.named.is_empty() && !design.unread_colour)
+    static SEEN: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    *seen.entry(root.to_path_buf()).or_insert_with(|| {
+        let design = crate::git::project_text(root, DESIGN).and_then(|text| Design::of(&text));
+        design.is_some_and(|design| !design.named.is_empty() && !design.unread_colour)
+    })
 }
 
 /// The findings of a file, and the line of its first page that is not read.
