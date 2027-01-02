@@ -741,7 +741,7 @@ caught_notes() (
         [ ! -e "$file" ] || cp -p -- "$file" "$work/now/$file"
         ! git cat-file -e "$last:$file" 2>/dev/null || {
             git show "$last:$file" >"$work/then/$file"
-            chmod "$(git ls-tree "$last" -- "$file" | awk '{ print $1 == "100755" ? 755 : 644 }')" "$work/then/$file"
+            chmod "$(git ls-tree "$last" -- "$file" | awk '{ print ($1 == "100755" ? 755 : 644) }')" "$work/then/$file"
         }
     done
     # Each file goes in by a new name, so a shell that still reads this gate reads it to its end.
