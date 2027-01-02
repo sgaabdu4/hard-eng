@@ -14,8 +14,8 @@ pub(crate) const LIMIT: u32 = 1000;
 /// Less than this more than at the base is the noise of the machine, also above the limit.
 const MARGIN: u32 = 250;
 /// The page waits this long for its first content, at most.
-const WAIT: Duration = Duration::from_secs(5);
 const WAIT_TIME: u32 = 5000;
+const WAIT: Duration = Duration::from_millis(WAIT_TIME as u64);
 const ANSWER_TIME: Duration = Duration::from_secs(20);
 const POLL_TIME: Duration = Duration::from_millis(50);
 const PAINT_POLL: Duration = Duration::from_millis(10);
