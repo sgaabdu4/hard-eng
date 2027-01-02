@@ -238,7 +238,8 @@ fn prose(text: &str) -> impl Iterator<Item = (u32, &str)> {
 }
 
 /// The files and folders that a decision holds for, with their line. Only one form counts: `Applies to: `src/pay/`, `src/bill.ts``. A decision that no longer counts holds for none.
-/// The second value says that nobody accepted the page yet: the newest line of its status says proposed or draft.
+/// The second value says that nobody accepted the page yet: its status says proposed or draft, and no line of it accepts.
+/// The status is the `Status` section, or a `Status` line above the first section.
 fn holds_for(text: &str) -> (Vec<(u32, &str)>, bool) {
     const OVER: [&str; 5] = [
         "superseded",
@@ -294,34 +295,44 @@ fn holds_for(text: &str) -> (Vec<(u32, &str)>, bool) {
     // Below the bare word stands the history of the status, up to the next heading.
     let mut in_status = false;
     let mut is_title = false;
-    let mut is_proposed = false;
+    let mut in_body = false;
+    let mut counts_section = false;
+    let mut says_proposed = false;
+    let mut says_accepted = false;
     for (at, line) in prose(text).filter(|(_, line)| !line.trim().is_empty()) {
         let is_underline = ["---", "==="].iter().any(|mark| line.starts_with(mark));
         if line.starts_with('#') || is_underline && !is_title {
             in_status = false;
         }
         let status = after(line, "status");
+        // A `Status` line in the body below a section names a state of the work, not of the decision.
+        let is_own = status.is_some() && (!in_body || line.starts_with('#'));
+        in_body |= line.starts_with("##");
+        if status.as_deref() == Some("") {
+            counts_section = is_own;
+        }
         in_status |= status.as_deref() == Some("");
+        let counts = is_own || in_status && counts_section;
         let told = status.or_else(|| in_status.then(|| bare(line)));
         if is_followed(line) || told.as_deref().is_some_and(is_over) {
             return (Vec::new(), false);
         }
-        if let Some(told) = told.filter(|told| !told.is_empty()) {
-            let told = told.trim_start_matches(AROUND);
-            // A date or a note below the status says nothing about it.
-            let starts = |words: &[&str]| words.iter().any(|word| told.starts_with(word));
-            if starts(&["proposed", "draft"]) {
-                is_proposed = true;
-            } else if starts(&["accepted", "approved", "adopted", "implemented"]) {
-                is_proposed = false;
-            }
+        if let Some(told) = told.filter(|_| counts) {
+            // A date or a note below the status does not make the page proposed.
+            let first = told.trim_start_matches(AROUND);
+            says_proposed |= ["proposed", "draft"]
+                .iter()
+                .any(|word| first.starts_with(word));
+            says_accepted |= told
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .any(|word| ["accepted", "approved", "adopted", "implemented"].contains(&word));
         }
         if after(line, "applies to").is_some() {
             places.extend(line.split('`').skip(1).step_by(2).map(|it| (at, it)));
         }
         is_title = after(line, "status").as_deref() == Some("");
     }
-    (places, is_proposed)
+    (places, says_proposed && !says_accepted)
 }
 
 /// The decisions of `rev` that name a changed path or a folder above it, each with that name.
