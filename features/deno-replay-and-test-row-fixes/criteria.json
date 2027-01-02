@@ -15,7 +15,7 @@
     },
     {
       "id": "deno-row",
-      "text": "A regression row may name a Deno test that has a deno.json above it nearer than a package.json, or that lies below a supabase/functions folder, and one with neither is refused with the step to add a deno.json.",
+      "text": "A regression row may name a Deno test that has a deno.json above it nearer than a package.json, or that lies below a supabase/functions folder, and one with neither, or with a package.json beside its deno.json or nearer, is refused with the step to put a deno.json where no package.json stands beside it or nearer.",
       "proof": {
         "kind": "test",
         "file": "tests/plan_run.rs",

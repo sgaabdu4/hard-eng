@@ -302,13 +302,13 @@ pub(crate) fn device_regression(file: &str) -> String {
 
 pub(crate) fn deno_regression(file: &str) -> String {
     format!(
-        "{file} holds a test of Deno, and no deno.json stands in a folder above it, so no command of hard-eng runs it on the old code. Next step: add that file."
+        "{file} holds a test of Deno, and no deno.json or deno.jsonc stands nearer to it than a package.json, so no command of hard-eng runs it on the old code. Next step: put a deno.json in its folder or one above, with no package.json beside it or nearer."
     )
 }
 
 pub(crate) fn no_deno_settings(file: &str) -> String {
     format!(
-        "not run: {file} holds a test of Deno, and no deno.json stands in a folder above it, so no command of hard-eng starts it. Next step: add that file."
+        "not run: {file} holds a test of Deno, and no deno.json or deno.jsonc stands nearer to it than a package.json, so no command of hard-eng starts it. Next step: put a deno.json in its folder or one above, with no package.json beside it or nearer."
     )
 }
 

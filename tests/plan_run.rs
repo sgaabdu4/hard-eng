@@ -333,38 +333,57 @@ fn deno_test(fault: &str) -> String {
     )
 }
 
-/// #2127: the test runs from the folder of its `deno.json`, and with no such file no command starts it.
+/// #2127: the test runs from the folder of its `deno.json`, or below supabase/functions with none; with no such file,
+/// or a package.json beside it, no command starts it.
 #[test]
 fn a_regression_row_may_name_a_deno_test_with_settings() -> Tested {
-    for (name, settings, later) in [
-        ("plan-deno-replay", true, false),
-        ("plan-deno-bare", false, false),
-        ("plan-deno-later", false, true),
+    for (name, folder, settings, later) in [
+        (
+            "plan-deno-replay",
+            "functions",
+            &["functions/deno.json"][..],
+            false,
+        ),
+        ("plan-deno-bare", "functions", &[][..], false),
+        ("plan-deno-later", "functions", &[][..], true),
+        (
+            "plan-deno-supabase",
+            "supabase/functions/calc",
+            &[][..],
+            false,
+        ),
+        (
+            "plan-deno-package-beside",
+            "functions",
+            &["functions/deno.json", "functions/package.json"][..],
+            false,
+        ),
     ] {
         let project = Project::new(name)?;
+        let fix = format!("{folder}/total.ts");
+        let test_file = format!("{folder}/total.test.ts");
         let broken = BROKEN.replace("sum", "total");
-        let mut files = vec![(DENO_FIX, broken.as_str())];
-        if settings {
-            files.push(("functions/deno.json", "{}\n"));
-        }
+        let mut files = vec![(fix.as_str(), broken.as_str())];
+        files.extend(settings.iter().map(|file| (*file, "{}\n")));
         project.commit(&files)?;
-        let row = regression_row("red", DENO_TEST, "adds", DENO_FIX);
+        let row = regression_row("red", &test_file, "adds", &fix);
         let test = deno_test("AssertionError");
-        project.commit(&[(CRITERIA, &criteria(&[row])), (DENO_TEST, &test)])?;
-        project.commit(&[(DENO_FIX, &FIXED.replace("sum", "total"))])?;
+        project.commit(&[(CRITERIA, &criteria(&[row])), (test_file.as_str(), &test)])?;
+        project.commit(&[(fix.as_str(), &FIXED.replace("sum", "total"))])?;
         if later {
             project.commit(&[("functions/deno.json", "{}\n")])?;
         }
         let told = project.plan("verify")?;
-        if settings || later {
-            told.says(
-                0,
-                &["row 1 (red): proved; the test of functions/total.test.ts fails on the old code"],
-            );
+        let is_deno = later || folder.starts_with("supabase/") || settings.len() == 1;
+        if is_deno {
+            let proved =
+                format!("row 1 (red): proved; the test of {test_file} fails on the old code");
+            told.says(0, &[proved.as_str()]);
         } else {
-            let refused =
-                "row 1 (red): functions/total.test.ts holds a test of Deno, and no deno.json";
-            told.says(1, &[refused]);
+            let refused = format!(
+                "row 1 (red): {test_file} holds a test of Deno, and no deno.json or deno.jsonc stands nearer to it than a package.json"
+            );
+            told.says(1, &[refused.as_str()]);
             told.lacks(&["proved;"]);
         }
     }
