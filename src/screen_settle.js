@@ -126,7 +126,9 @@
       .map((selector) => [...document.querySelectorAll(selector)].find(inFirstView))
       .filter(Boolean);
     kept.intro(document.getAnimations());
-    for (const { target, shownAt } of kept.intros.values()) {
+    for (const [animation, { target, shownAt }] of kept.intros) {
+      // A cancelled or removed animation holds nothing back.
+      if (animation.playState === "idle") continue;
       for (const element of first.filter((one) => target.contains(one)))
         kept.lateViews.set(element, Math.max(shownAt, kept.lateViews.get(element) ?? 0));
     }

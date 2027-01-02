@@ -1677,6 +1677,14 @@ fn an_intro_is_judged_by_its_own_time_and_not_by_when_the_page_loads() -> Fine {
     let (late, soon) = (held("late"), held("now"));
     let (late_sheet, soon_sheet) = (styled("late"), styled("now"));
     let plain = "<main style='padding:16px'><h1>Fresh bread</h1></main>";
+    // An intro that the page cancels after it was read holds nothing back.
+    let cancelled = |cancel: &str| {
+        format!(
+            "<style>@keyframes in{{from{{opacity:0}}}}h1{{animation:in 1s 4s backwards}}.ready h1{{animation:none}}</style><script>addEventListener('DOMContentLoaded',()=>{cancel})</script>{plain}"
+        )
+    };
+    let by_class = cancelled("document.documentElement.classList.add('ready')");
+    let by_call = cancelled("document.querySelector('h1').getAnimations()[0].cancel()");
     let lines = compared_with(
         &["1280"],
         &[
@@ -1686,6 +1694,8 @@ fn an_intro_is_judged_by_its_own_time_and_not_by_when_the_page_loads() -> Fine {
             ("/twice", &late_sheet),
             ("/script", &late_script),
             ("/built", &late_built),
+            ("/class", plain),
+            ("/call", plain),
         ],
         &[
             ("/slow-base", &soon),
@@ -1694,6 +1704,8 @@ fn an_intro_is_judged_by_its_own_time_and_not_by_when_the_page_loads() -> Fine {
             ("/twice", &late_sheet),
             ("/script", &soon_script),
             ("/built", &soon_built),
+            ("/class", &by_class),
+            ("/call", &by_call),
         ],
     )?
     .new_lines();
