@@ -707,10 +707,10 @@ fn the_local_verify_starts_git_no_more_often_to_judge_a_changed_criteria_file() 
     let added = verify_starts("push-starts-added", &[test], (file, &new))?;
     assert!(added.len() <= readme.len() + 4, "{added:#?}\n{readme:#?}");
     let changed = verify_starts("push-starts-changed", &[test, (file, &old)], (file, &new))?;
-    // A refusal asks 5 more: the key of a stored pass, and the rows that landed on the default branch.
+    // A refusal, which 0.1.47 did not print, asks no more than the pass.
     let bad = new.replace("\"test_price\"", "\"test_gone\"");
     let refused = verify_starts("push-starts-refused", &[test], (file, &bad))?;
-    assert!(refused.len() <= added.len() + 5, "{refused:#?}\n{added:#?}");
+    assert!(refused.len() <= added.len(), "{refused:#?}\n{added:#?}");
     let is_old_read = |start: &String| start.contains("cat-file blob") && start.ends_with(file);
     assert!(!changed.iter().any(is_old_read), "{changed:#?}");
     assert!(

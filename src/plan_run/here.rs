@@ -2,10 +2,12 @@
 //! Only a file that this judgement does not pass is judged again as the host judges it.
 
 use super::{Landing, Trees, Verifying, landed_on, rows_of, rules_named};
-use crate::base_listing;
 use crate::git;
 use crate::named_commits;
+use crate::origin;
 use crate::own_rules;
+use crate::project;
+use crate::read_already;
 use crate::regression_run::plain;
 use crate::service;
 use crate::stored_proof;
@@ -19,6 +21,8 @@ pub(crate) struct Here<'a> {
     pub(super) start: &'a str,
     head: &'a str,
     asked: &'a str,
+    /// The tree of HEAD.
+    tree: &'a str,
     /// The files that differ between `start` and HEAD.
     changed: &'a BTreeSet<String>,
     base_files: BTreeSet<String>,
@@ -28,11 +32,11 @@ pub(crate) struct Here<'a> {
 impl<'a> Here<'a> {
     pub(crate) fn new(
         root: &Path,
-        (asked, start, head): (&'a str, &'a str, &'a str),
+        (asked, start, head, tree): (&'a str, &'a str, &'a str, &'a str),
         changed: &'a BTreeSet<String>,
     ) -> Result<Here<'a>, CheckError> {
         let root = root.canonicalize().map_err(crate::work::io)?;
-        let base_files = plain(base_listing::files(&root, start)?);
+        let base_files = plain(read_already::files(&root, start)?);
         let is_there = |file: &&String| {
             git::name_of(file).is_some_and(|name| git::is_project_file(&root, &name))
         };
@@ -43,6 +47,7 @@ impl<'a> Here<'a> {
             start,
             head,
             asked,
+            tree,
             changed,
             base_files,
             head_files,
@@ -93,12 +98,49 @@ impl<'a> Here<'a> {
         if is_same || self.judged(file, text, before.clone(), &[]).is_none() {
             return Ok(None);
         }
-        if stored_proof::is_stored(&self.root, (self.asked, self.head), file, text)? {
+        if stored_proof::is_stored(&self.root, (self.asked, self.head, self.tree), file, text)? {
             return Ok(None);
         }
-        let project = self.at_start("hard-eng.json")?;
-        let elsewhere = landed_on(&self.root, project, self.start, self.head)?;
+        let elsewhere = self.landed_elsewhere()?;
         Ok(self.judged(file, text, before, &elsewhere))
+    }
+
+    /// The same answer as `landed_elsewhere`, from the refs that the run has read. A branch at `start` or at the
+    /// base shares no commit with HEAD that the base lacks.
+    fn landed_elsewhere(&self) -> Result<Vec<String>, CheckError> {
+        let project = self.at_start(project::FILE)?;
+        let Some(refs) = read_already::refs(&self.root) else {
+            return landed_on(&self.root, project, self.start, self.head);
+        };
+        let project = project
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| project::named_base(&text));
+        let default = refs.get("refs/remotes/origin/HEAD").and_then(|(_, of)| {
+            let branch = of.strip_prefix("refs/remotes/origin/")?;
+            Some(branch.to_owned())
+        });
+        let mut found = Vec::new();
+        for branch in default
+            .into_iter()
+            .chain(origin::default_branch())
+            .chain(project)
+        {
+            let Some((tip, _)) = refs.get(&format!("refs/remotes/origin/{branch}")) else {
+                continue;
+            };
+            if tip == self.start || tip == self.asked {
+                continue;
+            }
+            let Ok(shared) = git::merge_base(&self.root, tip, self.head) else {
+                continue;
+            };
+            let is_in_base = shared == self.start
+                || git::merge_base(&self.root, &shared, self.start).is_ok_and(|one| one == shared);
+            if !is_in_base && !found.contains(&shared) {
+                found.push(shared);
+            }
+        }
+        Ok(found)
     }
 
     /// `before`: the criteria file at `start`, whose rows have landed, as have those at the commits of `elsewhere`.

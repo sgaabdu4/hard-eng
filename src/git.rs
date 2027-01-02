@@ -1401,7 +1401,7 @@ pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<Vec<
         }
         paths.push(path);
     }
-    crate::base_listing::remember(root, base, &paths);
+    crate::read_already::keep_files(root, base, &paths);
     let ids: Vec<&str> = manifests.iter().map(|(id, _)| id.as_str()).collect();
     for (blob, (_, path)) in blobs(root, &ids)?.into_iter().zip(&manifests) {
         let target = into.join(path);
@@ -3771,7 +3771,8 @@ fn shared_branches(
     named: Option<&str>,
     pushed: Option<&str>,
 ) -> Result<Vec<String>, GitError> {
-    let args = ["for-each-ref", "--format=%(refname)", "refs/remotes/"];
+    let format = "--format=%(refname) %(objectname) %(symref)";
+    let args = ["for-each-ref", format, "refs/remotes/"];
     let is_shared = |name: &&str| {
         let branch = name.strip_prefix("refs/remotes/");
         let branch = branch.and_then(|name| Some(name.split_once('/')?.1));
@@ -3780,8 +3781,19 @@ fn shared_branches(
         })
     };
     let out = git(root, &args, None)?;
-    let names = utf8(&out)?.lines().filter(is_shared);
-    Ok(names.map(|name| format!("^{name}")).collect())
+    let refs: crate::read_already::Refs = utf8(&out)?
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split(' ');
+            let (name, id) = (words.next()?, words.next()?);
+            let of = words.next().unwrap_or_default();
+            Some((name.to_owned(), (id.to_owned(), of.to_owned())))
+        })
+        .collect();
+    let names = refs.keys().map(String::as_str).filter(is_shared);
+    let names: Vec<String> = names.map(|name| format!("^{name}")).collect();
+    crate::read_already::keep_refs(root, refs);
+    Ok(names)
 }
 
 /// A clone with a part of the history can lack a commit of the branch, and nothing would say so. A
@@ -4228,7 +4240,7 @@ pub(crate) fn bytes_and(
         succeeded(&args, fed(root, &args, names)?)?
     };
     let mut rest = told.as_slice();
-    paths
+    let texts = paths
         .iter()
         .map(|path| {
             if is_alone(path) {

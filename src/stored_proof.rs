@@ -6,6 +6,7 @@ use crate::named_commits;
 use crate::plan_owed;
 use crate::plan_run::{self, Here};
 use crate::prepared::Copied;
+use crate::read_already;
 use crate::regression_run;
 use crate::service;
 use crate::store::Store;
@@ -45,13 +46,15 @@ impl Proof {
         let (base, head) = (git::resolve(root, base)?, git::resolve(root, head)?);
         let text = git::file_at(root, &head, &git::name_of(file).unwrap_or_default())?;
         let text = text.and_then(|text| String::from_utf8(text).ok());
-        Proof::of_commits(root, (base, head), file, &text.unwrap_or_default())
+        let at = (git::prefix(root)?, git::tree_of(root, &head)?);
+        Proof::of_commits(root, (base, head), at, file, &text.unwrap_or_default())
     }
 
-    /// `text`: the criteria file at `head`.
+    /// `text`: the criteria file at `head`. `project` and `tree`: the folder of the project and the tree of `head`.
     fn of_commits(
         root: &Path,
         (base, head): (String, String),
+        (project, tree): (String, String),
         file: &str,
         text: &str,
     ) -> Result<Proof, CheckError> {
@@ -59,10 +62,10 @@ impl Proof {
         let key = serde_json::json!({
             "format": 6,
             "program": env!("PROGRAM_BUILD"),
-            "project": git::prefix(root)?,
+            "project": project,
             "file": file,
             "base": base,
-            "tree": git::tree_of(root, &head)?,
+            "tree": tree,
             // The files stay the same when a commit that the file names goes or lands.
             "commits": [named.lost, named.own],
         });
@@ -117,12 +120,13 @@ impl Proof {
 /// Whether a passed run of `hard-eng plan` is stored for these commits and this text of the file.
 pub(crate) fn is_stored(
     root: &Path,
-    commits: (&str, &str),
+    (base, head, tree): (&str, &str, &str),
     file: &str,
     text: &str,
 ) -> Result<bool, CheckError> {
-    let commits = (commits.0.to_owned(), commits.1.to_owned());
-    Ok(Proof::of_commits(root, commits, file, text)?
+    let commits = (base.to_owned(), head.to_owned());
+    let at = (read_already::folder(root)?, tree.to_owned());
+    Ok(Proof::of_commits(root, commits, at, file, text)?
         .stored(root)
         .is_some())
 }
@@ -265,7 +269,7 @@ pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckEr
     let Ok(id) = git::resolve(root, base) else {
         return Ok(Vec::new());
     };
-    let Some((start, head, is_head)) = plan_owed::before_commit(root, &id)? else {
+    let Some((start, head, is_head, tree)) = plan_owed::before_commit(root, &id)? else {
         return Ok(Vec::new());
     };
     let changed = regression_run::changed(root, &start, &head)?;
@@ -282,7 +286,7 @@ pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckEr
     };
     let plans: Vec<&String> = changed.iter().filter(is_plan).collect();
     if is_head && !plans.is_empty() {
-        let here = Here::new(root, (&id, &start, &head), &changed)?;
+        let here = Here::new(root, (&id, &start, &head, &tree), &changed)?;
         for file in plans {
             if let Some(why) = here.fault(file)? {
                 lines.push(refused(base, file, &why));

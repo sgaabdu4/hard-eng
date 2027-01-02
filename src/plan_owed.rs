@@ -57,7 +57,7 @@ pub(crate) fn told_here(root: &Path, base: &str) -> Result<Vec<String>, CheckErr
     let Ok((id, asked)) = base else {
         return Ok(Vec::new());
     };
-    let Some((start, head, _)) = before_commit(root, &id)? else {
+    let Some((start, head, ..)) = before_commit(root, &id)? else {
         return Ok(Vec::new());
     };
     if start == head || !is_landed(root, &start, asked)? {
@@ -75,11 +75,12 @@ pub(crate) fn told_here(root: &Path, base: &str) -> Result<Vec<String>, CheckErr
         .collect())
 }
 
-/// The commit that the base shares with the work, a commit of the files as they are now, and whether that is HEAD.
+/// The commit that the base shares with the work, a commit of the files as they are now, whether that is HEAD, and
+/// the tree of the files.
 pub(crate) fn before_commit(
     root: &Path,
     base: &str,
-) -> Result<Option<(String, String, bool)>, CheckError> {
+) -> Result<Option<(String, String, bool, String)>, CheckError> {
     let head = git::resolve(root, "HEAD")?;
     let Ok(start) = git::merge_base(root, base, &head) else {
         return Ok(None);
@@ -91,7 +92,7 @@ pub(crate) fn before_commit(
     } else {
         git::unnamed_commit(root, &tree, Some(&head))?
     };
-    Ok(Some((start, now, is_head)))
+    Ok(Some((start, now, is_head, tree)))
 }
 
 fn is_landed(root: &Path, start: &str, asked: &str) -> Result<bool, CheckError> {
