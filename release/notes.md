@@ -3,6 +3,8 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.48
 
 - **Worker runs first:** a Cloudflare Worker whose settings run its code before every file, each script and picture too, stops the change as `worker-runs-first`; a list of paths that leaves the plain files out passes.
+- **Live by default:** code that falls back to `"production"` when no site is named stops the change as `live-by-default`, in TypeScript, JavaScript, Dart and Python; a build mode such as NODE_ENV or an `environment` label passes.
+- **Live settings alias:** a path alias in tsconfig or jsconfig that points at environments/production.json stops the change as `settings-alias-live` when the project has environments/local.json too.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.48/text/pages/update.md).
 
