@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "outcome": "A change that lets a Worker run its code before every static file, that falls back to production when no site is named, or that points a tsconfig alias at the live settings stops in check, and an old one stays old.",
+  "scope": "Three rules of own-rules: worker-runs-first (wrangler.json, wrangler.jsonc, wrangler.toml outside test and fixture folders), live-by-default (TypeScript, JavaScript, Dart and Python outside tests) and settings-alias-live (tsconfig and jsconfig in a project with environments/production.json and environments/local.json). Other checks stay as they are. Assumed: an unreadable settings file is told as not judged, never passed quietly.",
+  "undo": "Revert the commits of this request. No stored format changes.",
+  "flow": [
+    "flowchart LR\n  change[Change] --> own[own-rules]\n  own --> pass[All pass]",
+    "flowchart LR\n  change[Change] --> own[own-rules]\n  own --> worker{Worker<br/>first?}\n  own --> live{Production<br/>fallback?}\n  own --> alias{Live<br/>alias?}\n  worker -- new --> stop[Stop]\n  live -- new --> stop\n  alias -- new --> stop\n  worker -- old or no --> pass[Pass]\n  live -- old or no --> pass\n  alias -- old or no --> pass"
+  ],
+  "criteria": [
+    {
+      "id": "worker-true",
+      "text": "run_worker_first true, a catch-all list with no path left out, or a value the check does not understand stops at its line; a list that skips files passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/worker_first.rs",
+        "test": "a_worker_that_runs_before_every_file_stops_and_one_that_skips_files_passes"
+      }
+    },
+    {
+      "id": "worker-env",
+      "text": "run_worker_first true under one environment of a wrangler.toml stops.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/worker_first.rs",
+        "test": "a_worker_of_one_environment_that_runs_first_stops_in_toml"
+      }
+    },
+    {
+      "id": "worker-old",
+      "text": "A Worker that ran first in the base passes when its file is reformatted, the Worker renamed or its folder moved; a new Worker that runs first stops.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/worker_first.rs",
+        "test": "a_worker_that_ran_first_before_passes_when_reformatted_renamed_or_moved"
+      }
+    },
+    {
+      "id": "worker-apart",
+      "text": "Worker settings in a fixture folder pass, and settings that do not parse are told as not judged.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/worker_first.rs",
+        "test": "worker_settings_of_a_fixture_pass_and_those_that_do_not_parse_are_not_judged"
+      }
+    },
+    {
+      "id": "worker-legacy",
+      "text": "experimental_serve_directly false and a Workers Sites bucket stop.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/worker_first.rs",
+        "test": "the_older_ways_to_let_the_worker_serve_every_file_stop"
+      }
+    },
+    {
+      "id": "live-fallback",
+      "text": "A fallback to production for a missing site name stops in code of each language, and the same line in a test file or a build mode such as NODE_ENV passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/rules.rs",
+        "test": "a_missing_site_name_that_falls_back_to_production_is_reported_in_code_and_not_in_tests"
+      }
+    },
+    {
+      "id": "live-forms",
+      "text": "Each form of the fallback stops and each near case (an environment label, a live status, a comment, a docstring) passes, as the examples of the rule show.",
+      "proof": {
+        "kind": "rule",
+        "rule": "live-by-default"
+      }
+    },
+    {
+      "id": "alias-live",
+      "text": "A tsconfig alias to environments/production.json stops at its line with its message, one to another environment passes, and one the base had stays old.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/settings_alias.rs",
+        "test": "an_alias_to_the_live_settings_stops_and_one_to_the_local_settings_passes"
+      }
+    },
+    {
+      "id": "alias-no-local",
+      "text": "A project with no environments/local.json is not judged for the alias.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/settings_alias.rs",
+        "test": "an_alias_to_the_live_settings_passes_where_the_project_has_no_local_settings"
+      }
+    },
+    {
+      "id": "no-new-work",
+      "text": "A change without Worker or TypeScript settings starts no new program.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/work_counts.rs",
+        "test": "check_and_verify_start_only_the_programs_of_their_limit_after_each_kind_of_change"
+      }
+    }
+  ]
+}
