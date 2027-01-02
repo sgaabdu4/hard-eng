@@ -3,7 +3,7 @@ use crate::forms;
 use crate::index_times;
 use crate::private::PrivateFolder;
 use crate::project::Project;
-use crate::secrets::looks_packed;
+use crate::secrets::opens_as_packed;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -2179,7 +2179,7 @@ fn changed_sources(
         let head = read_bytes(root, &entry.path)?;
         let before = if matches!(entry.status, 'M') {
             olds.next().and_then(|blob| {
-                if looks_packed(&blob) && head.as_deref().is_some_and(looks_packed) {
+                if head.as_deref().is_some_and(opens_as_packed) && opens_as_packed(&blob) {
                     known.insert(entry.path.clone(), vec![blob.as_slice().into()]);
                 }
                 String::from_utf8(blob).ok()
@@ -3593,8 +3593,8 @@ pub(crate) fn written_between(
                 Vec::new()
             };
             let bytes = found.next().ok_or_else(gone)?;
-            let is_packed = looks_packed(&before) && looks_packed(&bytes);
-            let known = is_packed.then(|| {
+            let is_packed = opens_as_packed(&bytes);
+            let known = (is_packed && opens_as_packed(&before)).then(|| {
                 let old = shared.entry(entry.src_sha.clone());
                 old.or_insert_with(|| before.as_slice().into()).clone()
             });
@@ -3604,7 +3604,7 @@ pub(crate) fn written_between(
                 .and_then(|(before, now)| source_lines(&Source::Changed(before, now)));
             let path = name_of(&entry.path)
                 .ok_or_else(|| GitError(format!("{} is not a UTF-8 name", entry.path)))?;
-            let bytes = if is_packed || looks_packed(&bytes) {
+            let bytes = if is_packed {
                 let new = shared.entry(now.clone());
                 new.or_insert_with(|| bytes.into()).clone()
             } else {
