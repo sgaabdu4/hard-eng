@@ -82,11 +82,11 @@ impl Counted {
         let folders = [self.folder.join("bin")]
             .into_iter()
             .chain(std::env::split_paths(&path));
-        let mut child = command
+        command
             .env("PATH", std::env::join_paths(folders)?)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+            .stdout(Stdio::piped());
+        let mut child = started(&mut command)?;
         let mut stdin = child.stdin.take().ok_or("stdin")?;
         stdin.write_all(input.as_bytes())?;
         drop(stdin);
@@ -103,6 +103,23 @@ impl Counted {
             ticks,
             out,
         })
+    }
+}
+
+/// A script that was just written can be busy for a moment: a test in another thread may have forked while its
+/// file was open, and that child holds the file until it runs its own program.
+fn started(command: &mut Command) -> Result<std::process::Child, Box<dyn Error>> {
+    let start = Instant::now();
+    loop {
+        match command.spawn() {
+            Err(fault)
+                if fault.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && start.elapsed() < Duration::from_secs(5) =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            done => return Ok(done?),
+        }
     }
 }
 
