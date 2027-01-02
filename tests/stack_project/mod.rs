@@ -100,6 +100,7 @@ impl Told {
         format!("{}{}", self.out, self.err)
     }
 
+    #[track_caller]
     pub fn says(&self, code: i32, texts: &[&str]) {
         assert_eq!(self.code, Some(code), "{}", self.all());
         for text in texts {
