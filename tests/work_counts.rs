@@ -158,6 +158,21 @@ fn a_ci_job_near_its_end_stops_red_with_the_part_named_before_the_host_cancels_i
     Ok(())
 }
 
+/// A CI end too large for the clock is no end; the run does not crash.
+#[test]
+fn a_ci_end_too_large_for_the_clock_is_no_end() -> Result<(), Box<dyn Error>> {
+    let repo = ready("limit-job-end-huge")?;
+    repo.append(
+        "packages/shared/src/clock.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let out = repo.run_with_env("verify", &[("HARD_ENG_UNTIL", "9223372036854775808")])?;
+    let told = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(!told.contains("panicked"), "{told}");
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    Ok(())
+}
+
 #[test]
 fn check_reads_the_settings_file_of_the_base_once_when_a_change_reads_the_environment() -> Tested {
     use std::os::unix::fs::PermissionsExt;
