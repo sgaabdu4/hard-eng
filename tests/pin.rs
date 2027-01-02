@@ -1381,6 +1381,24 @@ fn a_first_push_with_changed_files_of_hard_eng_is_refused() -> Tested {
     Ok(())
 }
 
+/// Install writes a starter file only where nothing stands, so the project owes none that it removed.
+#[test]
+fn a_first_push_owes_no_starter_file_of_install() -> Tested {
+    let project = Project::new("pin-starter-first")?;
+    project.installed()?;
+    for file in [".worktreeinclude", ".claude/output-styles/plain-ste.md"] {
+        fs::remove_file(project.root.join(file))?;
+    }
+    let out = command::program()?
+        .current_dir(&project.root)
+        .env("PATH", PATH)
+        .args(["check", "--base", &"0".repeat(40)])
+        .output()?;
+    let told = said(&out);
+    assert!(!told.contains("pinned-program-files"), "{told}");
+    Ok(())
+}
+
 /// The workflow is written from these files, so it is old after a change of one of them.
 #[test]
 fn a_change_of_a_file_that_the_workflow_is_written_from_asks_for_install() -> Tested {

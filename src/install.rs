@@ -85,8 +85,10 @@ pub(crate) fn changed_by_install(root: &Path) -> Vec<&'static str> {
     let is_other = |name: &&str| {
         let held = fs::read_to_string(root.join(name)).ok();
         // A file below a linked folder is never owed, also when one is read through the link.
-        let is_left_out =
-            held.is_none() && *name == "AGENTS.override.md" || is_left_for_folder(root, name);
+        // A starter file is the project's own, also where it removed it.
+        let is_left_out = starter(name).is_some()
+            || held.is_none() && *name == "AGENTS.override.md"
+            || is_left_for_folder(root, name);
         // Install does not move a block below other text, and it holds there too.
         let is_below = |text: &String| {
             // A formatter wraps the words.
