@@ -1265,6 +1265,12 @@ pub(crate) fn paths_with(root: &Path, texts: &[&str]) -> Result<Vec<String>, Git
     Ok(present(root, found.into_iter()))
 }
 
+/// As `paths_with`, for extended expressions without regard to case.
+pub(crate) fn paths_matching(root: &Path, expressions: &[&str]) -> Result<Vec<String>, GitError> {
+    let found = grep_files(root, &["-E", "-i"], expressions, &["."])?;
+    Ok(present(root, found.into_iter()))
+}
+
 /// The files that Git leaves out by a rule and whose name fits `pattern`.
 pub(crate) fn ignored_paths(root: &Path, pattern: &str) -> Result<Vec<String>, GitError> {
     let out = git(
@@ -4523,16 +4529,25 @@ pub(crate) fn files_now_holding(
     words: &[&str],
     places: &[&str],
 ) -> Result<Vec<String>, GitError> {
+    grep_files(root, &["-F"], words, places)
+}
+
+fn grep_files(
+    root: &Path,
+    how: &[&str],
+    words: &[&str],
+    places: &[&str],
+) -> Result<Vec<String>, GitError> {
     let mut args = vec![
         "grep",
         "-l",
         "-z",
         "-a",
-        "-F",
         "--untracked",
         "--no-full-name",
         "--no-color",
     ];
+    args.extend(how);
     args.extend(words.iter().flat_map(|word| ["-e", word]));
     args.push("--");
     args.extend(places);

@@ -149,6 +149,54 @@ fn typed(value: &str) -> Vec<(&str, Rgb)> {
     found
 }
 
+/// Expressions for Git, without regard to case, of which one finds each line that can write the colour.
+fn written(colour: Rgb) -> Vec<String> {
+    let [red, ..] = colour;
+    let mut found = vec![hex(colour)];
+    if colour.iter().all(|part| part % 17 == 0) {
+        let [red, green, blue] = colour.map(|part| part % 16);
+        found.push(format!("#{red:x}{green:x}{blue:x}"));
+    }
+    // The red channel, also rounded up; a sign, a percentage or an exponent can be any number.
+    let below = red
+        .checked_sub(1)
+        .map(|below| format!("|0*{below}\\.[5-9]"));
+    found.push(format!(
+        "rgba?\\([[:space:]]*([+.-]|[0-9.]+[%e]|0*{red}([^0-9]|$){})",
+        below.unwrap_or_default()
+    ));
+    // A hue that is not written as 0 to 359 can be any hue.
+    found.push(format!(
+        "hsla?\\([[:space:]]*([+.-]|0[0-9]|[0-9.]+[et]|(3[6-9]|[4-9][0-9])[0-9]|[0-9]{{4}}|({})([^0-9]|$))",
+        hues(colour)
+    ));
+    found
+}
+
+/// Each whole part of a hue that can round to the colour, as choices of an expression.
+fn hues(colour: Rgb) -> String {
+    let [red, green, blue] = colour.map(i32::from);
+    let most = red.max(green).max(blue);
+    let spread = most - red.min(green).min(blue);
+    // A grey has every hue.
+    if spread <= 1 {
+        return "[0-9]+".to_owned();
+    }
+    // The hue times the spread. One step of rounding moves it by less than 60 / (spread - 1).
+    let hue = match most {
+        _ if most == red => 60 * (green - blue),
+        _ if most == green => 60 * (blue - red) + 120 * spread,
+        _ => 60 * (red - green) + 240 * spread,
+    };
+    let over = spread * (spread - 1);
+    let from = (hue * (spread - 1) - 60 * spread).div_euclid(over);
+    let to = (hue * (spread - 1) + 60 * spread).div_euclid(over);
+    let whole: Vec<String> = (from..=to)
+        .map(|one| one.rem_euclid(360).to_string())
+        .collect();
+    whole.join("|")
+}
+
 fn of_hsl(code: &str) -> Option<Rgb> {
     let inner = code.split_once('(')?.1.strip_suffix(')')?;
     let mut numbers = inner
@@ -212,24 +260,11 @@ pub(crate) fn stale(
     if gone.is_empty() || now.unread_colour {
         return Ok(Vec::new());
     }
-    // A first look by text. A colour function can write the value in many ways, so each call is read.
-    let mut words: Vec<String> = ["rgb(", "rgba(", "hsl(", "hsla("]
-        .iter()
-        .flat_map(|call| [call.to_uppercase(), (*call).to_owned()])
-        .collect();
-    words.extend(gone.iter().flat_map(|(_, old)| {
-        let long = hex(*old);
-        let is_double = old.iter().all(|part| part % 17 == 0);
-        let short = is_double.then(|| {
-            let [red, green, blue] = old.map(|part| part % 16);
-            format!("#{red:x}{green:x}{blue:x}")
-        });
-        let forms = [Some(long), short].into_iter().flatten();
-        forms.flat_map(|form| [form.to_uppercase(), form])
-    }));
+    // A first look by text, which finds each file that can write one of the values.
+    let words: Vec<String> = gone.iter().flat_map(|(_, old)| written(*old)).collect();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let mut found = Vec::new();
-    for path in git::paths_with(root, &words)? {
+    for path in git::paths_matching(root, &words)? {
         // A text for people may tell of the old colour.
         let is_prose = path.ends_with(".md") || path.ends_with(".mdx");
         if path == DESIGN || is_prose || crate::foreign::is_foreign(root, &path) {

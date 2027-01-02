@@ -313,6 +313,13 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
     )?;
 
     put(&repo, "public/logo.svg", logo)?;
+    for (path, code) in [
+        ("web/e.css", "hsl(278 48% 27.5%)"),
+        ("web/f.css", "RGB( 31% 14.1% 40.8% )"),
+        ("web/g.css", "hsla(-82.5deg, 48.6%, 27.5%, .5)"),
+    ] {
+        put(&repo, path, format!(".e {{\n  color: {code};\n}}\n"))?;
+    }
 
     commit(&mut repo)?;
     // A changed colour that was black or white is not searched for; a real one is.
@@ -330,6 +337,9 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
             "public/mark.svg:4 ui-colour-outside-design (own-rules)",
             "web/c.css:2 ui-colour-outside-design (own-rules)",
             "web/d.css:2 ui-colour-outside-design (own-rules)",
+            "web/e.css:2 ui-colour-outside-design (own-rules)",
+            "web/f.css:2 ui-colour-outside-design (own-rules)",
+            "web/g.css:2 ui-colour-outside-design (own-rules)",
         ],
         "{}",
         ran.said
