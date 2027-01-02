@@ -1,14 +1,14 @@
 mod command;
-mod review_lab;
 mod program_file;
+mod review_lab;
 mod scratch;
 mod sealed;
 mod support;
 
 use hard_eng::git::shown;
 use hard_eng::tools::sha256_hex;
-use review_lab::{Lab, NONE, Said, end_mark, walked, with_key};
 use program_file::program_file;
+use review_lab::{Lab, NONE, Said, end_mark, walked, with_key};
 use sealed::own_git;
 use std::error::Error;
 use std::fs;
