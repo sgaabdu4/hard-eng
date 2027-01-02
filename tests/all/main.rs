@@ -14,6 +14,8 @@ mod blocked_tell;
 mod blocked_write;
 #[path = "../board.rs"]
 mod board;
+#[path = "../branch_contexts.rs"]
+mod branch_contexts;
 #[path = "../branch_rules.rs"]
 mod branch_rules;
 #[path = "../browser_helpers.rs"]

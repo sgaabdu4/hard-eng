@@ -126,6 +126,16 @@ fn answer(world: &World, target: &str) -> Reply {
             ..Reply::json(&json!(rules))
         };
     }
+    if rest == "/rulesets" {
+        let listed: Vec<Value> = world
+            .rulesets
+            .iter()
+            .map(|(id, set)| {
+                json!({"id": id, "name": "kept", "target": "branch", "enforcement": set["enforcement"]})
+            })
+            .collect();
+        return Reply::json(&json!(listed));
+    }
     if let Some(id) = rest.strip_prefix("/rulesets/") {
         let found = id.parse().ok().and_then(|id| world.rulesets.get(&id));
         return found.map_or_else(Reply::missing, Reply::json);

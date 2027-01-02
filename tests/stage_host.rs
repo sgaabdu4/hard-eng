@@ -1816,7 +1816,11 @@ const RUN_REQUESTS: &str = "the stage step prints how many requests the run list
 
 const VERSIONS: &str = "only `hard-eng versions refresh` asks for the releases and tags of an action or a tool; no stage step does";
 
-const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 25] = [
+const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 26] = [
+    (
+        "runs.workflow_runs[].check_suite_id",
+        "only branch-rules reads it, to tell which check runs a request made; no run of this path is judged by it",
+    ),
     (
         "jobs.jobs[].id",
         "a record of GitHub names the run and its attempt; only one of GitLab names the number of its job",
@@ -2356,7 +2360,7 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
     listed_sorted.dedup();
     assert_eq!(listed_sorted.len(), listed.len(), "a field is listed twice");
     assert_eq!(declared_sorted, listed_sorted);
-    assert_eq!(declared.len(), 84);
+    assert_eq!(declared.len(), 85);
     let methods: Vec<&str> = include_str!("../src/host.rs")
         .lines()
         .filter_map(|line| line.trim().strip_prefix("pub fn "))

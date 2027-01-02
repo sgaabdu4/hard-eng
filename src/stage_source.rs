@@ -255,6 +255,7 @@ impl Source for GitlabJobs<'_> {
             run_attempt: 1,
             status: status(conclusion.as_ref()),
             conclusion,
+            check_suite_id: None,
             head_repository: Some(RepoName {
                 full_name: repo.to_owned(),
                 id: request.source_project_id,

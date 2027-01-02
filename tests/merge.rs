@@ -167,6 +167,8 @@ struct World {
     after: (u16, Value),
     commit: (u16, Value),
     extra: Value,
+    /// The event and the end of each run of one more workflow on the head.
+    siblings: Vec<(&'static str, &'static str)>,
     rules: Value,
     writers: Value,
     flaky: bool,
@@ -194,6 +196,7 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         after: (200, json!({"merged": true, "merge_commit_sha": landed})),
         commit: (200, json!({"sha": landed, "tree": {"sha": case.tree}})),
         extra: json!({}),
+        siblings: Vec::new(),
         rules: json!([]),
         writers: json!([]),
         flaky: false,
@@ -330,7 +333,16 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16, time: usize)
             "http://127.0.0.1:{port}/repos/owner/name/elsewhere"
         )),
         "/git/ref/heads/release/next" | "/elsewhere" => Reply::json(&world.tip),
-        "/actions/runs" => Reply::json(&json!({"total_count": 1, "workflow_runs": [run]})),
+        "/actions/runs" => {
+            let siblings = world.siblings.iter().zip(200..).map(|((event, end), id)| {
+                json!({
+                    "id": id, "path": ".github/workflows/site.yml", "head_sha": world.head,
+                    "event": event, "run_attempt": 1, "status": "completed", "conclusion": end,
+                })
+            });
+            let runs: Vec<Value> = std::iter::once(run).chain(siblings).collect();
+            Reply::json(&json!({"total_count": runs.len(), "workflow_runs": runs}))
+        }
         "/actions/runs/100/attempts/1/jobs" => {
             Reply::json(&json!({"total_count": 2, "jobs": [job("check"), job("verify")]}))
         }
@@ -452,6 +464,26 @@ fn a_pull_request_that_the_decision_refuses_is_not_merged() -> Tested {
     for job in &case.jobs {
         let line = format!("job-failed: job {job}: ");
         assert!(answer.err.contains(&line), "{line:?} not in {}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unstable_request_with_a_cancelled_sibling_run_merges() -> Tested {
+    let case = case("merge-sibling")?;
+    for (end, merges) in [("success", true), ("cancelled", false)] {
+        let world = World {
+            extra: json!({"mergeable_state": "unstable"}),
+            siblings: vec![("push", "cancelled"), ("pull_request", end)],
+            ..standard(&case)?
+        };
+        let answer = ask(&case, world)?;
+        if merges {
+            assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+            assert_eq!(answer.puts().len(), 1, "{:?}", answer.calls);
+        } else {
+            answer.stopped(".github/workflows/site.yml", 0);
+        }
     }
     Ok(())
 }

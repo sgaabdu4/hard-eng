@@ -248,7 +248,21 @@ fn read(
 impl host::Host {
     /// A file of the default branch. `None` when that branch has no such file.
     pub fn file_text(&self, repo: &str, file: &str) -> Result<Option<String>, HostError> {
-        let path = format!("/repos/{repo}/contents/{}", url_path(file));
+        self.text_of(format!("/repos/{repo}/contents/{}", url_path(file)))
+    }
+
+    /// The same file as the commit `reference` has it.
+    pub fn file_text_at(
+        &self,
+        repo: &str,
+        file: &str,
+        reference: &str,
+    ) -> Result<Option<String>, HostError> {
+        let file = url_path(file);
+        self.text_of(format!("/repos/{repo}/contents/{file}?ref={reference}"))
+    }
+
+    fn text_of(&self, path: String) -> Result<Option<String>, HostError> {
         match self.reply_as(&path, host::Side::Raw)? {
             (404, ..) => Ok(None),
             (200, body, _) => String::from_utf8(body)

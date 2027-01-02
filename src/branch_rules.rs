@@ -1,3 +1,4 @@
+mod contexts;
 mod gitlab;
 
 use crate::cli;
@@ -5,14 +6,15 @@ use crate::gitlab::{Address, address, is_project_path};
 use crate::host::{Host, Next, PAGE, is_repo_name};
 use crate::host_write::{Login, only_writer, url_path, writers_path};
 use crate::jobs;
+use contexts::Seen;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
-const RIGHTS: &str = "read the rules of the branches and the collaborators who can write (metadata: read, and administration: read for classic protection and for bypass lists)";
+const RIGHTS: &str = "read the rules of the branches and the collaborators who can write (metadata: read, and administration: read for classic protection and for bypass lists); to judge the required checks: actions: read, checks: read, commit statuses: read, pull requests: read, contents: read";
 const ADMIN: &str = "the token needs the right Administration: read";
 const SOURCE: &str = "release source";
 /// The app id of GitHub Actions on github.com, which gives the checks of a workflow.
@@ -204,9 +206,7 @@ impl Branch {
         };
         let rules: Vec<Rule> = shaped(&path, &body)?;
         if next != Next::No || rules.len() as u64 >= PAGE {
-            return Err(Unread::Why(format!(
-                "GET {path}: the list is cut, and the program does not read more than one page"
-            )));
+            return Err(cut(&path));
         }
         let mut sets: BTreeMap<u64, Vec<Rule>> = BTreeMap::new();
         for rule in rules {
@@ -335,6 +335,12 @@ impl Branch {
         Ok(())
     }
 
+    fn has_no_rule(&self) -> bool {
+        let held = &self.held;
+        let any = held.pull_request || held.no_force || held.no_delete || held.remarks;
+        !any && held.checks.is_empty() && self.classic.is_none() && self.unread.is_empty()
+    }
+
     fn classic_asks_review(&self) -> bool {
         let reviews = self
             .classic
@@ -399,7 +405,13 @@ impl Report {
 }
 
 /// Tells the faults of one branch and gives what a repair has to add.
-fn judge(report: &mut Report, name: &str, branch: &Branch, wanted: &[&str]) -> Missing {
+fn judge(
+    report: &mut Report,
+    name: &str,
+    branch: &Branch,
+    wanted: &[&str],
+    seen: Option<&Seen>,
+) -> Missing {
     let shown = name.escape_default().to_string();
     let mut missing = Missing::default();
     for note in &branch.notes {
@@ -412,6 +424,14 @@ fn judge(report: &mut Report, name: &str, branch: &Branch, wanted: &[&str]) -> M
             &format!("the rules cannot hold on this private repository with its plan: the host says {message:?}. Next step: make the repository public or change the plan"),
         );
         return missing;
+    }
+    if branch.has_no_rule() {
+        report.lines.push(format!(
+            "note: {shown}: the branch has no ruleset and no classic protection"
+        ));
+    }
+    if let Some(seen) = seen {
+        judge_seen(report, &shown, branch, wanted, seen);
     }
     for bypass in &branch.bypassed {
         report.fault("rules-bypassed", &shown, bypass);
@@ -528,6 +548,112 @@ fn judge(report: &mut Report, name: &str, branch: &Branch, wanted: &[&str]) -> M
         }
     }
     missing
+}
+
+/// What the check runs of the last merged requests say beside the rules.
+fn judge_seen(report: &mut Report, shown: &str, branch: &Branch, wanted: &[&str], seen: &Seen) {
+    if seen.empty > 0 {
+        report.lines.push(format!(
+            "note: {shown}: {} of the last merged requests ran no request check ([skip ci], an admin merge, or runs past retention) and were left out",
+            seen.empty
+        ));
+    }
+    let required: BTreeSet<&str> = branch
+        .held
+        .checks
+        .iter()
+        .map(|(context, _)| context.as_str())
+        .collect();
+    for (check, why) in &seen.filtered {
+        if required.contains(check.as_str()) {
+            report.lines.push(format!(
+                "note: {shown}: the check {check:?} is required, and it runs only for some requests ({why}), so a request that does not start it waits for it. Next step: start its workflow on every request and skip its jobs inside by paths"
+            ));
+        } else if !wanted.contains(&check.as_str()) {
+            report.lines.push(format!(
+                "note: {shown}: the check {check:?} is not required, because it runs only for some requests ({why}). Next step: start its workflow on every request and skip its jobs inside by paths, then run branch-rules again"
+            ));
+        }
+    }
+    for check in &seen.silent {
+        if !required.contains(check.as_str()) && !wanted.contains(&check.as_str()) {
+            report.lines.push(format!(
+                "note: {shown}: the check {check:?} is not required, because each run of it ended skipped or neutral, so it has judged nothing. Next step: when a request makes its job run, run branch-rules again"
+            ));
+        }
+    }
+    if seen.usable < contexts::LEAST_HEADS || !branch.unread.is_empty() {
+        return;
+    }
+    for check in required.iter().filter(|check| !seen.all.contains(**check)) {
+        report.fault(
+            "check-never-made",
+            shown,
+            &format!("the check {check:?} is required, and none of the last {} requests into {shown} that ran checks got it, so each merge waits for it forever. This happens when a job is renamed or removed or a workflow is gone, and only a person can change the rules. Next step: take it out of the required checks, or give the job its old name", seen.usable),
+        );
+    }
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    id: u64,
+    name: String,
+    target: String,
+    enforcement: String,
+}
+
+/// Tells each ruleset of a branch that is not active, and gives the step of each.
+fn off_rulesets(report: &mut Report, host: &Host, repo: &str, default: &str) -> Vec<String> {
+    let path = format!("/repos/{repo}/rulesets?includes_parents=true&per_page={PAGE}");
+    let listed = get(host, &path).and_then(|got| match got {
+        Got::Found(body, Next::No) => {
+            let sets = shaped::<Vec<Listed>>(&path, &body)?;
+            if sets.len() as u64 >= PAGE {
+                return Err(cut(&path));
+            }
+            Ok(sets)
+        }
+        Got::Found(..) => Err(cut(&path)),
+        Got::Missing(message) => Err(Unread::Why(format!(
+            "GET {path}: the host answered 404 {message:?}; {ADMIN}"
+        ))),
+    });
+    let sets = match listed {
+        Ok(sets) => sets,
+        Err(Unread::Plan(_)) => return Vec::new(),
+        Err(Unread::Why(why)) => {
+            report.fault("not-checked", default, &why);
+            return Vec::new();
+        }
+    };
+    let off = sets
+        .into_iter()
+        .filter(|set| set.target == "branch" && set.enforcement != "active");
+    off.map(|set| {
+        let Listed {
+            id,
+            name,
+            enforcement,
+            ..
+        } = set;
+        let step = "read its rules; turn it on if they still hold, or delete it";
+        report.fault(
+            "ruleset-off",
+            default,
+            &format!(
+                "ruleset {id} {name:?} is {}, so it holds nothing. Next step: {step}",
+                enforcement.escape_default()
+            ),
+        );
+        format!("ruleset {id} {name:?}: {step}")
+    })
+    .collect()
+}
+
+fn cut(path: &str) -> Unread {
+    Unread::Why(format!(
+        "GET {path}: the list is cut, and the program does not read more than one page"
+    ))
 }
 
 fn quoted(word: &str) -> String {
@@ -801,13 +927,32 @@ fn run(config: &Config, host: &Host) -> Result<Report, String> {
         commands: Vec::new(),
         by_hand: Vec::new(),
     };
+    let off = off_rulesets(&mut report, host, repo, &shown(&default_branch));
+    repairs.by_hand.extend(off);
     let mut source = None;
     let alone = Alone::new();
-    for (name, checks) in wanted {
+    for (name, mut checks) in wanted {
         let branch = read(host, repo, name, &alone);
         let before = report.passed;
         report.passed = true;
-        let missing = judge(&mut report, name, &branch, &checks);
+        let seen = match &branch.plan {
+            Some(_) => None,
+            None => contexts::seen(host, repo, name)
+                .map_err(|why| {
+                    report.lines.push(format!(
+                        "note: {}: the required checks were judged from check and verify only, because the token cannot read the runs: {}. Next step: give the token the rights named in the help",
+                        shown(name),
+                        why.trim_end_matches('.')
+                    ));
+                })
+                .ok(),
+        };
+        if let Some(seen) = &seen {
+            checks.extend(seen.asked.iter().map(String::as_str));
+            checks.sort_unstable();
+            checks.dedup();
+        }
+        let missing = judge(&mut report, name, &branch, &checks, seen.as_ref());
         if report.passed {
             report.lines.push(format!(
                 "ok: {}: a pull request is required, no force push, no deletion, and the required checks are {}",

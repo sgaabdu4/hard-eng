@@ -253,6 +253,7 @@ pub struct Run {
     pub run_attempt: u32,
     pub status: String,
     pub conclusion: Option<String>,
+    pub check_suite_id: Option<u64>,
     pub head_repository: Option<RepoName>,
     pub head_commit: Option<HeadCommit>,
     pub pull_requests: Option<Vec<RunPull>>,
