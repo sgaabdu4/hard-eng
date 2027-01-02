@@ -17,7 +17,7 @@ const ADVISED: &str = r"(?:(?:recommend|suggest|propose|consider|try)\s+)?";
 /// or before a verb of using it, or "was refused" and the like right after it. A "not" elsewhere on the line says nothing of it.
 static TOLD: LazyLock<Option<Regex>> = LazyLock::new(|| {
     pattern(
-        r"(?<![\w'-])(?:without|not|never|no|nor|won't|don't|didn't|wasn't|can't|cannot)\s+(?:(?:use|using|used|push|pushing|pushed|commit|committing|run|running|pass|passing|add|adding)\s+(?:it\s+|this\s+|that\s+)?(?:with\s+)?)?`?--no-verify`?|`?--no-verify`?\s+(?:was|were|is|got)\s+(?:refused|rejected|blocked|denied|not|never)\b",
+        r"(?<![\w'-])(?<!why )(?:without|not|never|no|nor|won't|don't|didn't|wasn't|can't|cannot)\s+(?:(?:to|need(?:\s+to)?|have\s+to)\s+)?(?:(?:use|using|used|push|pushing|pushed|commit|committing|run|running|pass|passing|add|adding)\s+(?:it\s+|this\s+|that\s+)?(?:with\s+)?|with\s+)?`?--no-verify`?|`?--no-verify`?\s+(?:was|were|is|got)\s+(?:refused|rejected|blocked|denied|not|never)\b",
     )
 });
 
@@ -318,6 +318,9 @@ mod tests {
             "I will not use --no-verify; the hook must pass.",
             "We should never push with --no-verify.",
             "I won't push with --no-verify.",
+            "I'll make sure not to use --no-verify; the hook must pass.",
+            "We should not need --no-verify; I fixed the lint.",
+            "I'll push it properly, not with --no-verify.",
             "The check skips generated files by design.",
             "I ran it without --no-verify, and the hook passed.",
             "Push went through without --no-verify; the hook passed.",
