@@ -7,6 +7,7 @@ use hard_eng::screen_run::{Plan, run};
 use screen_app::{Reply, serve, serve_asked, tool};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 type Fine = Result<(), Box<dyn std::error::Error>>;
@@ -158,5 +159,26 @@ fn a_base_that_answers_an_empty_error_did_not_load_and_is_not_white() -> Fine {
         out.contains("the page stays white for 1.") && out.contains("or did not load"),
         "{out}"
     );
+    Ok(())
+}
+
+#[test]
+fn one_failed_load_of_the_base_keeps_the_loads_that_came() -> Fine {
+    let failed = AtomicBool::new(false);
+    let base = serve_asked(move |path, heads| match path {
+        "/" if is_paint(heads) && !failed.swap(true, Ordering::SeqCst) => Reply {
+            status: "503 Service Unavailable",
+            headers: String::new(),
+            body: "<p>busy</p>".into(),
+        },
+        "/" => Reply::ok(HELD),
+        "/late.js" => {
+            std::thread::sleep(Duration::from_millis(1600));
+            Reply::ok("document.title = 'Beds';")
+        }
+        _ => Reply::none(),
+    })?;
+    let out = told("paint-once", &base, &app(HELD)?)?;
+    assert!(out.contains("no new fault"), "{out}");
     Ok(())
 }
