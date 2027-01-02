@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A reviewer knows what the change is for and what earlier rounds read, reports each fault that can really happen in one reply, and a good change ends in one round.",
-  "scope": "The text of the review brief. No check is added to a run of check or verify, and no stored review changes.",
+  "scope": "The text of the review brief. No check is added to a run of check or verify, and no stored review changes. Assumed: a line that names a session or a role is asked about as rights, and a line that only names stored data, such as db, is not.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     {

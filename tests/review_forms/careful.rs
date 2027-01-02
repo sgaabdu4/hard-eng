@@ -122,3 +122,30 @@ fn a_removed_check_is_asked_about_and_a_clock_or_a_dialog_is_not() -> Tested {
     assert!(!text.contains(SENDS), "{text}");
     Ok(())
 }
+
+#[test]
+fn a_removed_sign_in_or_role_check_of_any_written_form_is_asked_about() -> Tested {
+    let sign_in = "export const a = (req, res) => {\n  if (!req.isAuthenticated()) return res.status(401).end();\n  return 1;\n};\n";
+    let admin = "export const b = (req, res) => {\n  if (!req.user.roles.includes(\"admin\")) return res.status(403).end();\n  return 2;\n};\n";
+    let lab = Lab::new(
+        "careful-forms",
+        &[("src/a.ts", sign_in), ("src/b.ts", admin)],
+    )?;
+    lab.commit(&[
+        (
+            "src/a.ts",
+            "export const a = (req, res) => {\n  return 1;\n};\n",
+        ),
+        (
+            "src/b.ts",
+            "export const b = (req, res) => {\n  return 2;\n};\n",
+        ),
+    ])?;
+    let text = lab.brief()?.text;
+    assert_eq!(
+        places_of(&text, RIGHTS),
+        ["src/a.ts (removed lines)", "src/b.ts (removed lines)"],
+        "{text}"
+    );
+    Ok(())
+}
