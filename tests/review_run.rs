@@ -1267,6 +1267,18 @@ fn a_state_listed_in_the_body_does_not_end_a_decision() -> Tested {
 }
 
 #[test]
+fn the_first_heading_of_a_decision_is_its_title_at_any_level() -> Tested {
+    let proposed =
+        "## 7. Pay by card\n\nStatus: Proposed\n\nApplies to: `src/pay/`\n\n## Context\n\nCards.\n";
+    let accepted =
+        "Status: Accepted\n\n## Decision\n\n- Status: rejected\n\nApplies to: `src/pay/`\n";
+    let pages = [("0007-proposed", proposed), ("0008-accepted", accepted)];
+    let named = decisions_named("review-decision-title", &pages)?;
+    assert_eq!(named, ["0008-accepted"]);
+    Ok(())
+}
+
+#[test]
 fn a_plan_that_is_older_than_the_change_is_not_told_as_its_goal() -> Tested {
     let lab = Lab::new("review-old-goal")?;
     let plan = |row: &str| format!(r#"{{"outcome":"Small faults are gone.","criteria":[{row}]}}"#);

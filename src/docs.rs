@@ -305,6 +305,8 @@ fn holds_for(text: &str) -> (Vec<(u32, &str)>, bool) {
     let mut in_status = false;
     let mut is_title = false;
     let mut in_body = false;
+    // The first heading is the title, at any level, where no status stands before it.
+    let mut is_begun = false;
     let mut counts_section = false;
     let mut says_proposed = false;
     let mut says_accepted = false;
@@ -316,7 +318,8 @@ fn holds_for(text: &str) -> (Vec<(u32, &str)>, bool) {
         let status = after(line, "status");
         // A `Status` line in the body below a section names a state of the work, not of the decision.
         let is_own = status.is_some() && (!in_body || line.starts_with('#'));
-        in_body |= line.starts_with("##");
+        in_body |= is_begun && line.starts_with("##");
+        is_begun |= line.starts_with('#') || line.starts_with("===") || status.is_some();
         if status.as_deref() == Some("") {
             counts_section = is_own;
         }
