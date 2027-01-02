@@ -702,6 +702,11 @@ fn list_files(
     Ok(())
 }
 
+/// `${0%/*}` is the folder of the script, and needs no program to start.
+fn bunx_text(version: &str) -> String {
+    format!("#!/bin/sh\nexec \"${{0%/*}}/../{version}/bun\" x \"$@\"\n")
+}
+
 /// A step of CI calls `bunx`, which the archive of bun does not hold as a file. It goes into a folder
 /// beside the version folder, because each program judges that folder by its content hash.
 /// The folder goes on PATH and may come back from a cache, so it holds that script and no more.
@@ -714,7 +719,7 @@ pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError>
     };
     let folder = tool.join(format!("bin-{named}"));
     let script = folder.join("bunx");
-    let text = format!("#!/bin/sh\nexec \"$(dirname \"$0\")/../{named}/bun\" x \"$@\"\n");
+    let text = bunx_text(named);
     if fs::symlink_metadata(&folder).is_ok_and(|found| !found.is_dir()) {
         fs::remove_file(&folder).map_err(io_error)?;
     }
@@ -745,6 +750,42 @@ pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError>
         let _ = fs::remove_file(&made);
     }
     written.map(|()| Some(folder))
+}
+
+/// A store that cannot be written keeps a right bun usable, so this only tells. None: bunx is left out,
+/// and the folder is not to go on PATH.
+pub(crate) fn bunx_or_tell(version: &Path) -> Option<PathBuf> {
+    bunx_beside(version).unwrap_or_else(|error| {
+        tell_left_out(&error);
+        None
+    })
+}
+
+fn tell_left_out(error: &ToolsError) {
+    eprintln!("hard-eng: bunx is left out, because it cannot be written beside bun: {error}");
+}
+
+/// If the folder beside the version holds anything but bunx files with the right text, or cannot be
+/// read. `tools install` puts it on PATH for later steps, so such a folder still stops it.
+fn holds_other(version: &Path) -> bool {
+    let Some(named) = version.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let folder = version.with_file_name(format!("bin-{named}"));
+    match fs::symlink_metadata(&folder) {
+        Err(error) => error.kind() != io::ErrorKind::NotFound,
+        Ok(found) if !found.is_dir() => true,
+        Ok(_) => fs::read_dir(&folder).map_or(true, |mut entries| {
+            entries.any(|entry| {
+                !entry.is_ok_and(|entry| {
+                    entry.file_name() == "bunx"
+                        && entry.file_type().is_ok_and(|kind| kind.is_file())
+                        && fs::read(entry.path())
+                            .is_ok_and(|held| held == bunx_text(named).as_bytes())
+                })
+            })
+        }),
+    }
 }
 
 fn length(value: usize) -> [u8; 8] {
@@ -928,7 +969,13 @@ pub fn install(
     }
     refuse_links(data, name, &tool.version)?;
     let bunx = |dir: &Path| match name {
-        "bun" => bunx_beside(dir).map(drop),
+        "bun" => match bunx_beside(dir) {
+            Err(error) if !holds_other(dir) => {
+                tell_left_out(&error);
+                Ok(())
+            }
+            done => done.map(drop),
+        },
         _ => Ok(()),
     };
     match binary_path(lock, name, platform, data) {

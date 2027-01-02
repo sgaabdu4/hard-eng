@@ -4,9 +4,10 @@ use crate::graph::{self, ONE_PACKAGE};
 use crate::verify::Tools;
 use crate::work::{self, CheckError, Options, Summary, TEST_ENV};
 use serde_json::Value;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// In the order in which they start.
@@ -53,6 +54,8 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
     let bun = &options.tools.bun.path()?;
     let (mut ran, mut failed) = (Vec::new(), Vec::new());
     let mut has_browsers = false;
+    // The folders that a script gets first on PATH, made at the first start.
+    let own = OnceCell::new();
     for script in SCRIPTS {
         let from = match script {
             BUILD => &built,
@@ -72,14 +75,14 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
         {
             has_browsers = true;
             let words = ["x", "playwright", "install", "--with-deps"];
-            if !start(root, bun, dir, &words)? {
+            if !start(root, (bun, &own), dir, &words)? {
                 failed.push(format!("{}: the browsers of Playwright", graph::shown(dir)));
             }
         }
         for dir in in_order(root, &loaded.separate, &owners) {
             let name = format!("{}: {script}", graph::shown(dir));
             println!("hard-eng scripts: {name}");
-            if start(root, bun, dir, &["run", script])? {
+            if start(root, (bun, &own), dir, &["run", script])? {
                 ran.push(name);
             } else {
                 failed.push(name);
@@ -275,14 +278,21 @@ fn in_order<'a>(root: &Path, separate: &BTreeSet<String>, dirs: &[&'a String]) -
     sorted
 }
 
-fn start(root: &Path, bun: &Path, dir: &str, words: &[&str]) -> Result<bool, CheckError> {
-    let added = bun.parent().map(crate::tools::bunx_beside).transpose();
-    let added = added
-        .map_err(|error| CheckError(error.to_string()))?
-        .flatten();
-    let own = added.into_iter().chain(bun.parent().map(Path::to_owned));
+fn start(
+    root: &Path,
+    (bun, own): (&Path, &OnceCell<Vec<PathBuf>>),
+    dir: &str,
+    words: &[&str],
+) -> Result<bool, CheckError> {
+    let own = own.get_or_init(|| {
+        let added = bun.parent().and_then(crate::tools::bunx_or_tell);
+        added
+            .into_iter()
+            .chain(bun.parent().map(Path::to_owned))
+            .collect()
+    });
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let path = std::env::join_paths(own.chain(std::env::split_paths(&path)))
+    let path = std::env::join_paths(own.iter().cloned().chain(std::env::split_paths(&path)))
         .map_err(|error| CheckError(error.to_string()))?;
     let status = Command::new(bun)
         .args(words)

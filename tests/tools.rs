@@ -244,7 +244,7 @@ fn bun_gets_a_bunx_beside_its_folder_and_a_changed_one_is_written_again()
     // An earlier release hashes every file of the version folder.
     assert_eq!(content_hash(folder)?, content);
     let script = format!(
-        "#!/bin/sh\nexec \"$(dirname \"$0\")/../{}/bun\" x \"$@\"\n",
+        "#!/bin/sh\nexec \"${{0%/*}}/../{}/bun\" x \"$@\"\n",
         done.version
     );
     assert_eq!(fs::read_to_string(&bunx)?, script);

@@ -307,3 +307,99 @@ fn a_hosted_run_gets_the_browsers_before_the_first_journey() -> Tested {
     assert_eq!(log, "install --with-deps\njourneys test:ui\n", "{told}");
     Ok(())
 }
+
+/// A change that reaches `app-one`, whose build is `script`, with a data folder of its own that holds bun
+/// and no bunx.
+fn with_bun(name: &str, script: &str) -> Result<(Repo, PathBuf), Box<dyn Error>> {
+    let repo = project(name, &[])?;
+    let file = repo.root.join("packages/app-one/package.json");
+    let mut text: Value = serde_json::from_str(&fs::read_to_string(&file)?)?;
+    text["scripts"] = json!({"build": script});
+    fs::write(&file, text.to_string())?;
+    let data = repo.root.with_file_name("data");
+    let tools = data.join("hard-eng/tools/bun");
+    command::link_tree(&command::bun_dir()?, &tools)?;
+    for entry in fs::read_dir(&tools)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|name| name.starts_with("bin-")) {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok((repo, data))
+}
+
+fn with_data(
+    repo: &Repo,
+    data: &Path,
+    words: &[&str],
+) -> Result<(Option<i32>, String), Box<dyn Error>> {
+    let mut program = command::program()?;
+    program
+        .args(words)
+        .current_dir(&repo.root)
+        .env("XDG_DATA_HOME", data)
+        .env_remove("CI");
+    let out = program.output()?;
+    let told = String::from_utf8([out.stdout, out.stderr].concat())?;
+    Ok((out.status.code(), told))
+}
+
+#[test]
+fn an_own_script_finds_bunx_beside_bun_and_runs_a_program_of_the_project() -> Tested {
+    let (repo, data) = with_bun(
+        "own-scripts-bunx",
+        "command -v bunx >../../../log && bunx --no-install hello one >>../../../log",
+    )?;
+    let program = repo.root.join("node_modules/.bin/hello");
+    fs::create_dir_all(repo.root.join("node_modules/.bin"))?;
+    fs::write(&program, "#!/bin/sh\necho \"ran $1\"\n")?;
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+    fs::write(repo.root.join(".git/info/exclude"), "node_modules\n")?;
+    let (code, told) = with_data(&repo, &data, &["scripts", "--base", &repo.base])?;
+    assert_eq!(code, Some(0), "{told}");
+    let log = fs::read_to_string(repo.root.with_file_name("log"))?;
+    let (found, ran) = log.split_once('\n').ok_or("one line")?;
+    // A bunx of the machine is not the one that the program brings.
+    assert!(
+        found.starts_with(data.to_str().ok_or("no text")?) && found.contains("/tools/bun/bin-"),
+        "{found}"
+    );
+    assert_eq!(ran, "ran one\n", "{told}");
+    Ok(())
+}
+
+#[test]
+fn a_store_that_cannot_be_written_leaves_bunx_out_and_goes_on_with_bun() -> Tested {
+    let (repo, data) = with_bun("own-scripts-read-only", "echo built >../../../log")?;
+    let tools = data.join("hard-eng/tools/bun");
+    let mode = |folder: &Path, mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode));
+    let left_out = "bunx is left out, because it cannot be written beside bun";
+    mode(&tools, 0o555)?;
+    let installed = with_data(&repo, &data, &["tools", "install", "bun"]);
+    let ran = with_data(&repo, &data, &["scripts", "--base", &repo.base]);
+    mode(&tools, 0o755)?;
+    let (code, told) = installed?;
+    assert_eq!(code, Some(0), "{told}");
+    assert!(told.contains(left_out), "{told}");
+    let (code, told) = ran?;
+    assert_eq!(code, Some(0), "{told}");
+    assert_eq!(told.matches(left_out).count(), 1, "{told}");
+    assert_eq!(
+        fs::read_to_string(repo.root.with_file_name("log"))?,
+        "built\n"
+    );
+
+    // A folder that cannot be cleared would go on PATH with what a restored cache put there.
+    let pin = hard_eng::tools::embedded_lock()?;
+    let pin = &pin.tools.get("bun").ok_or("no pin")?.version;
+    let beside = tools.join(format!("bin-{pin}"));
+    fs::create_dir_all(&beside)?;
+    fs::write(beside.join("git"), "#!/bin/sh\n")?;
+    mode(&beside, 0o555)?;
+    let installed = with_data(&repo, &data, &["tools", "install", "bun"]);
+    mode(&beside, 0o755)?;
+    let (code, told) = installed?;
+    assert_ne!(code, Some(0), "{told}");
+    Ok(())
+}
