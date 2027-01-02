@@ -8,6 +8,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -16,7 +17,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-ALWAYS_PASSED = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ")
+# HARD_ENG_TEST_RUN marks every process of a test run, so the tests can find what a run left behind.
+ALWAYS_PASSED = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "HARD_ENG_TEST_RUN")
 MODEL_COMMANDS = ("claude", "codex", "agy", "gemini")
 GIT_CONFIG = (
     "[user]\n\tname = developer\n\temail = developer@example.invalid\n"
@@ -37,22 +39,37 @@ class Stopped(BaseException):
 
 
 def end_marked(mark: str) -> None:
-    """Ends each process that still carries the mark. Only Linux shows the environment of a process."""
-    wanted = f"{MARK}={mark}".encode()
+    """Ends each process that still carries the mark, also one in a session of its own."""
     for _ in range(100):
-        left = [one for one in _processes() if wanted in _environment(one)]
+        left = marked(f"{MARK}={mark}")
         if not left:
             return
         for one in left:
             try:
-                os.kill(int(one.name), signal.SIGKILL)
+                os.kill(one, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
         time.sleep(0.02)
 
 
-def _processes() -> list[Path]:
-    return [one for one in PROCESSES.iterdir() if one.name.isdigit()] if PROCESSES.is_dir() else []
+def marked(setting: str) -> list[int]:
+    """The processes whose environment holds this setting. Linux shows it in /proc; a Mac has no /proc, so `ps` tells it
+    there, behind the arguments of each process."""
+    if PROCESSES.is_dir():
+        wanted = setting.encode()
+        return [int(one.name) for one in PROCESSES.iterdir() if one.name.isdigit() and wanted in _environment(one)]
+    words = ["/bin/ps", "-A", "-E"] if sys.platform == "darwin" else ["ps", "-A", "e"]
+    said = subprocess.run([*words, "-ww", "-o", "pid=,command="], capture_output=True, text=True, errors="replace", check=False)
+    if said.returncode:
+        # A list that could not be read would let every leftover live on unseen.
+        raise RuntimeError(f"{' '.join(words)} could not list the processes: {said.stderr.strip()}")
+    own = os.getpid()
+    found = []
+    for line in said.stdout.splitlines():
+        first, _, rest = line.strip().partition(" ")
+        if first.isdigit() and int(first) != own and setting in rest.split():
+            found.append(int(first))
+    return found
 
 
 def _environment(process: Path) -> list[bytes]:

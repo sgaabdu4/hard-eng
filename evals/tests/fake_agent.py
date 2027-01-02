@@ -53,13 +53,31 @@ def seen(control: dict, prompt: str, model: str, budget: str) -> None:
         log.write(json.dumps(entry) + "\n")
 
 
-def leave_children(note: str) -> None:
-    """One child in the group of the agent and one in a session of its own. Each writes to the note until it ends."""
-    ticks = f"while true; do echo tick >> {note}.$0; sleep 0.05; done"
+def leave_children(note: str, owner: int | None = None) -> list[subprocess.Popen]:
+    """One child in the group of the agent and one in a session of its own. Each writes to the note until it is ended, its
+    note is gone, the test process that owns it is gone, or 15 minutes have passed, so a killed test run leaves nothing."""
+    ticks = 'n=18000; while [ -f "$1" ] && [ "$n" -gt 0 ] && kill -0 "$2" 2>/dev/null; do echo tick; n=$((n-1)); sleep 0.05; done'
+    children = []
     for name, alone in (("group", False), ("session", True)):
-        subprocess.Popen(["sh", "-c", ticks, name], start_new_session=alone, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    while not all(Path(f"{note}.{name}").exists() for name in ("group", "session")):
+        path = Path(f"{note}.{name}")
+        with path.open("ab") as output:
+            children.append(subprocess.Popen(["sh", "-c", ticks, name, str(path), str(owner or os.getppid())], start_new_session=alone, stdout=output, stderr=subprocess.DEVNULL))
+    # A child that ended before its first line (its owner is gone) is not waited for.
+    while not all(Path(f"{note}.{name}").stat().st_size or child.poll() is not None for name, child in zip(("group", "session"), children)):
         time.sleep(0.02)
+    return children
+
+
+def _alive(owner: int | None) -> bool:
+    if owner is None:
+        return True
+    try:
+        os.kill(owner, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 def main() -> int:
@@ -71,11 +89,14 @@ def main() -> int:
     task = next(task for task in all_tasks() if prompt.startswith(task.ask))
     action = control.get("actions", {}).get(task.id, control.get("action", "sound"))
     if control.get("children"):
-        leave_children(control["children"])
+        leave_children(control["children"], control.get("owner"))
     while "wait_for" in control and not Path(control["wait_for"]).exists():
         time.sleep(0.02)
     if action == "hang":
-        time.sleep(600)
+        until = time.monotonic() + 600
+        while Path(control_file).exists() and _alive(control.get("owner")) and time.monotonic() < until:
+            time.sleep(0.1)
+        return 3
     if action == "crash":
         print("the stand-in crashed", file=sys.stderr)
         return 3

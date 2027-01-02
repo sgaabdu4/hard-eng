@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 import re
+import runpy
 import shutil
 import signal
 import subprocess
@@ -47,6 +48,11 @@ RUNNER = importlib.import_module("run")
 YES = "--yes-this-costs-money"
 # Ends a test that hangs. A busy machine never reaches it.
 FAR = 900
+# Every process of these tests carries the mark, so what one left running is found at the end. A run that another marked,
+# such as the gate or the groups of side_by_side, is looked at by that one.
+OWN_MARK = None if "HARD_ENG_TEST_RUN" in os.environ else f"evals.{os.getpid()}.{time.monotonic_ns()}"
+if OWN_MARK:
+    os.environ["HARD_ENG_TEST_RUN"] = OWN_MARK
 
 
 class Bench:
@@ -83,7 +89,7 @@ class Bench:
         )
 
     def control(self, **values: object) -> None:
-        self.control_file.write_text(json.dumps({"log": str(self.log), **values}), encoding="utf-8")
+        self.control_file.write_text(json.dumps({"log": str(self.log), "owner": os.getpid(), **values}), encoding="utf-8")
 
     def agent(self, **changes: object) -> None:
         kept = json.loads(self.agent_file.read_text(encoding="utf-8"))
@@ -387,7 +393,7 @@ class OneRun(BenchCase):
         self.assertStill(note)
 
     def assertStill(self, note: Path) -> None:
-        files = [note.with_suffix(f".{name}") for name in ("group", *(["session"] if sys.platform == "linux" else []))]
+        files = [note.with_suffix(f".{name}") for name in ("group", "session")]
         before = [file.stat().st_size for file in files]
         time.sleep(0.4)
         self.assertEqual([file.stat().st_size for file in files], before)
@@ -438,13 +444,12 @@ class OneRun(BenchCase):
         runner.kill()
         runner.wait()
         self.addCleanup(lambda: [sandbox.end_marked(one["attempt"]) for one in self.bench.ledger("start")])
-        if sys.platform == "linux":
-            self.assertTrue(self.one()["valid"])
-            self.assertStill(note)
+        self.assertTrue(self.one()["valid"])
+        self.assertStill(note)
 
     def wait_for(self, note: Path) -> None:
         until = time.monotonic() + FAR
-        while not all(note.with_suffix(f".{name}").exists() for name in ("group", "session")):
+        while not all(path.exists() and path.stat().st_size for path in (note.with_suffix(".group"), note.with_suffix(".session"))):
             self.assertLess(time.monotonic(), until, "the agent did not start")
             time.sleep(0.05)
 
@@ -921,6 +926,32 @@ class Grade(unittest.TestCase):
 
 
 class Children(unittest.TestCase):
+    def test_a_system_without_proc_still_ends_a_child_in_a_session_of_its_own(self) -> None:
+        # A Mac has no /proc: there a child that left the group of its command lived on for hours.
+        with tempfile.TemporaryDirectory(prefix="evals-test-") as folder:
+            note = Path(folder, "ticks")
+            loop = f"while [ -d {folder} ]; do echo tick >> {note}; sleep 0.05; done"
+            start = f"python3 -c 'import os, sys; os.setsid(); os.execvp(\"sh\", [\"sh\", \"-c\", sys.argv[1]])' '{loop}' >/dev/null 2>&1 & while [ ! -e {note} ]; do sleep 0.02; done"
+            with mock.patch("sandbox.PROCESSES", Path(folder, "nothing")):
+                self.assertEqual(sandbox.run(["sh", "-c", start], Path(folder), {**os.environ, "TMPDIR": folder}, FAR).code, 0)
+            before = note.stat().st_size
+            time.sleep(0.4)
+            self.assertEqual(note.stat().st_size, before)
+
+    def test_both_fake_children_exit_when_the_test_folder_is_removed(self) -> None:
+        agent = runpy.run_path(str(HERE / "fake_agent.py"))
+        with tempfile.TemporaryDirectory(prefix="evals-test-") as folder:
+            note = Path(folder, "ticks with spaces")
+            children = agent["leave_children"](str(note))
+            self.assertEqual(len(children), 2)
+            for child in children:
+                self.assertIsNone(child.poll())
+            for name in ("group", "session"):
+                self.assertGreater(note.with_suffix(f".{name}").stat().st_size, 0)
+        for child in children:
+            self.assertEqual(child.wait(timeout=10), 0)
+        self.assertFalse(Path(folder).exists())
+
     def test_a_system_that_shows_no_environments_still_ends_the_group(self) -> None:
         with tempfile.TemporaryDirectory(prefix="evals-test-") as folder:
             note = Path(folder, "ticks")
@@ -1427,6 +1458,28 @@ def names_of(suite: unittest.TestSuite) -> list[str]:
     ]
 
 
+def tearDownModule() -> None:  # noqa: N802
+    if OWN_MARK and left_running(OWN_MARK):
+        raise AssertionError("the tests left the processes above running")
+
+
+def left_running(mark: str) -> list[int]:
+    """Names and ends each process that the tests left running."""
+    setting = f"HARD_ENG_TEST_RUN={mark}"
+    left = sandbox.marked(setting)
+    if left:
+        time.sleep(1)
+        left = sandbox.marked(setting)
+    for pid in left:
+        said = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, check=False)
+        print(f"still running after the tests: {pid} {said.stdout.strip()[:200]}")
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    return left
+
+
 def side_by_side(groups: int) -> int:
     """Each group is a process of its own, because the tests change the environment and the signals of theirs."""
     names = [
@@ -1454,7 +1507,8 @@ def side_by_side(groups: int) -> int:
     failed = [text for one, text in zip(started, said, strict=True) if one.returncode]
     print(*failed, sep="\n")
     print(f"Ran {ran} of {len(names)} tests")
-    if failed or ran != len(names) or not names:
+    left = left_running(OWN_MARK) if OWN_MARK else []
+    if failed or left or ran != len(names) or not names:
         return 1
     print("OK")
     return 0

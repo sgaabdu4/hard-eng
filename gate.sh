@@ -606,6 +606,34 @@ program_of() {
         | select(length == 1) | .[0]' || { echo "gate: cargo did not name the program of $*." >&2; return 1; }
 }
 
+# The processes that still carry the mark of this run. Linux shows the environment of each in /proc; a Mac has no /proc,
+# so `ps` tells it there, behind the arguments. Neither the lister nor this shell carries the mark, since it is unset first.
+marked() {
+    if [ -d /proc/self ]; then
+        grep -lzxF -- "$run_mark" /proc/[0-9]*/environ 2>/dev/null | sed 's|^/proc/||; s|/environ$||'
+        return 0
+    fi
+    /bin/ps -A -E -ww -o pid=,command= | awk -v mark="$run_mark" '{ for (i = 2; i <= NF; i++) if ($i == mark) { print $1; next } }'
+}
+
+# Names and ends what still runs with the mark. A process that ends this moment gets a second; the rest fails the run.
+end_left() {
+    unset HARD_ENG_TEST_RUN
+    left=$(marked)
+    [ -n "$left" ] || return 0
+    sleep 1
+    left=$(marked)
+    [ -n "$left" ] || return 0
+    for pid in $left; do
+        printf 'gate: still running: %s %s\n' "$pid" "$(ps -o command= -p "$pid" 2>/dev/null | cut -c1-200)" >&2
+    done
+    kill -TERM $left 2>/dev/null || :
+    sleep 1
+    left=$(marked)
+    [ -z "$left" ] || kill -KILL $left 2>/dev/null || :
+    return 1
+}
+
 # Runs a command with an empty data folder that must stay empty, and with a scratch folder of its own that goes after a pass.
 guarded() {
     scratch=${CARGO_TARGET_DIR:-$PWD/target}/tmp
@@ -614,9 +642,12 @@ guarded() {
     # The number of the process comes last, because tests/sweep.sh reads it there.
     scratch=$scratch/run.${aside:-}$$
     export HARD_ENG_TEST_SCRATCH="$scratch"
+    # Every process that this run starts carries this mark, also one that opened a session of its own, so none outlives the run.
+    run_mark=HARD_ENG_TEST_RUN=gate.$$.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+    export "$run_mark"
     guard=$(mktemp -d)
     other=
-    trap '[ -z "$other" ] || { kill "$other"; wait "$other"; } 2>/dev/null || :; rm -rf -- "$guard" "$guard.beside" "$guard.digests" 2>/dev/null || :' EXIT
+    trap '[ -z "$other" ] || { kill "$other"; wait "$other"; } 2>/dev/null || :; end_left >/dev/null 2>&1 || :; rm -rf -- "$guard" "$guard.beside" "$guard.digests" 2>/dev/null || :' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     export HARD_ENG_TEST_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -625,6 +656,10 @@ guarded() {
     export XDG_DATA_HOME="$guard"
     status=0
     "$@" || status=$?
+    if ! end_left; then
+        echo "gate: a test left the processes above running after its run. End each process that a test starts, also one in a session of its own." >&2
+        exit 1
+    fi
     entries=
     for entry in "$guard"/* "$guard"/.[!.]* "$guard"/..?*; do
         [ -e "$entry" ] || [ -L "$entry" ] || continue
