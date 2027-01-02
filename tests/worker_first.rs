@@ -95,6 +95,27 @@ fn a_worker_of_one_environment_that_runs_first_stops_in_toml() -> Fine {
 }
 
 #[test]
+fn a_new_environment_that_runs_the_worker_first_stops_though_another_one_already_did() -> Fine {
+    let mut repo = ready("worker-first-new-env")?;
+    let staging = "name = \"shop\"\n\n[env.staging.assets]\nrun_worker_first = true\n";
+    put(&repo, "wrangler.toml", staging)?;
+    commit(&mut repo)?;
+    repo.append(
+        "wrangler.toml",
+        "\n[env.staging.vars]\nSITE = \"staging\"\n",
+    )?;
+    assert_said(&repo, &[OLD], Outcome::Success)?;
+    put(
+        &repo,
+        "wrangler.toml",
+        &format!("{staging}\n[env.production.assets]\nrun_worker_first = true\n"),
+    )?;
+    let found = format!("wrangler.toml:7 {RULE}");
+    let told = "own-rules: wrangler.toml: `env.production.assets.run_worker_first` is true";
+    assert_said(&repo, &[&found, told, OLD], Outcome::Failure)
+}
+
+#[test]
 fn a_worker_that_ran_first_before_passes_when_reformatted_renamed_or_moved() -> Fine {
     let mut repo = ready("worker-first-old")?;
     put(&repo, "wrangler.jsonc", &jsonc("true"))?;
