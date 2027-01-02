@@ -32,7 +32,7 @@ flowchart LR
 | writes a test that proves nothing | runs the test of a fix on the old code, where it must fail |
 | tries to go around a check | refuses the command, and GitHub checks again on its own |
 | makes the same mistake again | asks for the cause, and the fix becomes a check |
-| gets the same review point again | asks for another design; after 4 rounds it reads only a smaller branch |
+| gets the same review point again | asks for another design, then reads only a smaller branch |
 | waits for slow checks | reuses what passed, and runs only what the change reaches |
 | changes Hard Eng itself | must pass a test that fails on the last public version |
 
@@ -186,14 +186,14 @@ A release, a deletion and a change of live data still wait for a person's yes: t
 | Agents go in circles: repair one fault, meet the next | every fault in one answer, with file, line and next step | the agent repairs them in one go |
 | A strict check stops good work | the rules are tried on bad **and** good code, and each part on more than 70 cases from real projects | 0 wrong stops in 36 runs of correct work |
 | A strict check is slow | only what the change reaches, and nothing twice that has passed | about 2 seconds at the end of a turn |
-| A Git command throws away unsaved work | before it runs, the changed and untracked files are copied to Hard Eng's data folder, up to 2,000 files and 100 MB, kept 14 days | the command runs, and in Claude Code and Codex one line says where the copy is |
+| A Git command throws away unsaved work | before it runs, the changed and untracked files are copied to Hard Eng's data folder, up to 2,000 files and 100 MB, for up to 14 days | the command runs, and in Claude Code and Codex one line says where the copy is |
 | An agent goes around the check | a guard reads each shell command, also inside `sh -c`, `eval`, `python -c` and `node -e`, and `decide` takes only proofs from GitHub's own run | `--no-verify`, a new hooks path, a new `gh` alias, a merge through `gh pr merge` or `gh api` are refused |
 | A green test that tests nothing | mutation testing: `.he/hard-eng faults` plants small faults in TypeScript and JavaScript and runs the tests | each planted fault that no test finds is named by file and line |
 | Old code has thousands of findings | they are counted once, and only new ones stop a change | the count goes down with each ordinary request |
 
 **How this was measured:** [`evals/`](evals/) has 24 tasks for an agent: half are correct work, half hide a fault. Each one ran three times, and code graded the answers. 69 of 72 were right (25 December 2026).
 
-**How Hard Eng holds itself:** each line of its release notes needs a new test that fails on the last public version and passes on the new one. A version goes into main only after a run beside the last public one on the same real cases, with no row worse. Tests hold this page to the code too: its tables, counts, platforms and drawings.
+**How Hard Eng holds itself:** each new feature in its release notes needs a new test that fails on the last public version and passes on the new one. A version goes into main only after a run beside the last public one on the same real cases, with no row worse. Tests hold this page to the code too: its tables, counts, platforms and drawings.
 
 **What stands behind it:** more than 200,000 lines of Rust in the program, and 5,000 tests that hold it.
 
@@ -263,6 +263,7 @@ It gets the program, compares its checksum, and shows the next steps. After that
 
 - Runs on Macs with Apple silicon and on Linux with an Intel or AMD processor. There is no build for Windows, an Intel Mac or Linux on ARM.
 - WebKit runs on Linux only.
+- The copy before a Git command leaves out ignored files, submodules, inner repositories and a staged text that differs from its file. Copies go sooner when all pass 1 GB.
 - It runs no tests of Go, Rust, Java, Kotlin, Ruby or other languages it does not judge. It names such files.
 - It opens web pages only, not the screens of a phone app, and builds no Xcode project outside a Flutter app.
 - On GitLab, `delivered`, `request closes` and the check of an iPhone app are not there yet.
