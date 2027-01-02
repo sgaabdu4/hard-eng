@@ -3845,6 +3845,24 @@ fn files_that_install_wrote_are_named_and_not_shown_until_one_byte_differs() -> 
     Ok(())
 }
 
+/// With a file at the folder of the reply style, install selects no style, also with no lock file.
+#[test]
+fn settings_with_no_style_to_select_are_named_and_not_shown() -> Tested {
+    let lab = Lab::new("review-no-style")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(".claude/output-styles", "own\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.start(&["install"])?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "install"])?;
+    lab.pushed()?;
+    let brief = lab.review(&[])?;
+    let named = "\n  .claude/settings.json (written by the install step of Hard Eng";
+    assert!(brief.out.contains(named), "{brief:?}");
+    Ok(())
+}
+
 /// #1361
 #[test]
 fn the_files_of_the_pinned_program_are_no_code_of_the_project() -> Tested {

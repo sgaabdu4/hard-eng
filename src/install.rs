@@ -56,10 +56,15 @@ pub(crate) const CODEX_HOOKS: &str = hooks::CODEX;
 pub(crate) const HOOK_FILES: [&str; 3] = [hooks::CLAUDE, hooks::CODEX, hooks::ANTIGRAVITY];
 
 /// What install makes of the text of one of its files, or none for a file that it leaves out or refuses.
-/// `pinned` is the project folder when the project holds a lock file.
-pub(crate) fn text_of(name: &str, existing: Option<&str>, pinned: Option<&Path>) -> Option<String> {
-    let from_top = pinned.map(pin::from_top).transpose().ok()?;
-    let is_styled = !pinned.is_some_and(|root| is_left_for_folder(root, STARTERS[0].0));
+/// `root` is the project folder, and `is_pinned` whether the project holds a lock file.
+pub(crate) fn text_of(
+    name: &str,
+    existing: Option<&str>,
+    root: &Path,
+    is_pinned: bool,
+) -> Option<String> {
+    let from_top = is_pinned.then(|| pin::from_top(root)).transpose().ok()?;
+    let is_styled = !is_left_for_folder(root, STARTERS[0].0);
     made(name, existing, from_top.as_deref(), is_styled)
         .ok()
         .flatten()
@@ -96,7 +101,7 @@ pub(crate) fn changed_by_install(root: &Path) -> Vec<&'static str> {
             words(text).contains(&words(&marked_block())) && text.matches(START_MARK).count() == 1
         };
         let holds = *name == "AGENTS.md" && held.as_ref().is_some_and(is_below);
-        !is_left_out && !holds && text_of(name, held.as_deref(), Some(root)) != held
+        !is_left_out && !holds && text_of(name, held.as_deref(), root, true) != held
     };
     FILES.into_iter().filter(is_other).collect()
 }
@@ -107,7 +112,7 @@ pub(crate) fn strange_in_new(root: &Path) -> Vec<String> {
         .into_iter()
         .filter(|name| {
             let held = fs::symlink_metadata(root.join(name)).is_ok();
-            held && fs::read_to_string(root.join(name)).ok() != text_of(name, None, Some(root))
+            held && fs::read_to_string(root.join(name)).ok() != text_of(name, None, root, true)
         })
         .map(str::to_owned)
         .collect();

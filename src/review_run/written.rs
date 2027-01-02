@@ -19,9 +19,9 @@ pub(crate) fn between(
     let folder = git::prefix(root)?;
     let place = |name: &str| format!("{folder}{name}");
     let pin = git::file_at(top, head, &place(install::pin::LOCK))?;
-    let pinned = pin.is_some().then_some(root);
     let folder = git::plain_path(folder.as_bytes());
-    let of_pin = pinned.map(install::pin::made).unwrap_or_default();
+    let of_pin = pin.is_some().then(|| install::pin::made(root));
+    let of_pin = of_pin.unwrap_or_default();
     let mut found = Vec::new();
     for edit in git::edits_between(top, start, head)? {
         let name = edit.path.strip_prefix(&folder);
@@ -35,7 +35,7 @@ pub(crate) fn between(
         let is_same_mode = edit.is_edit || old.is_none();
         let made = match old.map(String::from_utf8).transpose() {
             _ if install::pin::MADE.contains(&name) => of_pin.get(name).cloned(),
-            Ok(old) => install::text_of(name, old.as_deref(), pinned),
+            Ok(old) => install::text_of(name, old.as_deref(), root, pin.is_some()),
             Err(_) => None,
         };
         let is_made = made.is_some() && made.map(String::into_bytes) == new;
