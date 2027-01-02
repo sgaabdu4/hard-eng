@@ -567,6 +567,19 @@ impl Plan {
                             kept.save_white(page.route, (base, head));
                         }
                     }
+                    let lost: Vec<&str> = asked
+                        .iter()
+                        .filter(|page| {
+                            page.app == App::Head && time(App::Head, page.route).is_none()
+                        })
+                        .map(|page| page.route)
+                        .collect();
+                    if !lost.is_empty() {
+                        println!(
+                            "screen: not judged: how long {} stays white, because it did not load",
+                            lost.join(", ")
+                        );
+                    }
                     times.extend(measured);
                 }
                 Err(_) if is_given_up() => return Vec::new(),

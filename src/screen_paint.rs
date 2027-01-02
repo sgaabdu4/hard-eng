@@ -267,6 +267,19 @@ impl Chrome {
         load
     }
 
+    /// The time of one take. A load that did not come is tried again, so a page has no time only when every one of its
+    /// loads failed.
+    fn time(&mut self, address: &str) -> Result<Option<u32>, String> {
+        for _ in 0..=TAKES {
+            match self.first(address)? {
+                Load::First(time) => return Ok(Some(time.min(WAIT_TIME))),
+                Load::Blank => return Ok(Some(WAIT_TIME)),
+                Load::Missing => {}
+            }
+        }
+        Ok(None)
+    }
+
     fn load(&mut self, address: &str) -> Result<Load, String> {
         self.answers.clear();
         // A page that has not answered in the wait shows nothing, and the next pages still have their loads.
@@ -338,11 +351,9 @@ pub(crate) fn measure(program: &Path, open: &str, pages: &[Asked<'_>]) -> Result
             .collect();
         for page in again {
             let key = (page.app, page.route.to_owned());
-            let time = match chrome.first(&page.address)? {
-                Load::First(time) => time.min(WAIT_TIME),
-                Load::Blank => WAIT_TIME,
-                // A load that did not come has no time; the loads that came keep theirs.
-                Load::Missing => continue,
+            // A load that did not come has no time; the loads that came keep theirs.
+            let Some(time) = chrome.time(&page.address)? else {
+                continue;
             };
             let kept = times.entry(key).or_insert(time);
             *kept = (*kept).min(time);

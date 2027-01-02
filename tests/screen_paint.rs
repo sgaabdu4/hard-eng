@@ -7,7 +7,7 @@ use hard_eng::screen_run::{Plan, run};
 use screen_app::{Reply, serve, serve_asked, tool};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 type Fine = Result<(), Box<dyn std::error::Error>>;
@@ -182,6 +182,41 @@ fn one_failed_load_of_the_base_keeps_the_loads_that_came() -> Fine {
     })?;
     let out = told("paint-once", &base, &app(HELD)?)?;
     assert!(out.contains("no new fault"), "{out}");
+    Ok(())
+}
+
+/// A head that answers the first `failing` loads of the white pass with an error.
+fn busy(failing: usize) -> Result<String, std::io::Error> {
+    let asked = AtomicUsize::new(0);
+    serve_asked(move |path, heads| match path {
+        "/" if is_paint(heads) && asked.fetch_add(1, Ordering::SeqCst) < failing => Reply {
+            status: "503 Service Unavailable",
+            headers: String::new(),
+            body: "<p>busy</p>".into(),
+        },
+        "/" => Reply::ok(HELD),
+        "/late.js" => {
+            std::thread::sleep(Duration::from_millis(1600));
+            Reply::ok("document.title = 'Beds';")
+        }
+        _ => Reply::none(),
+    })
+}
+
+#[test]
+fn a_head_whose_first_load_fails_is_loaded_again() -> Fine {
+    let out = told("paint-head-once", &app(QUICK)?, &busy(1)?)?;
+    assert!(out.contains("the page stays white for 1."), "{out}");
+    Ok(())
+}
+
+#[test]
+fn a_head_with_no_load_that_came_is_told_as_not_judged() -> Fine {
+    let out = told("paint-head-never", &app(QUICK)?, &busy(usize::MAX)?)?;
+    assert!(
+        out.contains("screen: not judged: how long / stays white, because it did not load"),
+        "{out}"
+    );
     Ok(())
 }
 
