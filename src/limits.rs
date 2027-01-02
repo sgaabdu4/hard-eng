@@ -118,6 +118,12 @@ impl Meter {
         }
     }
 
+    /// Leaves out the limits on what the tools do.
+    pub(crate) fn only_the_clock(&mut self) {
+        self.limits.work = Duration::MAX;
+        self.limits.silence = Duration::MAX;
+    }
+
     /// A new start: its processor time counts from zero, and the time before it was no silence of a tool.
     pub(crate) fn start(&self) {
         self.start_at(self.begun.elapsed());

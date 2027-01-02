@@ -60,6 +60,15 @@ pub(crate) fn stopped_by_limit(error: &io::Error) -> Option<String> {
     Some(format!("{reached}{such_as}"))
 }
 
+/// A long tool that the person watches, with its pipes as the caller set them. Only the limit of the whole job and
+/// the end of the CI job stop it: a tool of Xcode can wait for a simulator, whose processor time is not its own.
+pub(crate) fn watched(command: &mut Command) -> io::Result<Output> {
+    let mut meter = meter(command);
+    meter.only_the_clock();
+    let mut child = command.spawn()?;
+    finish(&mut child, &meter).inspect_err(|_| end(&mut child))
+}
+
 /// `Command::output` under the limits. The program stays in the group of its caller, so a signal of the terminal reaches it.
 pub(crate) fn output(command: &mut Command, stdin: Stdio) -> io::Result<Output> {
     start(command.stdin(stdin), None)

@@ -62,6 +62,10 @@ jobs:
       actions: read # The runs of the pull request that this push merged, and their records.
       pull-requests: read # Which pull request that was.
     steps:
+      - name: Set the end of the job
+        env:
+          MINUTES: 15
+        run: echo "HARD_ENG_UNTIL=$(( $(date +%s) + (MINUTES - 3) * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -93,6 +97,10 @@ jobs:
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
+      - name: Set the end of the job
+        env:
+          MINUTES: 10
+        run: echo "HARD_ENG_UNTIL=$(( $(date +%s) + (MINUTES - 3) * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

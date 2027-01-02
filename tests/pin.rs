@@ -2469,26 +2469,38 @@ fn each_job_of_the_workflow_tells_hard_eng_its_end_three_minutes_before_the_limi
         let mut told = 0;
         for (name, job) in jobs {
             let steps = job["steps"].as_array().cloned().unwrap_or_default();
+            let starts = |step: &Value| {
+                let run = step["run"].as_str().unwrap_or_default();
+                run.contains(".he/hard-eng")
+            };
             let Some(step) = steps
                 .iter()
                 .find(|step| step["name"] == "Set the end of the job")
             else {
+                assert!(!steps.iter().any(starts), "{name} sets no end");
                 continue;
             };
             let limit = job["timeout-minutes"].as_u64().ok_or("no limit")?;
-            // GitHub reads `github.job == 'verify' && <verify> || <other>`.
-            let given = step["env"]["MINUTES"].as_str().ok_or("no minutes")?;
-            let words: Vec<&str> = given
-                .trim_start_matches("${{")
-                .trim_end_matches("}}")
-                .split_whitespace()
-                .collect();
-            let ["github.job", "==", "'verify'", "&&", verify, "||", other] = words.as_slice()
-            else {
-                return Err(format!("unread: {given}").into());
+            // A job of its own has a number. The shared steps read `github.job == 'verify' && <verify> || <other>`.
+            let minutes = match step["env"]["MINUTES"].as_u64() {
+                Some(minutes) => minutes,
+                None => {
+                    let given = step["env"]["MINUTES"].as_str().ok_or("no minutes")?;
+                    let words: Vec<&str> = given
+                        .trim_start_matches("${{")
+                        .trim_end_matches("}}")
+                        .split_whitespace()
+                        .collect();
+                    let ["github.job", "==", "'verify'", "&&", verify, "||", other] =
+                        words.as_slice()
+                    else {
+                        return Err(format!("unread: {given}").into());
+                    };
+                    let minutes = if name == "verify" { verify } else { other };
+                    minutes.parse()?
+                }
             };
-            let minutes = if name == "verify" { verify } else { other };
-            assert_eq!(minutes.parse::<u64>()?, limit, "{name} {setting}");
+            assert_eq!(minutes, limit, "{name} {setting}");
             let env = project.root.join(format!("env-{name}"));
             let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
             let ran = Command::new("bash")
@@ -2499,7 +2511,7 @@ fn each_job_of_the_workflow_tells_hard_eng_its_end_three_minutes_before_the_limi
                     step["run"].as_str().ok_or("no run")?,
                 ])
                 .env("GITHUB_ENV", &env)
-                .env("MINUTES", minutes)
+                .env("MINUTES", minutes.to_string())
                 .output()?;
             assert!(ran.status.success(), "{name}: {}", said(&ran));
             let line = fs::read_to_string(&env)?;

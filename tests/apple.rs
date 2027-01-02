@@ -170,6 +170,41 @@ impl World {
     }
 }
 
+/// A hung build ends red before GitHub cancels the job, and each job of the Mac says when that is.
+#[test]
+fn a_hung_build_stops_red_at_the_end_of_the_ci_job() -> Tested {
+    let world = World::new(
+        "apple-hung",
+        &app(&[OWN, OWN_TESTS, ("ios/Podfile", "platform :ios\n")]),
+    )?;
+    let jobs = world.workflow()?["jobs"].clone();
+    for name in ["apple-plan", "apple"] {
+        let steps = jobs[name]["steps"].as_array().ok_or("no steps")?;
+        let end = steps
+            .iter()
+            .find(|step| step["name"] == "Set the end of the job");
+        let end = end.ok_or_else(|| format!("{name} sets no end"))?;
+        assert_eq!(
+            end["env"]["MINUTES"], jobs[name]["timeout-minutes"],
+            "{name}"
+        );
+    }
+    write(&world.root, OWN_TESTS.0, "import XCTest\n\n")?;
+    mac(&world, PASSED, (8, 10))?;
+    world.fake(
+        "xcodebuild",
+        "[ \"$1\" = -checkFirstLaunchStatus ] || exec sleep 40",
+    )?;
+    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let mut command = world.command(PROGRAM);
+    command.env("HARD_ENG_UNTIL", (until.as_secs() + 5).to_string());
+    let out = command.args(["apple", "--base", "HEAD"]).output()?;
+    assert!(!out.status.success(), "{}", said(&out));
+    let told = said(&out);
+    assert!(told.contains("time limit of this CI job"), "{told}");
+    Ok(())
+}
+
 fn app(more: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
     let mut files = vec![
         (

@@ -2,6 +2,7 @@
 
 use super::report::{self, Coverage, Lines};
 use super::{Kind, Place, asked, code};
+use crate::booking;
 use crate::work::{self, CheckError, Loaded, TempFolder, io};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -81,9 +82,9 @@ fn plan(loaded: &Loaded) -> Result<bool, CheckError> {
 /// Runs a program in a folder with what it says on the terminal, and gives why it is no pass.
 fn run(folder: &Path, program: &str, words: &[&str]) -> Result<(), String> {
     println!("== {program} {}", words.join(" "));
-    let ended = start(folder, program, words)
-        .status()
-        .map_err(|why| not_started(program, &why))?;
+    let ended = booking::watched(&mut start(folder, program, words))
+        .map_err(|why| failed(program, words, &why))?
+        .status;
     if ended.success() {
         return Ok(());
     }
@@ -109,12 +110,19 @@ fn not_started(program: &str, why: &std::io::Error) -> String {
     )
 }
 
+/// Why a program gave no answer: a limit stopped it, or it did not start.
+fn failed(program: &str, words: &[&str], why: &std::io::Error) -> String {
+    match booking::stopped_by_limit(why) {
+        Some(told) => format!("`{program} {}` stopped: {told}", words.join(" ")),
+        None => not_started(program, why),
+    }
+}
+
 /// What a program writes to its output.
 fn said(folder: &Path, program: &str, words: &[&str]) -> Result<String, String> {
-    let output = start(folder, program, words)
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|why| not_started(program, &why))?;
+    let mut command = start(folder, program, words);
+    command.stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let output = booking::watched(&mut command).map_err(|why| failed(program, words, &why))?;
     if !output.status.success() {
         return Err(format!(
             "`{program} {}` failed ({})",

@@ -10,7 +10,7 @@ mod within;
 pub(crate) use idle::idle;
 pub(crate) use processes::started_with;
 pub(crate) use signals::{Beside, Bound, Hashing, Hold, Shared, Tool as Program, is_stopping};
-pub(crate) use within::{fed, hurried, output, stopped_by_limit};
+pub(crate) use within::{fed, hurried, output, stopped_by_limit, watched};
 #[cfg(all(test, target_os = "linux"))]
 mod leftover_tests;
 #[cfg(all(test, target_os = "linux"))]
