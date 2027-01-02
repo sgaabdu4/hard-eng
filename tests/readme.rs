@@ -492,6 +492,17 @@ fn drawings() -> Vec<String> {
     drawings
 }
 
+/// A drawing whose first line runs it left to right or right to left.
+fn is_wide(drawing: &str) -> bool {
+    let head = drawing
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("%%"));
+    let mut words = head.unwrap_or_default().split_whitespace();
+    ["flowchart", "graph"].contains(&words.next().unwrap_or_default())
+        && ["LR", "RL"].contains(&words.next().unwrap_or_default())
+}
+
 /// Bold words of a drawing that name no command.
 const NOT_COMMANDS: [&str; 4] = ["build", "github", "hard eng", "hard-eng"];
 
@@ -539,7 +550,7 @@ fn each_drawing_names_real_commands_and_keeps_room_for_the_buttons() -> Tested {
             }
         }
         // GitHub's zoom buttons cover the right end of a wide drawing.
-        if drawing.contains("flowchart LR")
+        if is_wide(&drawing)
             && !(drawing.contains("~~~ room[") && drawing.contains("class room room"))
         {
             faults.push(format!(
