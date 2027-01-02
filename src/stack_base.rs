@@ -54,3 +54,26 @@ pub(crate) fn has_landed(root: &Path, below: &str, landed: &str) -> Result<bool,
         .zip(&since)
         .any(|(tree, (_, held))| tree.as_ref() == Some(held)))
 }
+
+/// The steps for `branch` once the branch below at `below` has landed in `origin/<base>` at `landed`: the rebase that
+/// leaves out the commits of the branch below which the base branch does not hold, then the command that drops `setting`.
+pub(crate) fn landed_steps(
+    root: &Path,
+    commit: &str,
+    below: &str,
+    base: &str,
+    landed: &str,
+    setting: Option<&str>,
+) -> Result<Option<String>, String> {
+    let word = |text: &str| git::shell_word(Path::new(text));
+    let mut steps = Vec::new();
+    if stands_on(root, commit, below, &[landed])? {
+        let shared = git::merge_base(root, commit, below)
+            .map_err(|_| "no commit is shared with the branch below")?;
+        let onto = word(&format!("origin/{base}"));
+        steps.push(format!("`git rebase --onto {onto} {shared}`"));
+    }
+    let unset = setting.map(|setting| format!("`git config --unset {}`", word(setting)));
+    steps.extend(unset);
+    Ok((!steps.is_empty()).then(|| format!("run {}", steps.join(", then "))))
+}

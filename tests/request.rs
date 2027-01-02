@@ -1786,6 +1786,42 @@ fn a_request_in_a_stack_waits_for_the_newest_base_and_the_setting() -> Tested {
     judged(&root, &[("gh pr create -B release2 -F good.md", None)])
 }
 
+/// A branch below that landed by a squash and stays on origin gets the step of the push, not a rebase onto it.
+#[test]
+fn a_request_into_a_landed_branch_below_names_the_way_into_the_default_branch() -> Tested {
+    let root = with_bodies("request-guard-stack-landed")?;
+    let run = |args: &[&str]| git(&root, args);
+    let write = |file: &str, text: &str| -> Tested {
+        support::write(&root, file, text)?;
+        run(&["add", file])?;
+        run(&["commit", "-q", "-m", text])?;
+        Ok(())
+    };
+    run(&["checkout", "-q", "-B", "lower", "main"])?;
+    write("lower.txt", "1\n")?;
+    run(&["checkout", "-q", "-B", "task"])?;
+    write("upper.txt", "1\n")?;
+    run(&["checkout", "-q", "lower"])?;
+    write("lower.txt", "2\n")?;
+    run(&["update-ref", "refs/remotes/origin/lower", "HEAD"])?;
+    run(&["checkout", "-q", "--detach", "main"])?;
+    run(&["merge", "-q", "--squash", "lower"])?;
+    run(&["commit", "-q", "-m", "the squash of lower"])?;
+    run(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    run(&["checkout", "-q", "task"])?;
+    let create = "gh pr create -B lower -F good.md";
+    let old = "the base branch holds every change of origin/lower";
+    let rebase = "run `git rebase --onto origin/main ";
+    let unset = "`git config --unset branch.task.gh-merge-base`, then open the request into `main`";
+    judged(&root, &[(create, Some(old)), (create, Some(rebase))])?;
+    run(&["config", "branch.task.gh-merge-base", "lower"])?;
+    let typed = "gh pr create -F good.md";
+    judged(&root, &[(create, Some(rebase)), (typed, Some(unset))])?;
+    run(&["rebase", "-q", "--onto", "origin/main", "task~1"])?;
+    let only = "Next step: run `git config --unset branch.task.gh-merge-base`, then open the request into `main`.";
+    judged(&root, &[(create, Some(only)), (typed, Some(only))])
+}
+
 /// A branch that is behind its base and lacks the setting hears both in one refusal, not one on each run.
 #[test]
 fn a_request_in_a_stack_names_every_stack_fault_at_once() -> Tested {

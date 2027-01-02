@@ -2,7 +2,7 @@
 
 use super::shell::Word;
 use crate::git;
-use crate::stack_base::{holds, stands_on};
+use crate::stack_base::{has_landed, holds, landed_steps, stands_on};
 use std::path::Path;
 
 /// Why a request into a branch that is neither the default branch nor the branch for work, as one in a stack, waits:
@@ -24,7 +24,7 @@ pub(super) fn off_its_stack(root: &Path, base: &str, head: Option<&Word>) -> Opt
     let of = |name: &str| git::resolve(root, name).ok();
     let tip = of(&format!("refs/remotes/origin/{base}"))?;
     let commit = of(&format!("refs/heads/{branch}"))?;
-    let landed = of(&format!("refs/remotes/origin/{default}"))?;
+    let landed_tip = of(&format!("refs/remotes/origin/{default}"))?;
     let work = of(&format!(
         "refs/remotes/origin/{}",
         named.as_deref().unwrap_or(WORK)
@@ -34,7 +34,7 @@ pub(super) fn off_its_stack(root: &Path, base: &str, head: Option<&Word>) -> Opt
     // Only a branch built on work of the base that the default branch lacks stands on it in a stack, unless the setting
     // says so. A promotion, or a fix for a release branch cut from the default branch or the branch for work, shares only
     // landed commits with its base.
-    let landed: Vec<&str> = [Some(landed.as_str()), work.as_deref()]
+    let landed: Vec<&str> = [Some(landed_tip.as_str()), work.as_deref()]
         .into_iter()
         .flatten()
         .collect();
@@ -44,6 +44,20 @@ pub(super) fn off_its_stack(root: &Path, base: &str, head: Option<&Word>) -> Opt
     let quoted = |text: &str| git::shell_word(Path::new(text));
     let is_behind = !holds(root, &commit, &tip).ok()?;
     let name = format!("git config {} {}", quoted(&setting), quoted(base));
+    // The branch below can have landed by a squash: the step is then that of the push, not a rebase onto it. Asked only
+    // where the request would be refused.
+    let (target, at) = match (named.as_deref(), work.as_deref()) {
+        (Some(named), Some(work)) => (named, work),
+        _ => (default.as_str(), landed_tip.as_str()),
+    };
+    if is_behind && has_landed(root, &tip, at).unwrap_or(false) {
+        let setting = is_named.then_some(setting.as_str());
+        let steps = landed_steps(root, &commit, &tip, target, at, setting).ok()?;
+        let first = steps.map_or(String::new(), |steps| format!("{steps}, then "));
+        return Some(format!(
+            "This request goes into `{base}`, and the base branch holds every change of origin/{base}, as after {base} landed. Next step: {first}open the request into `{target}`."
+        ));
+    }
     // Both faults go into one refusal, so the command is not refused again after the first step.
     if is_behind {
         let unnamed = (!is_named).then(|| {
