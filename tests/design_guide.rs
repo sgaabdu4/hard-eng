@@ -25,7 +25,7 @@ fn the_direction_guide_of_unslop_is_read_before_a_first_page() -> Result<(), Box
         "Template check",
         "Damir Sokolovsky",
         "under its opening YAML block",
-        "A new colour or font goes into that block first.",
+        "A new colour goes under `colors` and a new font under `fontFamily` in that block first.",
         "never outweighs the main action",
     ] {
         assert!(guide.contains(words), "{words}: {guide}");

@@ -228,8 +228,8 @@ UNSLOP_ABOUT = (
 )
 UNSLOP_OWN = (
     "- Write the five lines in DESIGN.md right under its opening YAML block, "
-    "so each later page follows them without this guide. A new colour or font goes "
-    "into that block first.\n"
+    "so each later page follows them without this guide. A new colour goes under `colors` "
+    "and a new font under `fontFamily` in that block first.\n"
     "- A moment never pushes what the person came for below the first screen, "
     "and never outweighs the main action."
 )
