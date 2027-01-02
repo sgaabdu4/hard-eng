@@ -374,20 +374,6 @@ fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
     let Ok(entries) = std::fs::read_dir(top.join(".github/workflows")) else {
         return set;
     };
-    let keys = |value: Option<&yaml_serde::Value>| -> Vec<String> {
-        let map = value
-            .and_then(yaml_serde::Value::as_mapping)
-            .into_iter()
-            .flatten();
-        let is_set = |value: &yaml_serde::Value| match value {
-            yaml_serde::Value::String(text) => !text.is_empty(),
-            yaml_serde::Value::Number(_) | yaml_serde::Value::Bool(_) => true,
-            _ => false,
-        };
-        map.filter(|(_, value)| is_set(value))
-            .filter_map(|(key, _)| key.as_str().map(str::to_owned))
-            .collect()
-    };
     // GitHub runs only the .yml and .yaml files of the folder itself.
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -413,17 +399,33 @@ fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
                     .and_then(yaml_serde::Value::as_str)
                     .is_some_and(|run| run.contains("playwright test"))
             };
-            // The workflow's and the job's values reach every step; a step's own values reach only that step.
-            let playwright: Vec<&yaml_serde::Value> =
-                steps.iter().copied().filter(|step| runs(step)).collect();
-            if !playwright.is_empty() {
-                set.extend(keys(workflow.get("env")));
-                set.extend(keys(job.get("env")));
-                set.extend(playwright.iter().flat_map(|step| keys(step.get("env"))));
+            for step in steps.iter().filter(|step| runs(step)) {
+                set.extend(set_for_step([&workflow, job, step]));
             }
         }
     }
     set
+}
+
+/// The names that hold a value in the environment of a step: a later level replaces the value of an earlier one, and an
+/// empty or missing value leaves the name unset.
+fn set_for_step(levels: [&yaml_serde::Value; 3]) -> BTreeSet<String> {
+    let mut environment = BTreeMap::new();
+    for level in levels {
+        let map = level.get("env").and_then(yaml_serde::Value::as_mapping);
+        for (key, value) in map.into_iter().flatten() {
+            let is_set = match value {
+                yaml_serde::Value::String(text) => !text.is_empty(),
+                yaml_serde::Value::Number(_) | yaml_serde::Value::Bool(_) => true,
+                _ => false,
+            };
+            if let Some(key) = key.as_str() {
+                environment.insert(key, is_set);
+            }
+        }
+    }
+    let set = environment.into_iter().filter(|(_, is_set)| *is_set);
+    set.map(|(name, _)| name.to_owned()).collect()
 }
 
 /// Calls that run around tests or inside one and are no test themselves: a step that returns early ends only that step.
