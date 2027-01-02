@@ -97,15 +97,12 @@ impl Beside {
             let host = host.and_then(|url| url.host_str().map(str::to_lowercase));
             Some((name.clone(), host.unwrap_or_else(|| text.to_owned())))
         });
-        Beside(texts.filter(|(_, text)| !text.is_empty()).collect())
+        Beside(texts.collect())
     }
 
-    /// Also when one of the two is not known yet: only what is surely the same is stopped.
+    /// Only what is surely the same is stopped: a setting that one side alone names, or that is not filled, leaves it open.
     fn is_apart(&self, other: &Beside) -> bool {
-        self.0.iter().any(|(name, text)| {
-            let there = other.0.get(name);
-            there.is_some_and(|there| there != text || !is_filled(text))
-        })
+        self.0 != other.0 || !self.0.values().all(|text| is_filled(text))
     }
 }
 
