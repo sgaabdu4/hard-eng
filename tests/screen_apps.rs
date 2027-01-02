@@ -664,6 +664,68 @@ fn a_changed_layout_of_pages_that_cannot_be_named_needs_a_page_inside_it() -> Te
     Ok(())
 }
 
+/// Each router shows the page inside a layout by a word of its own.
+#[test]
+fn a_changed_layout_of_each_router_that_is_not_read_needs_a_page_inside_it() -> Tested {
+    for (package, file, outlet) in [
+        (
+            "@angular/core",
+            "web/src/app.component.html",
+            "<router-outlet></router-outlet>",
+        ),
+        ("nuxt", "web/app.vue", "<NuxtPage />"),
+        (
+            "nuxt",
+            "web/app.vue",
+            "<NuxtLayout><p>home</p></NuxtLayout>",
+        ),
+        ("nuxt", "web/layouts/default.vue", "<slot />"),
+        ("expo-router", "web/app/_layout.tsx", "<Slot />"),
+        ("expo-router", "web/app/_layout.tsx", "<Stack />"),
+        (
+            "@builder.io/qwik-city",
+            "web/src/layout.tsx",
+            "<RouterOutlet />",
+        ),
+        ("ember-source", "web/app/application.hbs", "{{outlet}}"),
+        ("vitepress", "web/Layout.vue", "<Content />"),
+        ("vuepress", "web/Layout.vue", "<Content />"),
+        (
+            "preact-router",
+            "web/src/shell.tsx",
+            "<Router><p /></Router>",
+        ),
+        (
+            "svelte-spa-router",
+            "web/src/Shell.svelte",
+            "<Router {routes} />",
+        ),
+        (
+            "svelte-routing",
+            "web/src/Shell.svelte",
+            "<Router url=\"/\" />",
+        ),
+    ] {
+        let manifest =
+            format!("{{\"name\":\"web\",\"dependencies\":{{\"{package}\":\"1.0.0\"}}}}\n");
+        let project = Project::new(
+            "sa-outlet",
+            &[
+                ("package.json", "{\"name\":\"t\",\"private\":true}\n"),
+                ("web/package.json", &manifest),
+                ("web/server.ts", SERVER),
+                ("web/index.html", &page("", "home")),
+            ],
+        )?;
+        let base = project.head()?;
+        project.commit(&[(file, &format!("<div>\n{outlet}\n</div>\n"))])?;
+        let words = form(&base, &["--app", "web", "--width", "390", "--route", "/"]);
+        let wraps = format!("{file} wraps other pages");
+        project.run(&words)?.says(1, &[], &[&wraps]);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_page_changed_to_stay_white_over_a_second_is_new() -> Tested {
     let project = Project::new(
