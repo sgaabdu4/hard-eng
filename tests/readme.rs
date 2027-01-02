@@ -86,11 +86,15 @@ struct Table {
 }
 
 fn tables() -> Vec<Table> {
+    tables_of(README)
+}
+
+fn tables_of(markdown: &str) -> Vec<Table> {
     let mut tables: Vec<Table> = Vec::new();
     let mut part = String::new();
     let mut heading: Option<String> = None;
     let mut row: Option<Vec<String>> = None;
-    for event in Parser::new_ext(README, Options::ENABLE_TABLES) {
+    for event in Parser::new_ext(markdown, Options::ENABLE_TABLES) {
         match event {
             Event::Start(Tag::Heading {
                 level: HeadingLevel::H2,
@@ -138,13 +142,19 @@ fn tables() -> Vec<Table> {
     tables
 }
 
-/// The rows of the tables of one part whose head starts with the word.
+/// The rows of the tables of one part whose head starts with the word; a part with no such table fails, so that no
+/// table is left unread.
 fn rows_of(part: &str, first: &str) -> Vec<Vec<String>> {
-    tables()
+    let rows: Vec<Vec<String>> = tables()
         .into_iter()
         .filter(|table| table.part == part && table.head.first().is_some_and(|head| head == first))
         .flat_map(|table| table.rows)
-        .collect()
+        .collect();
+    assert!(
+        !rows.is_empty(),
+        "## {part} has no table whose head starts with {first}"
+    );
+    rows
 }
 
 fn job_rows() -> Vec<Vec<String>> {
@@ -407,10 +417,11 @@ fn holds(told: usize, count: usize, what: &str, faults: &mut Vec<String>) {
 fn the_size_told_is_that_of_the_code() -> Tested {
     // As the last column of the criteria table measured them.
     let column = include_str!("../release/column.txt");
-    let lines: usize = column
-        .lines()
-        .find(|line| line.starts_with("| program_lines |"))
-        .and_then(|line| line.trim_end_matches('|').rsplit('|').next())
+    let lines: usize = tables_of(column)
+        .into_iter()
+        .flat_map(|table| table.rows)
+        .find(|cells| cells.first().is_some_and(|first| first == "program_lines"))
+        .and_then(|cells| cells.last().cloned())
         .ok_or("release/column.txt has no program_lines")?
         .trim()
         .parse()?;
@@ -619,13 +630,18 @@ fn drawings() -> Vec<String> {
 
 /// A drawing whose first line runs it left to right or right to left.
 fn is_wide(drawing: &str) -> bool {
-    let head = drawing
+    let mut lines = drawing
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty() && !line.starts_with("%%"));
-    let mut words = head.unwrap_or_default().split_whitespace();
+        .filter(|line| !line.is_empty() && !line.starts_with("%%"))
+        .peekable();
+    // Front matter, from --- to ---, stands before the head.
+    if lines.next_if_eq(&"---").is_some() {
+        lines.by_ref().find(|line| *line == "---");
+    }
+    let mut words = lines.next().unwrap_or_default().split_whitespace();
     ["flowchart", "graph"].contains(&words.next().unwrap_or_default())
-        && ["LR", "RL"].contains(&words.next().unwrap_or_default().trim_end_matches(';'))
+        && ["LR", "RL", ">", "<"].contains(&words.next().unwrap_or_default().trim_end_matches(';'))
 }
 
 /// Bold words of a drawing that name no command.
@@ -639,25 +655,38 @@ fn lines_of(drawing: &str) -> impl Iterator<Item = &str> {
         .filter(|line| !line.starts_with("%%"))
 }
 
-/// The ids that a drawing draws: a whole word right before `[`, `(` or `{`, or after `subgraph`, outside quoted labels
-/// and comments. A node that stands only in an edge is not counted: give each node that a class line names its shape.
+/// The ids that a drawing draws: a whole word right before `[`, `(` or `{`, or after `subgraph`, outside labels and
+/// comments. A node that stands only in an edge is not counted: give each node that a class line names its shape.
 fn drawn(drawing: &str) -> Vec<String> {
     let mut ids = Vec::new();
     let text: Vec<&str> = lines_of(drawing).collect();
-    for piece in text.join("\n").split('"').step_by(2) {
-        let mut word = String::new();
-        let mut last = String::new();
-        for sign in piece.chars().chain([' ']) {
-            if sign.is_ascii_alphanumeric() || sign == '_' {
-                word.push(sign);
-                continue;
+    let mut word = String::new();
+    let mut last = String::new();
+    // How deep in a shape, and whether in quotes or in the text of an edge, where words are labels.
+    let mut depth = 0_usize;
+    let mut quoted = false;
+    let mut edge = false;
+    for sign in text.join("\n").chars().chain([' ']) {
+        if quoted {
+            quoted = sign != '"';
+            continue;
+        }
+        if (sign.is_ascii_alphanumeric() || sign == '_') && depth == 0 && !edge {
+            word.push(sign);
+            continue;
+        }
+        if !word.is_empty() {
+            if ['[', '(', '{'].contains(&sign) || last == "subgraph" {
+                ids.push(word.clone());
             }
-            if !word.is_empty() {
-                if ['[', '(', '{'].contains(&sign) || last == "subgraph" {
-                    ids.push(word.clone());
-                }
-                last = std::mem::take(&mut word);
-            }
+            last = std::mem::take(&mut word);
+        }
+        match sign {
+            '"' => quoted = true,
+            '|' if depth == 0 => edge = !edge,
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
         }
     }
     ids
@@ -667,12 +696,26 @@ fn drawn(drawing: &str) -> Vec<String> {
 /// id that is drawn nowhere, or a wide drawing with no room for GitHub's zoom buttons.
 fn drawing_faults(drawing: &str, commands: &[String]) -> Vec<String> {
     let mut faults = Vec::new();
-    for bold in drawing
-        .split("<b>")
-        .skip(1)
-        .filter_map(|after| after.split_once("</b>"))
-    {
-        for word in bold.0.split(", ").map(str::to_lowercase) {
+    if drawing.contains("\"`") {
+        faults.push(
+            "a drawing has a Markdown label, which this test does not read: write bold as <b>"
+                .to_owned(),
+        );
+    }
+    let lower = drawing.to_lowercase();
+    let mut bolds: Vec<String> = Vec::new();
+    for tag in ["b", "strong"] {
+        let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+        bolds.extend(
+            lower
+                .split(open.as_str())
+                .skip(1)
+                .filter_map(|after| after.split_once(close.as_str()))
+                .map(|(bold, _)| bold.to_owned()),
+        );
+    }
+    for bold in bolds {
+        for word in bold.split(", ").map(str::to_owned) {
             if !NOT_COMMANDS.contains(&word.as_str()) && !commands.contains(&word) {
                 faults.push(format!("a drawing names {word}, which is no command"));
             }
@@ -699,7 +742,7 @@ fn drawing_faults(drawing: &str, commands: &[String]) -> Vec<String> {
     for class in short.filter(|class| !defined.contains(class)) {
         faults.push(format!("the class {class} is not defined"));
     }
-    let drawn = drawn(drawing);
+    let shown = drawn(drawing);
     for line in lines_of(drawing).filter_map(|line| line.strip_prefix("class ")) {
         let Some((ids, class)) = line.split_once(' ') else {
             faults.push(format!("the class line {line} names no class"));
@@ -710,14 +753,19 @@ fn drawing_faults(drawing: &str, commands: &[String]) -> Vec<String> {
         }
         for id in ids
             .split(',')
-            .filter(|id| !drawn.iter().any(|one| one == id))
+            .filter(|id| !shown.iter().any(|one| one == id))
         {
             faults.push(format!("the class line names {id}, which is drawn nowhere"));
         }
     }
-    if is_wide(drawing)
-        && !(drawn.iter().any(|one| one == "room") && drawing.contains("class room room"))
-    {
+    let room = lines_of(drawing).any(|line| {
+        let by_line = line
+            .strip_prefix("class ")
+            .and_then(|rest| rest.split_once(' '))
+            .is_some_and(|(ids, class)| class == "room" && ids.split(',').any(|id| id == "room"));
+        by_line || (line.ends_with(":::room") && drawn(line).last().is_some_and(|id| id == "room"))
+    });
+    if is_wide(drawing) && !(shown.iter().any(|one| one == "room") && room) {
         faults.push(format!(
             "a wide drawing keeps no room for the buttons: {drawing}"
         ));
@@ -770,8 +818,31 @@ fn a_class_line_of_an_id_that_only_ends_another_id_is_a_fault() {
     assert_eq!(drawing_faults(&two, &commands), Vec::<String>::new());
     let semi = drawing.replace("flowchart LR", "graph LR;");
     assert_eq!(drawing_faults(&semi, &commands), Vec::<String>::new());
+    let short_room = drawing
+        .replace("room[\"buttons\"]", "room[\"buttons\"]:::room")
+        .replace("  class room room\n", "");
+    assert_eq!(drawing_faults(&short_room, &commands), Vec::<String>::new());
+    for (planted, fault) in [
+        ("  B[\"<strong>mrege</strong>\"]\n", "names mrege,"),
+        ("  B[\"<B>mrege</B>\"]\n", "names mrege,"),
+        ("  B[\"`**mrege**`\"]\n", "Markdown label"),
+        ("  B[Run check(s)]\n  class check m\n", "names check,"),
+        ("  B[b] -->|see(x)| A\n  class see m\n", "names see,"),
+    ] {
+        let faults = drawing_faults(&format!("{drawing}{planted}"), &commands);
+        assert!(
+            faults.iter().any(|one| one.contains(fault)),
+            "{planted}: {faults:?}"
+        );
+    }
     let bare = drawing.replace(" ~~~ room[\"buttons\"]", "");
-    for header in ["flowchart LR", "graph LR;", "flowchart RL;"] {
+    for header in [
+        "flowchart LR",
+        "graph LR;",
+        "flowchart RL;",
+        "graph >",
+        "---\ntitle: x\n---\nflowchart LR",
+    ] {
         assert!(
             drawing_faults(&bare.replace("flowchart LR", header), &commands)
                 .iter()
