@@ -49,6 +49,13 @@ struct Parameters {
 pub struct BaseRef {
     #[serde(rename = "ref")]
     pub git_ref: String,
+    /// The host gives it for the base of a pull request.
+    pub repo: Option<BaseRepo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BaseRepo {
+    pub default_branch: Option<String>,
 }
 
 #[derive(Deserialize)]

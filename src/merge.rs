@@ -194,7 +194,9 @@ impl Landing<'_> {
         let author = &found.user.as_ref()?.login;
         let proved = self.host.only_the_author_could_review(repo, branch, author);
         // Without `--base`, `branch-rules` reads the default branch and develop.
-        let base = if branch == "main" || branch == "develop" {
+        let default = found.base.repo.as_ref();
+        let default = default.and_then(|repo| repo.default_branch.as_ref());
+        let base = if default == Some(branch) || branch == "develop" {
             String::new()
         } else {
             format!(" --base {}", shell_word(Path::new(branch)))

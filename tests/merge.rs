@@ -948,6 +948,17 @@ fn a_review_that_only_the_author_could_give_stops_with_the_step_for_a_person() -
         );
         assert!(!answer.err.contains("not proved"), "{}", answer.err);
     }
+    // The default branch needs no `--base`, whatever its name is.
+    for (default, is_named) in [(BRANCH, false), ("main", true)] {
+        let mut world = asked(json!("blocked"), 405, 1, alone.clone())?;
+        let repo = json!({"full_name": REPO, "default_branch": default});
+        let base = json!({"ref": BRANCH, "sha": world.base, "repo": repo});
+        world.extra = json!({"mergeable_state": "blocked", "base": base});
+        let answer = ask(&case, world)?;
+        answer.stopped("review-only-owner: ", 0);
+        let named = answer.err.contains(&format!("--base {BRANCH}`"));
+        assert_eq!(named, is_named, "{default}: {}", answer.err);
+    }
     for (count, writers) in [
         (0, alone.clone()),
         (1, json!([{"login": "author"}, {"login": "second"}])),
