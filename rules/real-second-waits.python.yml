@@ -67,7 +67,7 @@ rule:
         - kind: while_statement
         - kind: for_statement
         # A helper inside a test that the test hands off, such as a thread's target, and a method of a fake server do not
-        # hold up the test. A test class has a Test name or a TestCase base.
+        # hold up the test. A test class has a Test name or a TestCase base; a method with a test name always counts.
         - all:
             - kind: function_definition
             - inside: {kind: function_definition, stopBy: end}
@@ -93,9 +93,11 @@ rule:
                                 kind: call
                                 has: {field: function, pattern: $HELPER}
         - kind: function_definition
+          not:
+            has: {field: name, regex: '^test'}
           inside:
             kind: class_definition
-            stopBy: end
+            stopBy: {kind: function_definition}
             not:
               any:
                 - has: {field: name, regex: '^Test'}
@@ -121,6 +123,12 @@ bad:
     lines: [3]
   - source: |-
       class WaitCase(unittest.TestCase):
+          def test_slow(self):
+              time.sleep(2)
+    path: tests/test_sample.py
+    lines: [3]
+  - source: |-
+      class LoginTests(ApiBase):
           def test_slow(self):
               time.sleep(2)
     path: tests/test_sample.py

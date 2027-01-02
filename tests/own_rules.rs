@@ -2398,6 +2398,24 @@ fn a_python_wait_of_a_helper_thread_or_a_fake_server_is_no_finding_and_a_test_me
         "        time.sleep(3)",
         "",
         "    serve(answer)",
+        "",
+        "",
+        "class ApiBase(unittest.TestCase):",
+        "    pass",
+        "",
+        "",
+        "class LoginTests(ApiBase):",
+        "    def test_slow(self):",
+        "        time.sleep(2)",
+        "",
+        "    def test_direct(self):",
+        "        def later():",
+        "            time.sleep(3)",
+        "",
+        "        later()",
+        "",
+        "    def slow(self):",
+        "        time.sleep(4)",
     ];
     put(&repo, "tests/test_helpers.py", tests.join("\n") + "\n")?;
     let wanted = [
@@ -2405,6 +2423,8 @@ fn a_python_wait_of_a_helper_thread_or_a_fake_server_is_no_finding_and_a_test_me
         at("tests/test_helpers.py", 22, "real-second-waits"),
         at("tests/test_helpers.py", 27, "real-second-waits"),
         at("tests/test_helpers.py", 32, "real-second-waits"),
+        at("tests/test_helpers.py", 50, "real-second-waits"),
+        at("tests/test_helpers.py", 54, "real-second-waits"),
     ];
     assert_own(&repo, &wanted, false)
 }
