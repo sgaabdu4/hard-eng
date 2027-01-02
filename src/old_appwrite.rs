@@ -4,7 +4,7 @@
 use crate::git::{self, Change};
 use crate::recordings::{Finding, Found};
 use crate::schema_step;
-use crate::work::{CheckError, TempFolder, base_name, has_modules_folder, is_yaml};
+use crate::work::{base_name, has_modules_folder, is_yaml};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -28,9 +28,15 @@ fn is_read(path: &str) -> bool {
     !has_modules_folder(path) && (FILES.contains(&name) || is_yaml(path) || name.ends_with(".sh"))
 }
 
+/// The changed files that are still there and that the rule reads.
+fn changed(changes: &[Change]) -> impl Iterator<Item = &str> {
+    let left = changes.iter().filter(|change| !change.deleted);
+    left.map(|change| change.path.as_str())
+        .filter(|path| is_read(path))
+}
+
 pub(crate) fn reads(changes: &[Change]) -> bool {
-    let mut left = changes.iter().filter(|change| !change.deleted);
-    left.any(|change| is_read(&change.path))
+    changed(changes).next().is_some()
 }
 
 /// The number of a version that is written with a sign.
@@ -101,21 +107,9 @@ fn versions<'t>(path: &str, text: &'t str) -> Vec<(u32, &'t str)> {
 pub(crate) type Held = Option<BTreeSet<String>>;
 
 /// If this change can need the versions of the base.
-fn asks(changed: &[String], listed: &BTreeSet<String>) -> bool {
-    changed.iter().any(|path| is_read(path)) && has_config(listed)
-}
-
-fn held(files: git::Read) -> BTreeSet<String> {
-    let mut all = BTreeSet::new();
-    for (path, bytes) in files {
-        let text = String::from_utf8(bytes).unwrap_or_default();
-        all.extend(
-            versions(&path, &text)
-                .into_iter()
-                .map(|(_, version)| bare(version).to_owned()),
-        );
-    }
-    all
+fn asks(root: &Path, changes: &[Change], listed: &BTreeSet<String>) -> bool {
+    let names_it = |path| git::project_text(root, path).is_some_and(|text| text.contains(PACKAGE));
+    has_config(listed) && changed(changes).any(names_it)
 }
 
 /// Writes the manifests of the base, and reads its versions with the same starts of Git.
@@ -123,26 +117,19 @@ pub(crate) fn write_base_manifests(
     root: &Path,
     base: &str,
     into: &Path,
-    changed: &[String],
-    listed: &BTreeSet<String>,
-) -> Result<(Vec<String>, Held), git::GitError> {
-    let is_asked = asks(changed, listed);
-    let (paths, files) =
-        git::write_base_manifests_reading(root, base, into, |path| is_asked && is_read(path))?;
-    Ok((paths, files.map(held)))
-}
-
-/// For a project that the other jobs refuse, whose manifests nobody wrote.
-pub(crate) fn at_base(
-    root: &Path,
-    base: &str,
     changes: &[Change],
     listed: &BTreeSet<String>,
-) -> Result<Held, CheckError> {
-    let into = TempFolder::create("hard-eng-base-cli")?;
-    let changed: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
-    let read = write_base_manifests(root, base, into.path(), &changed, listed);
-    Ok(read.ok().and_then(|(_, held)| held))
+) -> Result<(Vec<String>, Held), git::GitError> {
+    let is_asked = asks(root, changes, listed);
+    let mut held = BTreeSet::new();
+    let take = |path: &str, bytes: &[u8]| {
+        let text = std::str::from_utf8(bytes).unwrap_or_default();
+        let found = versions(path, text).into_iter();
+        held.extend(found.map(|(_, version)| bare(version).to_owned()));
+    };
+    let wanted = |path: &str| is_asked && is_read(path);
+    let (paths, is_whole) = git::write_base_manifests_reading(root, base, into, (wanted, take))?;
+    Ok((paths, is_whole.then_some(held)))
 }
 
 /// Without a config file the tool pushes nothing. One that names no database loses them all.
@@ -159,11 +146,7 @@ pub(crate) fn judge(
     listed: &BTreeSet<String>,
 ) -> Found {
     let mut found = Found::default();
-    let left = changes.iter().filter(|change| !change.deleted);
-    for path in left
-        .map(|change| change.path.as_str())
-        .filter(|path| is_read(path))
-    {
+    for path in changed(changes) {
         let text = git::project_text(root, path).unwrap_or_default();
         for (line, version) in versions(path, &text) {
             found.findings.push(Finding {

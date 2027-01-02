@@ -505,7 +505,7 @@ fn read(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     } = pick_packages(
         &root,
         &base,
-        &paths,
+        (&paths, &changes),
         forced,
         (&head_packages, &listed, &separate),
     )?;
@@ -1088,13 +1088,13 @@ struct Picked {
 fn pick_packages(
     root: &Path,
     base: &str,
-    paths: &[String],
+    (paths, changes): (&[String], &[Change]),
     forced: Vec<Cause>,
     (packages, listed, separate): (&BTreeSet<String>, &BTreeSet<String>, &BTreeSet<String>),
 ) -> Result<Picked, CheckError> {
     let folder = TempFolder::create("hard-eng-base")?;
     let (files, base_cli) =
-        old_appwrite::write_base_manifests(root, base, folder.path(), paths, listed)?;
+        old_appwrite::write_base_manifests(root, base, folder.path(), changes, listed)?;
     let at_base = graph::packages_of(folder.path(), separate);
     let (by_path, texts) = graph::by_path(root, &[packages, &at_base], listed);
     let paths = documents::as_read(root, paths, [packages, &at_base], listed);

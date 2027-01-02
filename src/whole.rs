@@ -197,12 +197,8 @@ fn rules_alone(
         changes: project.changes,
         listed: project.listed,
         base_files: project.base_files,
-        base_cli: &crate::old_appwrite::at_base(
-            project.root,
-            base,
-            project.changes,
-            project.listed,
-        )?,
+        // Whole compares with the empty tree, which holds no version.
+        base_cli: &Some(BTreeSet::new()),
         added: &added,
         reformatted,
         texts,
