@@ -815,21 +815,13 @@ pub fn judge(screens: &Screens) -> Judged {
             }
         }
     }
-    // A library in the shared script weighs on each page, so the page that grew most stands for all.
-    let grown = judged.new.iter().filter_map(|one| {
+    // A library in the shared script adds the same weight to each page, so one page stands for all of one growth.
+    let mut told = BTreeSet::new();
+    judged.new.retain(|one| {
         let old = one.was.as_ref().and_then(Finding::weight);
-        Some(one.seen.finding.weight()? - old.unwrap_or_default())
+        let weight = one.seen.finding.weight();
+        weight.is_none_or(|weight| told.insert(weight - old.unwrap_or_default()))
     });
-    if let Some(most) = grown.max() {
-        let mut is_told = false;
-        judged.new.retain(|one| {
-            let old = one.was.as_ref().and_then(Finding::weight);
-            let weight = one.seen.finding.weight();
-            weight.is_none_or(|weight| {
-                weight - old.unwrap_or_default() == most && !std::mem::replace(&mut is_told, true)
-            })
-        });
-    }
     // A new control that comes late, or a heading that gets other words, is told as the cause of what it moved.
     let place = |seen: &Seen| (seen.route.clone(), seen.state.clone(), seen.width);
     let causes = judged.new.iter().filter(|one| one.seen.finding.is_push());

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A page that a change made doubled, bent, cut or slow is named with the place.",
-  "scope": "The page measures of `hard-eng screen`. A fault counts only when the base does not have it. At most 3 of 42 good public sites have one of them. Assumed: a cut name in the navigation is measured only at widths of 1024 px and more. Assumed: only GET requests to a path not read before count, media does not, and the chain counts only while the page shows a loading sign. Assumed: script weight is the decoded size of same-origin scripts; prefetched files and development servers do not count.",
+  "scope": "The page measures of `hard-eng screen`. A fault counts only when the base does not have it. At most 3 of 42 good public sites have one of them. Assumed: a cut name in the navigation is measured only at widths of 1024 px and more. Assumed: only GET requests to a path not read before count, media does not, and the chain counts only while the page shows a loading sign. Assumed: script weight is the decoded size of same-origin scripts; prefetched files and development servers do not count. Assumed: pages that grew by the same number of bytes share the script, so one of them is named.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     {
@@ -33,7 +33,7 @@
     },
     {
       "id": "weight",
-      "text": "Own scripts that grew by more than 250 kB are named one time.",
+      "text": "Own scripts that grew by more than 250 kB are named one time, and each other growth on its page.",
       "proof": {
         "kind": "test",
         "file": "tests/screen_layout.rs",

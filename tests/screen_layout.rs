@@ -520,6 +520,34 @@ fn a_page_that_loads_much_more_script_than_before_is_told_one_time() -> Fine {
 }
 
 #[test]
+fn each_script_that_grew_is_told_on_its_page() -> Fine {
+    let browser = browser()?;
+    let side = |one: usize, two: usize| {
+        serve(move |path| match path {
+            "/a" => Reply::ok(&page("<p>a</p><script src=/a.js></script>")),
+            "/b" => Reply::ok(&page("<p>b</p><script src=/b.js></script>")),
+            "/a.js" => Reply::ok(&"//".repeat(one / 2)),
+            "/b.js" => Reply::ok(&"//".repeat(two / 2)),
+            _ => Reply::none(),
+        })
+    };
+    let (base, head) = (side(1000, 1000)?, side(400_000, 300_000)?);
+    let mut words = vec!["--base", &base, "--head", &head, "--width", "390"];
+    words.extend(["--route", "/a", "--route", "/b"]);
+    words.extend(browser.iter().map(String::as_str));
+    let plan = Plan::read(&words).map_err(|bad| format!("{bad:?}"))?;
+    let lines = run(&plan, &tool()?, None)
+        .map_err(|why| format!("{why:?}"))?
+        .new_lines();
+    assert!(
+        matches!(&*lines, [a, b] if a.starts_with("/a at ") && a.contains("loads 400 kB")
+            && b.starts_with("/b at ") && b.contains("loads 300 kB")),
+        "{lines:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_key_frame_rule_that_animates_a_size_or_a_place_is_new() -> Fine {
     let moved = |frames: &str, body: &str| {
         format!(
