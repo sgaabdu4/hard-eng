@@ -237,6 +237,41 @@ fn prose(text: &str) -> impl Iterator<Item = (u32, &str)> {
     })
 }
 
+/// A status line without a date in front that names its month, such as `Jan 20, 2026: Accepted` or `20 January 2026`.
+fn after_date(line: &str) -> &str {
+    const MONTHS: &str = "january february march april may june july august september october november december \
+        jan feb mar apr jun jul aug sep sept oct nov dec";
+    let is_month = |word: &str| MONTHS.split_whitespace().any(|month| month == word);
+    let (mut has_month, mut has_day, mut has_year) = (false, false, false);
+    let mut rest = line;
+    loop {
+        let from = rest.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+        let word = from
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .next()
+            .unwrap_or_default();
+        let after = from.strip_prefix(word).unwrap_or_default();
+        let number = ["st", "nd", "rd", "th"]
+            .iter()
+            .find_map(|end| word.strip_suffix(end))
+            .unwrap_or(word);
+        if is_month(word) {
+            has_month = true;
+        } else if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) {
+            has_year |= number.len() == 4;
+            has_day |= number.len() < 3;
+        } else {
+            break;
+        }
+        rest = after;
+    }
+    if has_month && has_day && has_year {
+        rest
+    } else {
+        line
+    }
+}
+
 /// The files and folders that a decision holds for, with their line. Only one form counts: `Applies to: `src/pay/`, `src/bill.ts``. A decision that no longer counts holds for none.
 /// The second value says that nobody accepted the page yet: its status says proposed or draft, and no line of it starts with a word that accepts.
 /// The status is the `Status` section, or a `Status` line above the first section.
@@ -332,7 +367,7 @@ fn holds_for(text: &str) -> (Vec<(u32, &str)>, bool) {
         }
         if let Some(told) = told {
             // The status is the first word of its line, behind a list mark or a date. "Not yet accepted" accepts nothing.
-            let first = told
+            let first = after_date(&told)
                 .split(|c: char| !c.is_ascii_alphabetic())
                 .find(|word| !word.is_empty())
                 .unwrap_or_default();

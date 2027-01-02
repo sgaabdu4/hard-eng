@@ -1279,6 +1279,28 @@ fn the_first_heading_of_a_decision_is_its_title_at_any_level() -> Tested {
 }
 
 #[test]
+fn a_status_behind_a_date_with_a_month_name_is_read() -> Tested {
+    let page = |history: &str| {
+        format!(
+            "# Pay\n\n## Status\n\nProposed\n\n{history}\n\n## Applies to\n\nApplies to: `src/pay/`\n"
+        )
+    };
+    let short = page("Jan 20, 2026: Accepted");
+    let long = page("- 20 January 2026 - Accepted");
+    let ordinal = page("September 3rd, 2026: Accepted");
+    let may = page("May be accepted later");
+    let pages = [
+        ("0001-short", short.as_str()),
+        ("0002-long", long.as_str()),
+        ("0003-ordinal", ordinal.as_str()),
+        ("0004-may", may.as_str()),
+    ];
+    let named = decisions_named("review-decision-month", &pages)?;
+    assert_eq!(named, ["0001-short", "0002-long", "0003-ordinal"]);
+    Ok(())
+}
+
+#[test]
 fn a_plan_that_is_older_than_the_change_is_not_told_as_its_goal() -> Tested {
     let lab = Lab::new("review-old-goal")?;
     let plan = |row: &str| format!(r#"{{"outcome":"Small faults are gone.","criteria":[{row}]}}"#);
