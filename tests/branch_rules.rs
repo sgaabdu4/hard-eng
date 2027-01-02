@@ -654,7 +654,7 @@ fn a_review_that_only_the_author_could_give_is_a_fault_and_the_repair_keeps_the_
     at.ask(&[])?.passes();
 
     // A member of an organisation who writes alone does not bear the name of the owner.
-    at.set(|world| world.writers = vec!["alice"])?;
+    at.set(|world| world.writers = vec!["member"])?;
     let answer = at.ask(&[])?;
     answer.fails(&["review-nobody-can-give: develop: "]);
     assert!(

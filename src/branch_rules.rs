@@ -12,7 +12,7 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-const RIGHTS: &str = "read the rules of the branches (metadata: read, and administration: read for classic protection and for bypass lists)";
+const RIGHTS: &str = "read the rules of the branches and the collaborators who can write (metadata: read, and administration: read for classic protection and for bypass lists)";
 const ADMIN: &str = "the token needs the right Administration: read";
 const SOURCE: &str = "release source";
 /// The app id of GitHub Actions on github.com, which gives the checks of a workflow.
