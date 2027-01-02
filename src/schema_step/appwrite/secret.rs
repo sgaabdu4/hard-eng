@@ -43,16 +43,7 @@ fn is_text_secret(key: &str, column: &Object) -> bool {
     !NO_TEXT.contains(&kind) && is_secret(key)
 }
 
-/// Whether a table that an app can read holds a secret, new or old.
-pub(super) fn holds(model: &Model) -> bool {
-    let mut readable = model.tables.values().filter(|table| table.is_readable);
-    readable.any(|table| {
-        let mut columns = table.columns.iter();
-        columns.any(|(key, column)| is_text_secret(key, &column.value))
-    })
-}
-
-/// `past` holds what the base held of the changed files, so what only moved to another file is not new.
+/// `past` holds what the base held of the judged config files, so what only moved to another file is not new.
 pub(super) fn shown(past: &[Model], now: &Model, lines: &Lines<'_>, told: &mut Told) {
     for (id, table) in now.tables.iter().filter(|(_, table)| table.is_readable) {
         for (key, column) in &table.columns {

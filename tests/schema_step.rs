@@ -241,6 +241,76 @@ fn a_change_of_other_json_files_beside_a_new_config_file_reads_none_of_them() ->
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_json_file_that_is_no_config_file_makes_no_secret_old_and_is_not_read() -> Fine {
+    let mut repo = ready("schema-secret-backup")?;
+    let keys = format!(r#"{{ "projectId": "shop", "tables": {KEYS} }}"#);
+    put(&repo, "backup/shop-config.json", &keys)?;
+    commit(&mut repo)?;
+    fs::remove_file(repo.root.join("backup/shop-config.json"))?;
+    put(&repo, "shop/appwrite.json", &keys)?;
+    assert_found(&repo, &["shop/appwrite.json:1 schema-shows-secret"])?;
+    // Another text, so that no stored pass answers the run that is counted.
+    put(&repo, "note.txt", "x")?;
+    let (reads, asked) = base_reads(&repo)?;
+    let id = base_id(&repo, "backup/shop-config.json")?;
+    let times = asked.iter().filter(|one| **one == id).count();
+    // The finding makes the check look for a gone file that it came from, which reads it once.
+    assert_eq!((reads, times), (2, 1), "{asked:?}");
+    // With no finding, the gone file is not read, and no read is added.
+    let hidden = keys.replace("\"rowSecurity\": true, ", "");
+    put(&repo, "shop/appwrite.json", &hidden)?;
+    let (reads, asked) = base_reads(&repo)?;
+    let times = asked.iter().filter(|one| **one == id).count();
+    assert_eq!((reads, times), (1, 0), "{asked:?}");
+    Ok(())
+}
+
+#[test]
+fn a_config_file_that_gives_up_all_its_tables_keeps_their_secrets_old() -> Fine {
+    let mut repo = ready("schema-secret-given")?;
+    let keys = format!(r#"{{ "projectId": "shop", "tables": {KEYS} }}"#);
+    let none = r#"{ "projectId": "shop" }"#;
+    put(&repo, "a/appwrite.json", &keys)?;
+    put(&repo, "b/appwrite.json", none)?;
+    commit(&mut repo)?;
+    put(&repo, "a/appwrite.json", none)?;
+    put(&repo, "b/appwrite.json", &keys)?;
+    assert_found(&repo, &[])?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn json_files_deleted_beside_a_changed_config_file_are_not_read_for_it() -> Fine {
+    let mut repo = ready("schema-secret-data")?;
+    let keys = format!(r#"{{ "projectId": "shop", "tables": {KEYS} }}"#);
+    put(&repo, CONFIG, &keys)?;
+    put(&repo, "data/one.json", r#"[{ "$id": "one" }]"#)?;
+    put(&repo, "data/two.json", r#"[{ "$id": "two" }]"#)?;
+    commit(&mut repo)?;
+    fs::remove_dir_all(repo.root.join("data"))?;
+    put(&repo, CONFIG, &format!("{keys}\n"))?;
+    assert_found(&repo, &[])?;
+    // Another text, so that no stored pass answers the run that is counted.
+    put(&repo, "note.txt", "x")?;
+    let (reads, asked) = base_reads(&repo)?;
+    let mut times = Vec::new();
+    for path in ["data/one.json", "data/two.json", CONFIG] {
+        let id = base_id(&repo, path)?;
+        times.push(asked.iter().filter(|one| **one == id).count());
+    }
+    // The other jobs read only the config file, and no read or object is added.
+    assert_eq!((reads, times), (3, vec![0, 0, 2]), "{asked:?}");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn base_id(repo: &ws::Repo, path: &str) -> Result<String, Box<dyn std::error::Error>> {
+    ws::git(&repo.root, &["rev-parse", &format!("{}:{path}", repo.base)])
+}
+
 #[test]
 fn a_secret_added_while_an_included_file_moves_or_goes_inline_is_new() -> Fine {
     let mut repo = ready("schema-secret-include")?;

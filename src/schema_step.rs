@@ -103,7 +103,7 @@ pub(crate) struct Source {
 pub(crate) struct Seen {
     tables: migration::Tables,
     held: Vec<Source>,
-    /// The changed JSON files at the base, when a config file of the change shows a secret.
+    /// The judged config files at the base, so what only moved between them is not new.
     moved: Vec<Source>,
     removals: Vec<uses::Held>,
     /// What the migrations of each folder with a removal define.
@@ -189,6 +189,8 @@ struct Judging<'a> {
     ids: &'a BTreeMap<String, String>,
     /// The text at the base of each changed file that the base holds.
     befores: BTreeMap<String, Option<String>>,
+    /// The text at the base of each list that a config file of `befores` takes.
+    parts: BTreeMap<String, Option<String>>,
     /// The migration folders that a `wrangler` file names.
     d1: BTreeSet<String>,
     /// The new paths of a folder that moved whole, with their text.
@@ -209,9 +211,7 @@ impl Judging<'_> {
             };
             return Ok([before.map(alone), head.map(alone)]);
         }
-        let before = before
-            .map(|text| files::source_at(self.root, self.ids, path, text))
-            .transpose()?;
+        let before = before.map(|text| files::source_base(path, text, &self.parts));
         Ok([
             before,
             head.map(|text| files::source_now(self.root, path, text)),
@@ -450,25 +450,18 @@ pub(crate) fn judge(
     }
     let ids = git::blob_ids(root, base)?;
     let is_history = base == git::EMPTY_TREE || base == crate::packages::EMPTY_TREE_SHA256;
-    // A secret that a changed file held at the base can only have moved.
-    let reads_moved = !is_history && files::may_show_secret(root, &paths);
-    let moved = changes.iter().map(|change| &change.path);
-    let moved = moved.filter(|path| reads_moved && files::may_hold_tables(root, path));
-    let moved: BTreeSet<&String> = moved.collect();
-    let wanted: BTreeSet<&String> = paths.iter().chain(moved.iter().copied()).collect();
-    let mut befores = texts_at(root, &ids, wanted.into_iter().cloned())?;
-    let sources = moved
-        .iter()
-        .filter_map(|path| files::source_moved(root, &ids, changes, &befores, path));
+    let befores = texts_at(root, &ids, paths.iter().cloned())?;
+    // One read holds the lists of all config files, so that none of them starts Git again.
+    let parts = files::parts_at(root, &ids, &befores)?;
     let mut seen = Seen {
-        moved: sources.collect(),
+        moved: files::configs_before(changes, &befores, &parts),
         ..Seen::default()
     };
-    befores.retain(|path, _| paths.contains(path));
     let mut judging = Judging {
         root,
         ids: &ids,
         befores,
+        parts,
         d1: d1.clone(),
         arrived: BTreeMap::new(),
         is_history,

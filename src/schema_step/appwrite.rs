@@ -11,7 +11,7 @@ mod secret;
 pub(super) use model::LISTS;
 
 /// `held` are the other config files now, which stand for a file that is gone, and `moved` are the
-/// changed JSON files at the base.
+/// judged config files at the base.
 pub(super) fn step(
     base: Option<&Source>,
     head: Option<&Source>,
@@ -79,11 +79,6 @@ fn past_model(source: &Source) -> Option<Model> {
         }
     }
     Some(model::of(&file, &mut Vec::new()))
-}
-
-/// Whether the file holds a secret in a table that an app can read, so the base must be asked.
-pub(super) fn may_show(source: &Source) -> bool {
-    model(source, &mut Vec::new()).is_ok_and(|model| secret::holds(&model))
 }
 
 /// The files of the same project that stay, as one.
