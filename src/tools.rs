@@ -197,7 +197,7 @@ impl fmt::Display for ToolsError {
             ),
             ToolsError::BunxFolder(path) => write!(
                 out,
-                "{path} is not safe to put on PATH: it holds more than the bunx that hard-eng writes, or another account owns or can change it. Remove it, then run hard-eng tools install bun again."
+                "{path} is not safe to put on PATH: it holds more than the bunx that hard-eng writes, or another account owns or can change it. Remove it, or ask its owner to, then run hard-eng tools install bun again."
             ),
             ToolsError::Io(reason) => write!(
                 out,
@@ -780,7 +780,11 @@ fn is_bunx(script: &Path, text: &str) -> bool {
 /// If the account that runs or root owns it. Root can change anything anyway, and a store built into an image is its own.
 fn is_own_or_root(found: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    found.uid() == 0 || found.uid() == nix::unistd::geteuid().as_raw()
+    is_taken_owner(found.uid(), nix::unistd::geteuid().as_raw())
+}
+
+fn is_taken_owner(owner: u32, runs: u32) -> bool {
+    owner == 0 || owner == runs
 }
 
 /// Takes the right to write from the group and the others, and leaves the other bits.
@@ -1329,7 +1333,7 @@ pub fn install_all(
 
 #[cfg(test)]
 mod tests {
-    use super::is_own_or_root;
+    use super::{is_own_or_root, is_taken_owner};
     use std::fs;
 
     #[test]
@@ -1339,5 +1343,11 @@ mod tests {
             assert!(is_own_or_root(&fs::symlink_metadata(path)?));
         }
         Ok(())
+    }
+
+    #[test]
+    fn what_a_third_account_owns_is_not_taken() {
+        assert!(is_taken_owner(0, 1000) && is_taken_owner(1000, 1000));
+        assert!(!is_taken_owner(1001, 1000) && !is_taken_owner(1000, 0));
     }
 }

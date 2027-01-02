@@ -286,9 +286,11 @@ fn start(
 ) -> Result<bool, CheckError> {
     let own = own.get_or_init(|| {
         let added = bun.parent().and_then(crate::tools::bunx_or_tell);
-        added
+        // The folder of `bun` comes first, because its content is checked.
+        bun.parent()
+            .map(Path::to_owned)
             .into_iter()
-            .chain(bun.parent().map(Path::to_owned))
+            .chain(added)
             .collect()
     });
     let path = std::env::var_os("PATH").unwrap_or_default();

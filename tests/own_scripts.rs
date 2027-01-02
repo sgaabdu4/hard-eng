@@ -349,7 +349,7 @@ fn with_data(
 fn an_own_script_finds_bunx_beside_bun_and_runs_a_program_of_the_project() -> Tested {
     let (repo, data) = with_bun(
         "own-scripts-bunx",
-        "command -v bunx >../../../log && bunx --no-install hello one >>../../../log",
+        "command -v bunx >../../../log && bunx --no-install hello one >>../../../log && echo \"$PATH\" >../../../path",
     )?;
     let program = repo.root.join("node_modules/.bin/hello");
     fs::create_dir_all(repo.root.join("node_modules/.bin"))?;
@@ -366,6 +366,12 @@ fn an_own_script_finds_bunx_beside_bun_and_runs_a_program_of_the_project() -> Te
         "{found}"
     );
     assert_eq!(ran, "ran one\n", "{told}");
+    // A `bun` put beside `bunx` never comes before the checked one.
+    let path = fs::read_to_string(repo.root.with_file_name("path"))?;
+    let place = |part: fn(&str) -> bool| path.split(':').position(part);
+    let bun = place(|folder| folder.contains("/tools/bun/") && !folder.contains("/bin-"));
+    let beside = place(|folder| folder.contains("/tools/bun/bin-"));
+    assert!(bun.is_some() && bun < beside, "{path}");
     Ok(())
 }
 
@@ -424,7 +430,7 @@ fn a_store_that_cannot_be_written_leaves_bunx_out_and_goes_on_with_bun() -> Test
         );
         let (code, told) = installed?;
         assert_ne!(code, Some(0), "{told_of}: {told}");
-        let step = "Remove it, then run hard-eng tools install bun again.";
+        let step = "Remove it, or ask its owner to, then run hard-eng tools install bun again.";
         let named = format!(
             "{} is not safe to put on PATH",
             hard_eng::git::shown(&beside)

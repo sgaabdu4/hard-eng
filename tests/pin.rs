@@ -938,7 +938,7 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
     let flow = fs::read_to_string(project.root.join(WORKFLOW))?;
     let python = "          (cd tools && uv venv && uv pip install -r requirements.txt)\n      - name: Prepare the project\n";
     assert_eq!(flow.matches(python).count(), 2, "{flow}");
-    let own = "      - name: Prepare the project\n        shell: bash\n        run: |\n          he_bun=\"$(.he/hard-eng tools path bun)\"; he_dir=\"${he_bun%/*}\"; PATH=\"${he_dir%/*}/bin-${he_dir##*/}:$he_dir:$PATH\"; unset he_bun he_dir\n          ";
+    let own = "      - name: Prepare the project\n        shell: bash\n        run: |\n          he_bun=\"$(.he/hard-eng tools path bun)\"; he_dir=\"${he_bun%/*}\"; PATH=\"$he_dir:${he_dir%/*}/bin-${he_dir##*/}:$PATH\"; unset he_bun he_dir\n          ";
     for command in ["bun run generate", "cd a && ls"] {
         let step = format!("{own}{command}\n      - name: ");
         assert_eq!(flow.matches(&step).count(), 2, "{flow}");
@@ -980,6 +980,20 @@ fn a_prepare_step_stops_before_its_command_when_bun_cannot_be_named() -> Tested 
         "{told}"
     );
     assert!(!project.root.join("ran").exists(), "the command ran");
+    // A `bun` put beside `bunx` is not the one that runs.
+    let tools = project.dir.join("bun-store");
+    executable(&tools.join("1/bun"), b"#!/bin/sh\necho kept\n")?;
+    executable(&tools.join("bin-1/bun"), b"#!/bin/sh\necho planted\n")?;
+    let bun = tools.join("1/bun");
+    let stand_in = format!("#!/bin/sh\necho '{}'\n", bun.to_str().ok_or("no UTF-8")?);
+    fs::write(project.root.join(".he/hard-eng"), stand_in)?;
+    let step = step.replace("touch ran", "bun >ran");
+    let out = project
+        .command("bash")
+        .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", &step])
+        .output()?;
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(project.read("ran")?, "kept\n");
     Ok(())
 }
 
