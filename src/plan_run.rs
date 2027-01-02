@@ -8,7 +8,6 @@ use crate::git::{self, TreeHasher};
 use crate::graph;
 use crate::languages;
 use crate::named_commits::{self, Named};
-use crate::origin;
 use crate::outside;
 use crate::own_rules;
 use crate::plan_text;
@@ -20,6 +19,8 @@ use crate::test_calls;
 use crate::test_calls::is_test_file;
 use crate::work::{CheckError, MANIFEST, Summary, Tool};
 pub(crate) use here::Here;
+pub(crate) use landed::landed_elsewhere;
+use landed::landed_on;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -117,49 +118,6 @@ fn rules_named(text: &str) -> BTreeSet<String> {
     let rows = rows_of(text);
     let rules = rows.iter().filter_map(|row| row["proof"]["rule"].as_str());
     rules.map(str::to_owned).collect()
-}
-
-/// The newest commits of the default branch and of the base branch of the project that `head` holds and the
-/// base lacks. What they hold has passed its own request, so a release or a join does not prove it again.
-/// The project file of the base names the branch, so a change cannot name one for itself.
-pub(crate) fn landed_elsewhere(
-    root: &Path,
-    base: &str,
-    head: &str,
-) -> Result<Vec<String>, CheckError> {
-    let project = git::file_at(root, base, "hard-eng.json")?;
-    landed_on(root, project, base, head)
-}
-
-/// `project`: the project file at `base`.
-fn landed_on(
-    root: &Path,
-    project: Option<Vec<u8>>,
-    base: &str,
-    head: &str,
-) -> Result<Vec<String>, CheckError> {
-    let project = project
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .and_then(|text| crate::project::named_base(&text));
-    let mut found = Vec::new();
-    for branch in git::origin_default(root)?
-        .into_iter()
-        .chain(origin::default_branch())
-        .chain(project)
-    {
-        let Ok(tip) = git::resolve(root, &format!("refs/remotes/origin/{branch}")) else {
-            continue;
-        };
-        let Ok(shared) = git::merge_base(root, &tip, head) else {
-            continue;
-        };
-        let is_in_base =
-            shared == base || git::merge_base(root, &shared, base).is_ok_and(|one| one == shared);
-        if !is_in_base && !found.contains(&shared) {
-            found.push(shared);
-        }
-    }
-    Ok(found)
 }
 
 fn head_text(root: &Path, file: &str) -> Result<String, CheckError> {

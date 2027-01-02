@@ -3,11 +3,56 @@
 use super::{Kept, Landing, Verifying, test_facts, text_of};
 use crate::criteria::NamedTest;
 use crate::git;
+use crate::origin;
 use crate::plan_text;
 use crate::regression::{BaseRowFacts, Facts, TestFacts};
 use crate::test_calls::{self, Calls};
 use crate::work::{CheckError, has_modules_folder};
 use std::collections::BTreeSet;
+use std::path::Path;
+
+/// The newest commits of the default branch and of the base branch of the project that `head` holds and the
+/// base lacks. What they hold has passed its own request, so a release or a join does not prove it again.
+/// The project file of the base names the branch, so a change cannot name one for itself.
+pub(crate) fn landed_elsewhere(
+    root: &Path,
+    base: &str,
+    head: &str,
+) -> Result<Vec<String>, CheckError> {
+    let project = git::file_at(root, base, "hard-eng.json")?;
+    landed_on(root, project, base, head)
+}
+
+/// `project`: the project file at `base`.
+pub(super) fn landed_on(
+    root: &Path,
+    project: Option<Vec<u8>>,
+    base: &str,
+    head: &str,
+) -> Result<Vec<String>, CheckError> {
+    let project = project
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| crate::project::named_base(&text));
+    let mut found = Vec::new();
+    for branch in git::origin_default(root)?
+        .into_iter()
+        .chain(origin::default_branch())
+        .chain(project)
+    {
+        let Ok(tip) = git::resolve(root, &format!("refs/remotes/origin/{branch}")) else {
+            continue;
+        };
+        let Ok(shared) = git::merge_base(root, &tip, head) else {
+            continue;
+        };
+        let is_in_base =
+            shared == base || git::merge_base(root, &shared, base).is_ok_and(|one| one == shared);
+        if !is_in_base && !found.contains(&shared) {
+            found.push(shared);
+        }
+    }
+    Ok(found)
+}
 
 impl Verifying<'_> {
     pub(super) fn base_row(&self, id: &str) -> Option<&BaseRowFacts> {
