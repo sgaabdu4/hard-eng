@@ -516,9 +516,15 @@ fn playwright_runs(root: &Path) -> Vec<Run> {
                     .map(str::to_owned)
                     .or_else(|| in_defaults(job))
                     .or_else(|| in_defaults(workflow));
-                let folder = top.join(folder.unwrap_or_default());
+                let mut at = top.clone();
+                go(
+                    &top,
+                    &mut at,
+                    &filled_in(&of_workspace(&folder.unwrap_or_default())).0,
+                );
                 // A folder that is not there holds no test.
-                let tests: Vec<Test> = starts_playwright(&folder, &filled_in(run).0, 0)
+                let text = filled_in(&of_workspace(run)).0;
+                let tests: Vec<Test> = starts_playwright(&top, &at, &text, 0)
                     .into_iter()
                     .filter_map(|mut test| {
                         test.folder = test.folder.canonicalize().ok()?;
@@ -598,22 +604,50 @@ fn filled_in(text: &str) -> (String, bool) {
         let last = inner.rsplit("||").next().unwrap_or_default().trim();
         holds |= !before.is_empty() || last.split("&&").all(|part| is_filled(part.trim()));
         plain.push_str(before);
-        plain.push('x');
+        // A value that only the run knows.
+        plain.push_str("${x}");
         rest = tail;
     }
     plain.push_str(rest);
     (plain, holds || !rest.is_empty())
 }
 
+/// Stands for the workspace of the run, which holds the repository.
+const WORKSPACE: &str = "/__workspace__";
+
+/// The text with each name of the workspace in one form.
+fn of_workspace(text: &str) -> String {
+    let forms = r"\$\{\{\s*github\.workspace\s*\}\}|\$\{GITHUB_WORKSPACE\}|\$GITHUB_WORKSPACE\b";
+    let Ok(forms) = fancy_regex::Regex::new(forms) else {
+        return text.to_owned();
+    };
+    forms.replace_all(text, WORKSPACE).into_owned()
+}
+
+/// Moves to the folder that a step or a command names. One that only the run knows, absolute or from a variable, leaves
+/// the folder as it is.
+fn go(top: &Path, folder: &mut PathBuf, to: &str) {
+    let in_workspace = to
+        .strip_prefix(WORKSPACE)
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+    match in_workspace {
+        Some(rest) => *folder = top.join(rest.trim_start_matches('/')),
+        None if to.starts_with(['/', '~']) || to.contains(['$', crate::guard::RUN_TIME]) => {}
+        None => folder.push(to),
+    }
+}
+
 /// Scripts that start other scripts are followed this far.
 const SCRIPT_DEPTH: usize = 4;
 
 /// Each command of the text that starts the tests of Playwright, itself or through a script of a package.
-fn starts_playwright(folder: &Path, text: &str, depth: usize) -> Vec<Test> {
+fn starts_playwright(top: &Path, folder: &Path, text: &str, depth: usize) -> Vec<Test> {
     let mut found = Vec::new();
     for command in crate::guard::commands_run(text) {
         let mut folder = folder.to_owned();
-        folder.extend(&command.moves);
+        for to in &command.moves {
+            go(top, &mut folder, to);
+        }
         for words in &command.words {
             let first = words.first().map_or("", String::as_str);
             // These put their own words before the command that they start.
@@ -623,7 +657,7 @@ fn starts_playwright(folder: &Path, text: &str, depth: usize) -> Vec<Test> {
                 .chain(wrapped.into_iter().flatten())
                 .chain(behind.map(|at| at + 1));
             let tests = starts
-                .map(|at| command_starts(&folder, words.get(at..).unwrap_or_default(), depth))
+                .map(|at| command_starts(top, &folder, words.get(at..).unwrap_or_default(), depth))
                 .find(|tests| !tests.is_empty());
             found.extend(tests.into_iter().flatten().map(|mut test| {
                 test.gone.extend(command.gone.iter().cloned());
@@ -635,7 +669,7 @@ fn starts_playwright(folder: &Path, text: &str, depth: usize) -> Vec<Test> {
     found
 }
 
-fn command_starts(folder: &Path, words: &[String], depth: usize) -> Vec<Test> {
+fn command_starts(top: &Path, folder: &Path, words: &[String], depth: usize) -> Vec<Test> {
     let Some((first, rest)) = words.split_first() else {
         return Vec::new();
     };
@@ -646,7 +680,7 @@ fn command_starts(folder: &Path, words: &[String], depth: usize) -> Vec<Test> {
             let words = at.and_then(|at| rest.get(at..)).unwrap_or_default();
             is_test_run(folder, words).into_iter().collect()
         }
-        "bun" | "npm" | "pnpm" | "yarn" => script_starts(folder, first, rest, depth),
+        "bun" | "npm" | "pnpm" | "yarn" => script_starts(top, folder, first, rest, depth),
         _ => is_test_run(folder, words).into_iter().collect(),
     }
 }
@@ -673,7 +707,13 @@ fn is_test_run(folder: &Path, words: &[String]) -> Option<Test> {
 }
 
 /// A package manager starts Playwright itself, or a script of a package whose text does.
-fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -> Vec<Test> {
+fn script_starts(
+    top: &Path,
+    folder: &Path,
+    manager: &str,
+    words: &[String],
+    depth: usize,
+) -> Vec<Test> {
     let mut folder = folder.to_owned();
     let mut package = None;
     let mut words = words.iter();
@@ -685,7 +725,8 @@ fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -
         };
         match option {
             "--cwd" | "--prefix" | "--dir" | "-C" => {
-                folder.push(value.or_else(|| words.next().cloned()).unwrap_or_default());
+                let to = value.or_else(|| words.next().cloned());
+                go(top, &mut folder, &to.unwrap_or_default());
             }
             "--filter" | "-F" | "--workspace" | "-w" | "workspace" => {
                 package = value.or_else(|| words.next().cloned());
@@ -721,7 +762,7 @@ fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -
                 return crate::live_data::packaged(&folder, &wanted)
                     .iter()
                     .flat_map(|(folder, text)| {
-                        starts_playwright(Path::new(folder), text, depth + 1)
+                        starts_playwright(top, Path::new(folder), &of_workspace(text), depth + 1)
                     })
                     .collect();
             }

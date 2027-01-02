@@ -1380,6 +1380,74 @@ fn a_skip_counts_only_the_folder_that_the_command_runs_in() -> Result<(), Box<dy
     Ok(())
 }
 
+/// One step for each case, with the value of the case in the environment of the step.
+fn steps_of(cases: &[(&str, &str)]) -> String {
+    let steps: String = cases
+        .iter()
+        .map(|(name, run)| {
+            format!("      - run: |\n          {run}\n        env:\n          {name}: \"1\"\n")
+        })
+        .collect();
+    format!("on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n{steps}")
+}
+
+/// The workspace of GitHub is the top of the repository. Another folder that only the run knows leaves the folder of the
+/// step.
+#[test]
+fn a_folder_named_by_the_workspace_is_one_of_the_repository() -> Result<(), Box<dyn Error>> {
+    let cases = [
+        (
+            "AWAY_FAKE",
+            "cd \"$GITHUB_WORKSPACE/web\" && bunx playwright test",
+        ),
+        (
+            "GONE_FAKE",
+            "cd ${{ github.workspace }}/gone && bunx playwright test",
+        ),
+        ("LIKE_FAKE", "cd gone && bunx playwright test"),
+        (
+            "EXPRESSION_FAKE",
+            "cd ${{ github.workspace }}/packages && bunx playwright test",
+        ),
+        (
+            "VARIABLE_FAKE",
+            "cd \"$GITHUB_WORKSPACE/packages\" && bunx playwright test",
+        ),
+        (
+            "BRACE_FAKE",
+            "cd web && cd ${GITHUB_WORKSPACE} && bunx playwright test",
+        ),
+        (
+            "CWD_FAKE",
+            "bun run --cwd \"${{github.workspace}}/packages\" e2e",
+        ),
+        (
+            "MATRIX_FAKE",
+            "cd ${{ matrix.app }} && bunx playwright test",
+        ),
+        ("OWN_FAKE", "cd \"$APP_DIR\" && bunx playwright test"),
+        ("ABSOLUTE_FAKE", "cd /srv/app && bunx playwright test"),
+    ];
+    let mut workflow = steps_of(&cases);
+    workflow.push_str(
+        "      - run: bunx playwright test\n        working-directory: ${{ github.workspace }}/packages\n        env:\n          STEP_FOLDER_FAKE: \"1\"\n",
+    );
+    let package = "{\"name\":\"web\",\"scripts\":{\"e2e\":\"playwright test\"}}\n";
+    let mut names: Vec<&str> = cases.iter().map(|(name, _)| *name).collect();
+    names.push("STEP_FOLDER_FAKE");
+    let refused = refused_skips(
+        "check-skip-workspace",
+        &[
+            (".github/workflows/e2e.yml", &workflow),
+            ("packages/package.json", package),
+            ("web/package.json", package),
+        ],
+        &names,
+    )?;
+    assert_eq!(refused, names.get(..3).unwrap_or_default());
+    Ok(())
+}
+
 /// A workflow that a push or pull request workflow calls runs for each change, also through another called one.
 #[test]
 fn a_skip_counts_a_step_of_a_workflow_that_a_change_calls() -> Result<(), Box<dyn Error>> {
