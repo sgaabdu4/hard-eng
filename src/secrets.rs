@@ -1232,11 +1232,13 @@ fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Option<Packed>, 
     if CLOSED.iter().any(|start| bytes.starts_with(start)) {
         return Err("is packed in a form that the program cannot open");
     }
-    let inner = if bytes.starts_with(b"\x1f\x8b") {
-        vec![Member::unnamed(unpacked(
-            MultiGzDecoder::new(bytes),
-            budget,
-        )?)]
+    let is_gzip = bytes.starts_with(b"\x1f\x8b");
+    let inner = if is_gzip {
+        // The empty name: the body is known by its bytes, and its members by their own names.
+        vec![Member {
+            name: Some(String::new()),
+            ..Member::unnamed(unpacked(MultiGzDecoder::new(bytes), budget)?)
+        }]
     } else if let Some(entries) = tar_entries(bytes, budget)? {
         entries
     } else if let Some(entries) = zip_entries(bytes, budget)? {
@@ -1258,7 +1260,7 @@ fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Option<Packed>, 
         holes.extend(place.filter(|place| bytes.get(place.clone()) == Some(&one.content[..])));
         one.holes = within;
         one.below = deeper.len();
-        if let Some(outer) = &one.name {
+        if let Some(outer) = one.name.as_ref().filter(|_| !is_gzip) {
             for member in &mut deeper {
                 member.name = member.name.take().map(|name| format!("{outer}/{name}"));
             }
@@ -1283,9 +1285,9 @@ fn named_members(bytes: &[u8]) -> BTreeSet<(String, String)> {
 
 /// The path of a member as if it were a file, only for a plain relative name.
 fn judged_path(archive: &str, name: &str) -> Option<String> {
-    let is_part = |part: &str| !["", ".", ".."].contains(&part);
-    let is_plain = !name.contains('\\') && name.split('/').all(is_part);
-    is_plain.then(|| format!("{archive}/{name}"))
+    let parts: Vec<&str> = name.split('/').filter(|part| *part != ".").collect();
+    let is_plain = !name.contains('\\') && !parts.iter().any(|part| ["", ".."].contains(part));
+    (is_plain && !parts.is_empty()).then(|| format!("{archive}/{}", parts.join("/")))
 }
 
 /// Takes the text out of these places and keeps the number of each line.
@@ -1298,10 +1300,19 @@ fn blank(bytes: &mut [u8], holes: &[Range<usize>]) {
     }
 }
 
-/// Whether the program opens the bytes as a packed file.
+/// Whether the bytes have a mark by which a reader of packed files takes them. Nothing is unpacked,
+/// so one that cannot be opened counts here and has no member later.
 pub(crate) fn opens_as_packed(bytes: &[u8]) -> bool {
-    let mut budget = UNPACKED_BYTES;
-    members(bytes, PACKED_DEPTH, &mut budget).is_ok_and(|found| found.is_some())
+    let mut tar = tar::Archive::new(bytes);
+    tar.set_ignore_zeros(true);
+    let is_tar = tar
+        .entries()
+        .is_ok_and(|mut all| all.next().is_some_and(|first| first.is_ok()));
+    is_tar
+        || bytes.starts_with(b"\x1f\x8b")
+        || bytes.starts_with(b"PK\x03\x04")
+        || ends_as_zip(bytes)
+        || bytes.windows(3).any(|three| three == b"\x1f\x8b\x08")
 }
 
 fn tar_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'static str> {

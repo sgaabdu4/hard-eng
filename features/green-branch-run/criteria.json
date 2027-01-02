@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "The draft of a tagged version reads the whole list of ci.yml runs of its commit, so a passing branch run that the host's success filter leaves out still counts.",
-  "scope": "Only the step of build.yml that refuses a commit whose checks did not pass on its branch. The person still publishes the draft.",
+  "scope": "Only the step of build.yml that refuses a commit whose checks did not pass on its branch. The person still publishes the draft. Assumed: only a ci.yml push run on main counts; a run on another branch such as rebuild/from-scratch does not, as the release is cut from main.",
   "undo": "Revert the commit of this request.",
   "flow": [
     "flowchart TD\n  tag[Tag build] --> list[Runs of the<br/>commit with<br/>the host's<br/>success<br/>filter] --> count[Count ci.yml<br/>runs]",
