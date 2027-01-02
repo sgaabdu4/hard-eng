@@ -232,14 +232,6 @@ fn each_loading_view_of_a_chain_is_judged_and_a_long_chain_is_told() -> Fine {
     };
     let pages = vec![
         ("/chain", chain),
-        ("/long", asks("1, 2, 3, 4, 5", "/step-${step}.json")),
-        ("/three", asks("1, 2, 3", "/step-${step}.json")),
-        (
-            "/early",
-            asks("1, 2, 3, 4, 5", "/step-${step}.json")
-                .replace("aria-busy=true", "")
-                .replace(BONES, "Rows are here"),
-        ),
         ("/again", asks("1, 2, 3, 4, 5", "/step.json?n=${step}.json")),
     ];
     let told = compared_at("390", pages, &[])?;
@@ -278,7 +270,16 @@ fn a_page_that_asks_for_its_data_more_than_three_times_in_a_line_is_told() -> Fi
         ),
         ("/again", asks("1, 2, 3, 4, 5", "/step.json?n=${step}.json")),
     ];
-    let lines = compared_at("390", pages, &[])?.new_lines();
+    let told = compared_at("390", pages, &[])?;
+    let lines = told.new_lines();
+    // The later views of such a chain are not judged, and that is said also where the chain is a fault.
+    let notes = told.told_lines();
+    assert!(
+        notes
+            .iter()
+            .any(|line| line.starts_with("/long at 390 px") && line.contains("not judged")),
+        "{notes:?}"
+    );
     let long = of(&lines, "/long");
     assert!(
         matches!(&*long, [line] if line.contains("more than 3 times in a line")),
