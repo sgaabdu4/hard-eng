@@ -3551,13 +3551,21 @@ fn paths_of(entries: Vec<(Entry, String)>) -> Vec<String> {
 /// are not known. The name starts at the top of the repository.
 pub(crate) struct Written {
     pub(crate) path: String,
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) bytes: Arc<[u8]>,
     pub(crate) lines: Option<Vec<(u32, String)>>,
     /// What the file held before, where it is packed then and now.
     pub(crate) known: Option<Arc<[u8]>>,
 }
 
-pub(crate) fn written_between(root: &Path, from: &str, to: &str) -> Result<Vec<Written>, GitError> {
+/// The packed blobs that a push read, by id, so that one state is held once.
+pub(crate) type Blobs = BTreeMap<String, Arc<[u8]>>;
+
+pub(crate) fn written_between(
+    root: &Path,
+    from: &str,
+    to: &str,
+    shared: &mut Blobs,
+) -> Result<Vec<Written>, GitError> {
     let is_file = |mode: &str| mode.starts_with("100");
     let entries: Vec<(Entry, String)> = entries_between(root, from, to)?
         .into_iter()
@@ -3575,7 +3583,7 @@ pub(crate) fn written_between(root: &Path, from: &str, to: &str) -> Result<Vec<W
     let gone = || GitError("git cat-file gave too few blobs".into());
     entries
         .iter()
-        .map(|(entry, _)| {
+        .map(|(entry, now)| {
             let before = if had_file(entry) {
                 found.next().ok_or_else(gone)?
             } else {
@@ -3583,13 +3591,22 @@ pub(crate) fn written_between(root: &Path, from: &str, to: &str) -> Result<Vec<W
             };
             let bytes = found.next().ok_or_else(gone)?;
             let is_packed = looks_packed(&before) && looks_packed(&bytes);
-            let known = is_packed.then(|| before.as_slice().into());
+            let known = is_packed.then(|| {
+                let old = shared.entry(entry.src_sha.clone());
+                old.or_insert_with(|| before.as_slice().into()).clone()
+            });
             let lines = String::from_utf8(before)
                 .ok()
                 .zip(String::from_utf8(bytes.clone()).ok())
                 .and_then(|(before, now)| source_lines(&Source::Changed(before, now)));
             let path = name_of(&entry.path)
                 .ok_or_else(|| GitError(format!("{} is not a UTF-8 name", entry.path)))?;
+            let bytes = if is_packed || looks_packed(&bytes) {
+                let new = shared.entry(now.clone());
+                new.or_insert_with(|| bytes.into()).clone()
+            } else {
+                bytes.into()
+            };
             Ok(Written {
                 path,
                 bytes,
