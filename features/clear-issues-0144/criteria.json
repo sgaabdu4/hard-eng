@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "outcome": "Version 0.1.46 repairs review, database count, plan proof, board and decision faults, and adds checks for slow intros, colours outside DESIGN.md, reversed promises and what nobody asked for.",
+  "outcome": "Version 0.1.46 repairs review, database count, plan proof, board and decision faults, and adds checks for colours outside DESIGN.md, reversed promises and what nobody asked for.",
   "scope": "One row for each line of the notes of 0.1.46 and one for the board repair from review. Before is 0.1.41 or 0.1.43, after is this change; times were taken on shared cores. Assumed: black and white belong to every design, and a drawing of three colours or more is art. Assumed: own pictures and descriptions made before the update may show once as the owner's. Assumed: a reversal is seen in the text after expect(...); one held in a named value is not seen, and a new call that also rewrites its matcher is named.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
@@ -56,15 +56,6 @@
         "kind": "test",
         "file": "tests/mockup.rs",
         "test": "the_note_of_a_page_asks_for_a_screen_check_before_the_person_sees_it"
-      }
-    },
-    {
-      "id": "held-back-by-an-intro",
-      "text": "A first heading or main button held back over 3 seconds is named. In the changed style and script files of 52 past changes of three real web projects, read and not run, no animation holds anything hidden that long (the longest ends after 2.7 s): 0 wrong stops. Intros run by a script timer are not seen. The screen command takes 4.3 to 4.8 s before and 4.4 to 4.5 s after on 3 local pages.",
-      "proof": {
-        "kind": "test",
-        "file": "tests/screen_browser.rs",
-        "test": "the_command_names_a_heading_that_an_intro_holds_back"
       }
     },
     {

@@ -747,29 +747,6 @@ fn browser_in(folder: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn the_command_names_a_heading_that_an_intro_holds_back() -> Fine {
-    let data = TempFolder::create("screen-intro")?;
-    let name = "tools/agent-browser";
-    copy_tree(
-        &data_home()?.join(name),
-        &data.path().join("hard-eng").join(name),
-    )?;
-    let base = serve(BTreeMap::from([("/a", html("<h1>Fresh bread</h1>"))]))?;
-    let held = html("<h1 style='animation:in 1s 4s backwards'>Fresh bread</h1>");
-    let head = serve(BTreeMap::from([("/a", held)]))?;
-    let out = program()?
-        .current_dir(data.path())
-        .env("XDG_DATA_HOME", data.path())
-        .args(["screen", "--base", &base, "--head", &head])
-        .args(["--width", "390", "--route", "/a"])
-        .args(browser()?)
-        .output()?;
-    let text = String::from_utf8([out.stdout, out.stderr].concat())?;
-    assert!(text.contains("appears only after"), "{text}");
-    Ok(())
-}
-
-#[test]
 fn one_changed_byte_beside_the_browser_voids_each_stored_capture() -> Fine {
     let folder = TempFolder::create("screen-browser")?;
     let name = "tools/agent-browser";

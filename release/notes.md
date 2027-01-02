@@ -8,7 +8,6 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Reversed promise:** a changed test that an unchanged criterion names, and whose text after `expect(...)` changed, runs in its old form against the new code, and cannot go when it fails there.
 - **Database count:** the count on the code before the change also reads each changed script as it was then, also one that asks nothing.
 - **Mockup check:** the note on a mockup asks for a screen check of the capture before the person sees it.
-- **Held back by an intro:** a first heading or main button that an intro holds back for more than 3 seconds is a finding.
 - **Colours outside DESIGN.md:** a typed colour that DESIGN.md does not name is a finding in sheets, icons, manifests and the theme colour, and so is a copy of a changed colour. Black, white, drawings of three colours or more and texts for people are left alone.
 - **Board replies:** a reply of the board add-on clears only what the last check had read, so a comment that came in between stays a request.
 - **Board pictures:** a picture or a description edit made by hand from the shared account is listed.
