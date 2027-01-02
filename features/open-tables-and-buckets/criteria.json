@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "outcome": "A change to an Appwrite config file that newly lets every signed-in person change rows or files or read stored ones, or everybody add them, stops with the table or bucket, the permission and the fix.",
+  "scope": "The $permissions and enabled of tables, collections and buckets in Appwrite config files, judged against every Appwrite config file of the base. Functions, rowSecurity, fileSecurity, team, user and label roles, and open rights the base already holds, are left alone. Assumed: a role is open when it is any, guests, users or users/ with a status. Assumed: another base config file is read without the lists it takes from other files.",
+  "undo": "Revert the commits of this request; nothing outside Git changes.",
+  "flow": [
+    "flowchart LR\n  A[config<br/>change] --> B[removed and<br/>changed data<br/>is judged] --> C[pass or stop]",
+    "flowchart LR\n  A[config<br/>change] --> B[removed and<br/>changed data<br/>is judged] --> D[newly open<br/>rights are<br/>judged] --> C[pass or stop]"
+  ],
+  "criteria": [
+    {
+      "id": "change-rows",
+      "text": "A table that every signed-in person or everybody can newly change, delete, or add to with no account is found, and the message names the table, the permission and the fix.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/appwrite_rights.rs",
+        "test": "a_table_that_everybody_or_every_signed_in_person_can_newly_change_is_found"
+      }
+    },
+    {
+      "id": "read-stored",
+      "text": "Stored rows that become readable by every signed-in person or everybody are found.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/appwrite_rights.rs",
+        "test": "stored_rows_that_become_readable_are_found"
+      }
+    },
+    {
+      "id": "bucket",
+      "text": "A bucket whose files are newly open to read, upload or delete is found.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/appwrite_rights.rs",
+        "test": "a_bucket_that_is_newly_open_is_found"
+      }
+    },
+    {
+      "id": "new-things",
+      "text": "A new table or bucket that everybody can change is found.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/appwrite_rights.rs",
+        "test": "a_new_table_or_bucket_that_everybody_can_change_is_found"
+      }
+    },
+    {
+      "id": "first-file",
+      "text": "A first config file that opens a table to change is found, and one that only opens a new table to read passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/appwrite_rights.rs",
+        "test": "a_first_config_file_that_opens_a_table_to_change_is_found_and_one_to_read_passes"
+      }
+    },
+    {
+      "id": "disabled",
+      "text": "A table that was disabled counts as closed, so turning it on with open rights is found, and disabling passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/appwrite_rights.rs",
+        "test": "a_table_that_was_disabled_counts_as_closed_and_disabling_passes"
+      }
+    },
+    {
+      "id": "good-twins",
+      "text": "New public catalogues and feeds, narrower or equal rights, team, user and label roles, security switches and function rights pass.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/appwrite_rights.rs",
+        "test": "what_keeps_a_table_as_open_as_before_or_closed_passes"
+      }
+    },
+    {
+      "id": "old-rights",
+      "text": "Open rights of the base pass through a copy for another project, a move between files and a rename, and a wider right there is still found.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/appwrite_rights.rs",
+        "test": "an_open_right_of_the_base_passes_through_edits_copies_renames_and_moves"
+      }
+    },
+    {
+      "id": "unread",
+      "text": "A permission that cannot be read is named and gives no finding.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/appwrite_rights.rs",
+        "test": "a_permission_that_cannot_be_read_is_named_and_not_judged"
+      }
+    }
+  ]
+}

@@ -323,3 +323,21 @@ fn an_open_right_of_the_base_passes_through_edits_copies_renames_and_moves() -> 
         )],
     )
 }
+
+#[test]
+fn a_permission_that_cannot_be_read_is_named_and_not_judged() -> Fine {
+    let repo = shop_of("rights-unread", BASE, &[])?;
+    put(
+        &repo,
+        CONFIG,
+        &orders(&["create(\"users\")", "update(any)"]),
+    )?;
+    let ran = assert_found(&repo, &[])?;
+    let named = "permission 2 of main.orders is not kind(\"role\")";
+    assert!(
+        ran.notes().iter().any(|note| note.contains(named)),
+        "{}",
+        ran.said
+    );
+    Ok(())
+}
