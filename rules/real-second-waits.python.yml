@@ -66,14 +66,40 @@ rule:
       any:
         - kind: while_statement
         - kind: for_statement
-        # A helper inside a test, such as a thread's target, and a method of a fake server do not hold up the test.
-        - kind: function_definition
-          inside: {kind: function_definition, stopBy: end}
+        # A helper inside a test that the test hands off, such as a thread's target, and a method of a fake server do not
+        # hold up the test. A test class has a Test name or a TestCase base.
+        - all:
+            - kind: function_definition
+            - inside: {kind: function_definition, stopBy: end}
+            - any:
+                - inside: {kind: decorated_definition}
+                - all:
+                    - has: {field: name, pattern: $HELPER}
+                    - inside:
+                        kind: function_definition
+                        stopBy: end
+                        all:
+                          - has:
+                              stopBy: end
+                              kind: identifier
+                              pattern: $HELPER
+                              inside:
+                                any:
+                                  - kind: argument_list
+                                  - kind: keyword_argument
+                          - not:
+                              has:
+                                stopBy: end
+                                kind: call
+                                has: {field: function, pattern: $HELPER}
         - kind: function_definition
           inside:
             kind: class_definition
             stopBy: end
-            not: {has: {field: name, regex: '^Test'}}
+            not:
+              any:
+                - has: {field: name, regex: '^Test'}
+                - has: {field: superclasses, regex: 'TestCase\b'}
 constraints:
   DELAY: {regex: '^(?:[1-9][0-9_]*(?:\.[0-9]+)?)$'}
 when:
@@ -86,6 +112,19 @@ bad:
           asyncio.sleep(2.5)
     path: tests/test_sample.py
     lines: [2, 3]
+  - source: |-
+      def test_direct():
+          def later():
+              time.sleep(3)
+          later()
+    path: tests/test_sample.py
+    lines: [3]
+  - source: |-
+      class WaitCase(unittest.TestCase):
+          def test_slow(self):
+              time.sleep(2)
+    path: tests/test_sample.py
+    lines: [3]
   - source: |-
       from freezegun import freeze_time
       def test_ends():
@@ -113,6 +152,7 @@ near:
       def test_timed():
           def later():
               time.sleep(1)
+          threading.Thread(target=later).start()
     path: tests/test_sample.py
   - source: |-
       class SlowApp:
