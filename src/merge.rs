@@ -3,13 +3,14 @@ use crate::decide;
 use crate::decision::Decision;
 use crate::deploy_start::github::is_scheduled;
 use crate::forms::is_object_id;
-use crate::git;
+use crate::git::{self, shell_word};
 use crate::gitlab;
 use crate::host::{Host, PAGE, Run};
 use crate::host_write::{MergePull, Put, WriteHost};
 use crate::settled_review::Settled;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::ExitCode;
 
 const NOTHING: &str = "Nothing was merged.";
@@ -192,8 +193,14 @@ impl Landing<'_> {
         let branch = &found.base.git_ref;
         let author = &found.user.as_ref()?.login;
         let proved = self.host.only_the_author_could_review(repo, branch, author);
+        // Without `--base`, `branch-rules` reads the default branch and develop.
+        let base = if branch == "main" || branch == "develop" {
+            String::new()
+        } else {
+            format!(" --base {}", shell_word(Path::new(branch)))
+        };
         matches!(proved, Ok(true)).then(|| format!(
-            "review-only-owner: the base branch {branch:?} asks for an approving review, and {author:?}, who wrote the pull request, is the only account that can write to {repo}. Nobody can approve their own pull request, and hard-eng never uses an administrator's bypass. Next step for a person: set the required approvals of that branch to 0, and keep its required checks. `hard-eng branch-rules --repo {repo}` shows the rules and prints the repair. Then run the command again."
+            "review-only-owner: the base branch {branch:?} asks for an approving review, and {author:?}, who wrote the pull request, is the only account that can write to {repo}. Nobody can approve their own pull request, and hard-eng never uses an administrator's bypass. Next step for a person: set the required approvals of that branch to 0, and keep its required checks. `hard-eng branch-rules --repo {repo}{base}` shows the rules and prints the repair. Then run the command again."
         ))
     }
 

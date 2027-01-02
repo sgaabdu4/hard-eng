@@ -939,6 +939,8 @@ fn a_review_that_only_the_author_could_give_stops_with_the_step_for_a_person() -
         answer.stopped("review-only-owner: ", puts);
         let step = "set the required approvals of that branch to 0, and keep its required checks";
         assert!(answer.err.contains(step), "{}", answer.err);
+        let shows = format!("`hard-eng branch-rules --repo {REPO} --base {BRANCH}`");
+        assert!(answer.err.contains(&shows), "{}", answer.err);
         assert!(
             answer.err.contains("Next step for a person"),
             "{}",
