@@ -1070,7 +1070,7 @@ fn a_round_on_another_base_does_not_say_that_all_was_read() -> Tested {
         .split_once("in this form:\n{\"diff\":\"")
         .ok_or("no form")?;
     let key = rest.split('"').next().unwrap_or_default();
-    write(&lab.replies, "low.json", &with_key(key, NONE))?;
+    write(&lab.replies, "low.json", &walked(&first.out, &with_key(key, NONE)))?;
     lab.review_on("low", &["--reply", hard_eng::git::path_text(&file)?])?
         .is(0, "clean");
     let second = lab.review(&[])?;
