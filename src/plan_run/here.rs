@@ -206,3 +206,30 @@ impl<'a> Here<'a> {
         self.changed
     }
 }
+
+#[test]
+fn an_untouched_link_is_read_as_the_text_that_it_names() -> Result<(), Box<dyn std::error::Error>> {
+    let folder =
+        crate::private::PrivateFolder::create(&std::env::temp_dir(), "hard-eng-here-test")?;
+    let root = folder.path();
+    let git = |args: &[&str]| -> Result<String, Box<dyn std::error::Error>> {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .output()?;
+        assert!(out.status.success(), "{args:?}");
+        Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+    };
+    git(&["init", "-q"])?;
+    std::os::unix::fs::symlink("price.rb", root.join("link.rb"))?;
+    git(&["add", "-A"])?;
+    git(&["commit", "-q", "-m", "link"])?;
+    let head = git(&["rev-parse", "HEAD"])?;
+    let tree = git(&["rev-parse", "HEAD^{tree}"])?;
+    let changed = BTreeSet::new();
+    let here = Here::new(root, (&head, &head, &head, &tree), &changed)?;
+    assert_eq!(here.at_start("link.rb")?, Some(b"price.rb".to_vec()));
+    Ok(())
+}

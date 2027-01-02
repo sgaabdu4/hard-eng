@@ -3712,3 +3712,57 @@ fn a_branch_pushed_well_within_the_limit_takes_no_more_than_the_limit() -> Fine 
     );
     Ok(())
 }
+
+fn verify_said(project: &Project) -> Result<String, Box<dyn Error>> {
+    let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+    Ok(said(
+        &program.args(["verify", "--base", "origin/main"]).output()?,
+    ))
+}
+
+fn pin(test: &str, name: &str) -> String {
+    format!(
+        r#"{{"schema_version":1,"outcome":"The price is right","scope":"price","undo":"revert","flow":"The same way","criteria":[{{"id":"price","text":"It is one","proof":{{"kind":"pin","file":"{test}","test":"{name}"}}}}]}}"#
+    )
+}
+
+/// #2008: a committed link is a file of the head for the local verify, as it is for the run of the host.
+#[test]
+fn the_local_verify_says_of_a_linked_test_file_what_the_host_says() -> Fine {
+    let mut project = plain("push-pin-linked")?;
+    project.compiled_rules()?;
+    project.commit("tests/test_app.py", "def test_price():\n    assert True\n")?;
+    std::os::unix::fs::symlink("test_app.py", project.root.join("tests/test_link.py"))?;
+    project.commit_all("link")?;
+    project.publish_main()?;
+    let file = "features/price/criteria.json";
+    project.commit(file, &pin("tests/test_link.py", "test_price"))?;
+    let told = verify_said(&project)?;
+    let refused = format!(
+        "proof-failed: the criteria file {file} does not hold at the head commit: row 1 (price): tests/test_link.py is not a regular file of the project"
+    );
+    assert!(told.contains(&refused), "{told}");
+    Ok(())
+}
+
+/// #2008: the local verify reads what the base commit holds, not what a filter made of it on the disk.
+#[test]
+fn the_local_verify_reads_a_filtered_test_file_as_the_base_holds_it() -> Fine {
+    let mut project = plain("push-pin-filtered")?;
+    project.compiled_rules()?;
+    let clean = "sed s/test_shown/test_price/";
+    let smudge = "sed s/test_price/test_shown/";
+    git(&project.root, &["config", "filter.shown.clean", clean])?;
+    git(&project.root, &["config", "filter.shown.smudge", smudge])?;
+    project.commit(".gitattributes", "tests/*.py filter=shown\n")?;
+    project.commit("tests/test_app.py", "def test_shown():\n    assert True\n")?;
+    project.publish_main()?;
+    let file = "features/price/criteria.json";
+    project.commit(file, &pin("tests/test_app.py", "test_shown"))?;
+    let told = verify_said(&project)?;
+    let refused = format!(
+        "proof-failed: the criteria file {file} does not hold at the head commit: row 1 (price): the base holds no test of this name in tests/test_app.py"
+    );
+    assert!(told.contains(&refused), "{told}");
+    Ok(())
+}
