@@ -5,19 +5,20 @@ rule:
   regex: ^["'](production|prod)["']$
   any:
     - follows: {regex: '^\?\?$'}
+      not: {follows: {stopBy: end, regex: &mode '(^|\.)(NODE_ENV|MODE|BABEL_ENV)$|\[\s*["''](NODE_ENV|MODE|BABEL_ENV)["'']\s*\]$'}}
       inside:
         kind: if_null_expression
         all:
-          - not: {regex: &mode '\b(NODE_ENV|MODE|BABEL_ENV)\b'}
           - not: {inside: {kind: map_element, has: {field: key, regex: '^["'']environment["'']$'}}}
           - not: {inside: {kind: named_argument, has: {kind: label, regex: '^environment\s*:'}}}
     - inside: {kind: optional_formal_parameters, field: default_value}
     - inside:
         kind: named_argument
         has: {kind: label, regex: '^defaultValue\s*:'}
+        not: {follows: {kind: string_literal, regex: '^["''](NODE_ENV|MODE|BABEL_ENV)["'']$', stopBy: end}}
         inside:
           kind: arguments
-          inside: {regex: '^(const\s+)?String\s*\.\s*fromEnvironment\b', not: {regex: *mode}}
+          inside: {regex: '^(const\s+)?String\s*\.\s*fromEnvironment\b'}
     - inside:
         kind: return_statement
         any:
@@ -26,13 +27,30 @@ rule:
               field: consequence
               has:
                 field: condition
-                regex: '!\s*[\w$(]|(^|[^!=])==\s*null\b|\bnull\s*==[^=]|\.isEmpty\b'
-                not: {regex: *mode}
+                any:
+                  - &gap
+                    any:
+                      - kind: unary_expression
+                        regex: '^!'
+                        not: {has: {regex: *mode}}
+                      - kind: equality_expression
+                        regex: '(^|[^!=])==\s*null$|^null\s*==[^=]'
+                        not: {has: {regex: *mode}}
+                      - kind: member_expression
+                        regex: '\.isEmpty$'
+                        not: {has: {field: object, regex: *mode}}
+                  - has: {stopBy: end, any: [*gap]}
           - inside:
               kind: block
               inside: *missing
 ---
 bad:
+  - source: |-
+      String site(String? name) {
+        if (name == null && MODE != 'test') return 'production';
+        return name;
+      }
+    lines: [2]
   - source: |-
       String site(String? name) => name ?? 'production';
       void read({String site = 'production'}) {}

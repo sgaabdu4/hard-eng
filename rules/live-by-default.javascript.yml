@@ -9,7 +9,7 @@ rule:
         kind: binary_expression
         field: right
         all:
-          - not: {has: {field: left, regex: &mode '\b(NODE_ENV|MODE|BABEL_ENV)\b'}}
+          - not: {has: {field: left, regex: &mode '(^|\.)(NODE_ENV|MODE|BABEL_ENV)$|\[["''](NODE_ENV|MODE|BABEL_ENV)["'']\]$'}}
           - not: {inside: {kind: pair, has: {field: key, regex: '^["'']?environment["'']?$'}}}
     - inside: {kind: object_assignment_pattern, field: right, not: {has: {field: left, regex: *mode}}}
     - inside: {kind: assignment_pattern, field: right, not: {has: {field: left, regex: *mode}}}
@@ -21,13 +21,31 @@ rule:
               field: consequence
               has:
                 field: condition
-                regex: '!\s*[\w$(]|(^|[^!=])===?\s*(null|undefined)\b|\b(null|undefined)\s*===?[^=]|\.isEmpty\b'
-                not: {regex: *mode}
+                has:
+                  stopBy: end
+                  any:
+                    - kind: unary_expression
+                      regex: '^!'
+                      not: {has: {field: argument, regex: *mode}}
+                    - kind: binary_expression
+                      regex: '(^|[^!=])===?\s*(null|undefined)$|^(null|undefined)\s*===?[^=]'
+                      all:
+                        - not: {has: {field: left, regex: *mode}}
+                        - not: {has: {field: right, regex: *mode}}
+                    - kind: member_expression
+                      regex: '\.isEmpty$'
+                      not: {has: {field: object, regex: *mode}}
           - inside:
               kind: statement_block
               inside: *missing
 ---
 bad:
+  - source: |-
+      export function site(name) {
+        if (!name && import.meta.env.MODE !== "test") return "production";
+        return name;
+      }
+    lines: [2]
   - source: |-
       const site = name?.trim() || "production";
       export function read(site = "prod") {
