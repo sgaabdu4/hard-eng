@@ -27,6 +27,8 @@ const REMOVES: &str = "schema-removes-data";
 const TYPE: &str = "schema-changes-type";
 const BREAKS: &str = "schema-breaks-old-code";
 const UNREAD: &str = "schema-unread";
+const OPEN_TABLE: &str = "database-open-table";
+const OPEN_BUCKET: &str = "storage-open-bucket";
 const CHANGED: &str = "migration-changed";
 const KEEP: &str = "add the new shape beside the old one, under a name that does not hold the old name, and move the code and the data; a later change may remove the old one when no file names it";
 const STAYS: &str = "no approval lets this pass, so keep it";
@@ -97,11 +99,13 @@ pub(crate) struct Source {
     included: Vec<(&'static str, Result<String, String>)>,
 }
 
-/// What the files of one change share: what its earlier migrations made, and the config files that stay.
+/// What the files of one change share: what its earlier migrations made, and the config files that stay
+/// or were at the base.
 #[derive(Default)]
 pub(crate) struct Seen {
     tables: migration::Tables,
     held: Vec<Source>,
+    held_at_base: Vec<Source>,
     removals: Vec<uses::Held>,
     /// What the migrations of each folder with a removal define.
     definitions: BTreeMap<String, definitions::Definitions>,
@@ -118,7 +122,9 @@ pub(crate) fn step(
 ) -> Told {
     let mut told = Told::default();
     match kind(path) {
-        Some(Kind::Appwrite) => appwrite::step(base, head, &seen.held, &mut told),
+        Some(Kind::Appwrite) => {
+            appwrite::step(base, head, &seen.held, &seen.held_at_base, &mut told);
+        }
         // Each other schema file is SQL, also one that only a `wrangler` file makes known.
         _ => match base {
             Some(before) if head.is_none_or(|head| head.text != before.text) => {
@@ -429,6 +435,22 @@ pub(crate) fn in_named_folders<'a>(
         .collect())
 }
 
+/// Each config file of the base, when the change holds one, so that `paths` are read in one call.
+fn configs_at_base(
+    root: &Path,
+    ids: &BTreeMap<String, String>,
+    paths: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let is_config = |path: &String| kind(path) == Some(Kind::Appwrite);
+    if !paths.iter().any(is_config) {
+        return BTreeSet::new();
+    }
+    ids.keys()
+        .filter(|path| is_config(path) && may_read(path) && !foreign::is_foreign(root, path))
+        .cloned()
+        .collect()
+}
+
 /// Adds the findings and the unread parts of each changed schema file.
 pub(crate) fn judge(
     root: &Path,
@@ -446,10 +468,20 @@ pub(crate) fn judge(
         return Ok(());
     }
     let ids = git::blob_ids(root, base)?;
+    let others = configs_at_base(root, &ids, &paths);
+    let befores = texts_at(root, &ids, paths.union(&others).cloned())?;
+    let held_at_base = others
+        .iter()
+        .filter_map(|path| befores.get(path)?.clone())
+        .map(|text| Source {
+            text,
+            included: Vec::new(),
+        })
+        .collect();
     let mut judging = Judging {
         root,
         ids: &ids,
-        befores: texts_at(root, &ids, paths.iter().cloned())?,
+        befores,
         d1: d1.clone(),
         arrived: BTreeMap::new(),
         is_history: base == git::EMPTY_TREE || base == crate::packages::EMPTY_TREE_SHA256,
@@ -473,7 +505,10 @@ pub(crate) fn judge(
             _ => configs.push(path),
         }
     }
-    let mut seen = Seen::default();
+    let mut seen = Seen {
+        held_at_base,
+        ..Seen::default()
+    };
     if configs.iter().any(|path| !root.join(path).exists()) {
         seen.held = files::configs_now(root)?;
     }

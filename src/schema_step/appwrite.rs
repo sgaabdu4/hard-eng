@@ -7,10 +7,18 @@ use model::{Lines, Model, model, text_of};
 use serde_json::Value;
 
 mod model;
+mod rights;
 pub(super) use model::LISTS;
 
 /// The findings of one file. `held` are the other config files, which stand for a file that is gone.
-pub(super) fn step(base: Option<&Source>, head: Option<&Source>, held: &[Source], told: &mut Told) {
+/// `held_at_base` are the config files of the base, which say what was open before.
+pub(super) fn step(
+    base: Option<&Source>,
+    head: Option<&Source>,
+    held: &[Source],
+    held_at_base: &[Source],
+    told: &mut Told,
+) {
     let mut unread = Vec::new();
     let now = head.map(|source| model(source, &mut unread));
     for why in unread.drain(..) {
@@ -29,10 +37,7 @@ pub(super) fn step(base: Option<&Source>, head: Option<&Source>, held: &[Source]
         Some(Ok(model)) => Some(model),
         None => None,
     };
-    let Some(base) = base else {
-        return;
-    };
-    let before = match model(base, &mut unread) {
+    let before = match base.map(|base| model(base, &mut unread)).transpose() {
         Ok(before) => before,
         Err(why) => {
             told.skip(1, format!("the base version cannot be read, {why}"));
@@ -42,9 +47,21 @@ pub(super) fn step(base: Option<&Source>, head: Option<&Source>, held: &[Source]
     for why in unread {
         told.skip(1, format!("in the base version, {why}"));
     }
+    let lines = Lines::of(head);
+    if let Some(now) = &now {
+        let others: Vec<Model> = held_at_base
+            .iter()
+            .filter_map(|source| model(source, &mut Vec::new()).ok())
+            .collect();
+        let all: Vec<&Model> = before.iter().chain(&others).collect();
+        rights::opened(&all, now, &lines, told);
+    }
+    let Some(before) = before else {
+        return;
+    };
     let now = now.unwrap_or_else(|| union(&before, held));
     told.staying = now.names();
-    compare(&before, &now, &Lines::of(head), head.is_some(), told);
+    compare(&before, &now, &lines, head.is_some(), told);
 }
 
 /// The files of the same project that stay, as one.
@@ -252,7 +269,7 @@ mod tests {
         let (base, head) = (base.map(alone), head.map(alone));
         let held: Vec<Source> = held.iter().map(|text| alone(text)).collect();
         let mut told = Told::default();
-        step(base.as_ref(), head.as_ref(), &held, &mut told);
+        step(base.as_ref(), head.as_ref(), &held, &[], &mut told);
         told.findings.iter().map(|one| one.rule).collect()
     }
 
@@ -352,7 +369,7 @@ mod tests {
         let old = table("{\"size\":40},{\"key\":\"c\"}");
         let head = table("{\"key\":\"title\",\"required\":true}");
         let mut told = Told::default();
-        step(Some(&alone(&old)), Some(&alone(&head)), &[], &mut told);
+        step(Some(&alone(&old)), Some(&alone(&head)), &[], &[], &mut told);
         let found: Vec<&str> = told.findings.iter().map(|one| one.rule).collect();
         assert_eq!(found, ["schema-removes-data"], "only the lost column c");
         let named = told.unread.iter().map(|one| one.why.as_str());
@@ -387,7 +404,8 @@ mod tests {
             (Some("{}"), r#"{"tables":{}}"#),
         ] {
             let mut told = Told::default();
-            step(base.map(alone).as_ref(), Some(&alone(head)), &[], &mut told);
+            let (base, head_source) = (base.map(alone), alone(head));
+            step(base.as_ref(), Some(&head_source), &[], &[], &mut told);
             assert_eq!(told.findings, [], "{head}");
             assert_eq!(told.unread.len(), 1, "{head}");
         }

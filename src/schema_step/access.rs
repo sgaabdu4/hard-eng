@@ -7,7 +7,7 @@
 use super::definitions::read::{Code, Lines};
 use super::folders::{is_in, is_rollback, is_schema, is_sql, natural};
 use super::pieces::{self, Dialect, is_blank};
-use super::{Judged, UNREAD, dumps, files, foreign, texts_at};
+use super::{Judged, OPEN_TABLE, UNREAD, dumps, files, foreign, texts_at};
 use crate::git::{self, Change};
 use crate::work::CheckError;
 use names::{Key, shown};
@@ -23,7 +23,6 @@ mod policy;
 mod project;
 mod state;
 
-const OPEN_TABLE: &str = "database-open-table";
 const OPEN_VIEW: &str = "database-open-view";
 const IDLE_POLICY: &str = "database-idle-policy";
 const SLOW_POLICY: &str = "database-slow-policy";

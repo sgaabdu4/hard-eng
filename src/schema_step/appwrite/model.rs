@@ -1,6 +1,7 @@
 //! The stored things that a config file names.
 
 use super::super::Source;
+use super::rights::{Rights, rights};
 use crate::plain::{self, Object};
 use jsonc_parser::ast;
 use jsonc_parser::common::Ranged;
@@ -20,6 +21,7 @@ pub(super) struct Table {
     pub(super) at: At,
     pub(super) name: Option<String>,
     pub(super) columns: BTreeMap<String, Column>,
+    pub(super) rights: Rights,
     /// A column of the list has no name, so a column that is not in `columns` may still be there.
     pub(super) has_unread: bool,
 }
@@ -32,6 +34,7 @@ pub(super) struct Model {
     pub(super) tables: BTreeMap<(String, String), Table>,
     pub(super) buckets: BTreeMap<String, At>,
     pub(super) bucket_names: BTreeMap<String, String>,
+    pub(super) bucket_rights: BTreeMap<String, Rights>,
     /// The line of the first list of each kind, for an entry that is gone from it.
     pub(super) lists: BTreeMap<&'static str, At>,
 }
@@ -110,6 +113,8 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
     for (name, inner) in TABLES {
         for (at, id, entry) in entries(&file, name, "$id", unread) {
             let database = text_of(entry, "databaseId").unwrap_or_default();
+            let of = format!("{database}.{id}");
+            let opens = rights(entry, vec![(name, at)], &of, unread);
             let table = model
                 .tables
                 .entry((database.to_owned(), id.to_owned()))
@@ -117,8 +122,10 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
                     at: vec![(name, at)],
                     name: text_of(entry, "name").map(str::to_owned),
                     columns: BTreeMap::new(),
+                    rights: Rights::default(),
                     has_unread: false,
                 });
+            table.rights.add(opens);
             let unread_before = unread.len();
             for (column, key, value) in entries(entry, inner, "key", unread) {
                 let held = Column {
@@ -141,6 +148,13 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
             model.bucket_names.insert(id.to_owned(), name.to_owned());
         }
         model.buckets.insert(id.to_owned(), vec![("buckets", at)]);
+        let of = format!("the bucket {id}");
+        let opens = rights(entry, vec![("buckets", at)], &of, unread);
+        model
+            .bucket_rights
+            .entry(id.to_owned())
+            .or_default()
+            .add(opens);
     }
     if file.contains_key("buckets") {
         model.lists.insert("buckets", vec![("buckets", usize::MAX)]);

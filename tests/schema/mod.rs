@@ -5,6 +5,7 @@ use hard_eng::record::Outcome;
 use std::error::Error;
 use std::fs;
 
+pub mod appwrite_rights;
 pub mod definitions;
 pub mod escapes;
 pub mod folders;
