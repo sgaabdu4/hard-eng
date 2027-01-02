@@ -649,11 +649,15 @@ fn a_git_alias_is_judged_by_the_command_it_runs() -> Tested {
             "git-send-pack --force ../remote/r.git main",
             "\"$(git --exec-path)\"/git-send-pack ../remote/r.git main",
             "/usr/lib/git-core/git-http-push https://example.com/r.git main",
+            "\"$(git --exec-path)\"/git-Send-Pack ../remote/r.git main",
         ],
         Some("past the pre-push hook"),
     ));
     rows.extend(all(
-        &["\"$(git --exec-path)\"/git-commit --no-verify -m x"],
+        &[
+            "\"$(git --exec-path)\"/git-commit --no-verify -m x",
+            "/usr/lib/git-core/Git-Commit --no-verify -m x",
+        ],
         Some(SKIP),
     ));
     // 33 aliases one through another, each one other, end in a status.

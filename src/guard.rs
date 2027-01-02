@@ -352,7 +352,7 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
 }
 
 /// Why a push is refused when the command holds more shell texts than the guard reads.
-pub(crate) const UNREAD_PUSH: &str = "The guard reads 1000 shell texts of a command, and a text past them can push. Next step: run the push in a command of its own.";
+pub(crate) const UNREAD_PUSH: &str = "The guard reads 1000 shell texts of a command, and a text past them can push. Next step: split the command into shorter ones.";
 
 /// The folder of each `git push` in the command that sends something, as far as plain words name it. Nothing when
 /// the command holds more texts than the guard reads, because one left unread can push from any folder.
@@ -879,8 +879,10 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) -> Vec<Argument> {
         }
     }
     // Git's own programs run by their own name as `git <name>` does.
+    // A disk that reads names in any capitals finds git-push for Git-PUSH.
     let sent = call.words.first().and_then(|first| {
-        let name = program(&first.text).strip_prefix("git-")?;
+        let lowered = program(&first.text).to_ascii_lowercase();
+        let name = lowered.strip_prefix("git-")?;
         installed::is_git_command(name).then(|| name.to_owned())
     });
     if let Some(sent) = sent {

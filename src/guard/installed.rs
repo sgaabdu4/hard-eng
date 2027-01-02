@@ -20,12 +20,20 @@ pub(super) fn is_git_command(name: &str) -> bool {
         return true;
     }
     // A disk that reads names in any capitals finds git-push for PUSH, so such a name is judged as an alias too.
-    !name.is_empty()
-        && name == name.to_ascii_lowercase()
-        && !name.contains(['/', '\\'])
-        && folders()
-            .iter()
-            .any(|folder| is_program(&folder.join(format!("git-{name}"))))
+    if name.is_empty() || name != name.to_ascii_lowercase() || name.contains(['/', '\\']) {
+        return false;
+    }
+    // One command can name the same alias many times, and the files stay the same while the guard reads it.
+    thread_local! {
+        static FOUND: std::cell::RefCell<HashMap<String, bool>> = std::cell::RefCell::default();
+    }
+    FOUND.with_borrow_mut(|found| {
+        *found.entry(name.to_owned()).or_insert_with(|| {
+            folders()
+                .iter()
+                .any(|folder| is_program(&folder.join(format!("git-{name}"))))
+        })
+    })
 }
 
 /// The folders where Git looks for a command `git-<name>`: its own folder of commands, then PATH.

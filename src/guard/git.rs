@@ -454,7 +454,7 @@ pub(super) fn judge(
 }
 
 /// The folder of this command, when it is a push that sends something, the texts that its aliases run, and the folder
-/// where they run. An alias is judged by what it runs: a read alias is no push.
+/// where those texts start. An alias is judged by what it runs: a read alias is no push.
 pub(super) fn pushed_from(
     words: &[Word],
     cwd: &Path,
@@ -475,14 +475,15 @@ pub(super) fn pushed_from(
         Ok(texts) => (texts, false),
         Err(_) => (Vec::new(), true),
     };
+    // The texts of the aliases carry the folder and repository of the command, so they run from where it starts.
     let Some((subcommand, rest)) = words.get(at..).and_then(<[Word]>::split_first) else {
-        return (None, texts, folder);
+        return (None, texts, cwd.to_owned());
     };
     let is_dry = |word: &Word| matches!(&*word.text, "-n" | "--dry-run");
     let lowered = subcommand.text.to_ascii_lowercase();
     let pushes = unread || !subcommand.is_known() || SENDS.contains(&lowered.as_str());
-    let pushed = (pushes && !rest.iter().any(is_dry)).then(|| folder.clone());
-    (pushed, texts, folder)
+    let pushed = (pushes && !rest.iter().any(is_dry)).then_some(folder);
+    (pushed, texts, cwd.to_owned())
 }
 
 /// The words after `git submodule foreach`.

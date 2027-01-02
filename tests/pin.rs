@@ -2314,6 +2314,19 @@ fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
         hard_eng::git::shown(&project.root)
     );
     let hidden = format!("sh -c 'git push origin change'{after}");
+    // An alias of a clone that the command names by a relative folder pushes from that clone.
+    let parent = project.root.parent().ok_or("no parent")?;
+    let name = project
+        .root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("name")?;
+    let near = format!("git -C {name} pf origin change");
+    let input = serde_json::json!({
+        "tool_name": "Bash", "tool_input": { "command": near }, "cwd": parent,
+    });
+    let told = project.hook("PreToolUse", &input)?;
+    assert!(told.contains("pre-push hook of your own"), "{near}: {told}");
     for (from, push) in [(&project, &hidden), (&start, &far)] {
         let told = from.guard(push)?;
         for part in ["\"deny\"", "1000 shell texts", "Next step: "] {
