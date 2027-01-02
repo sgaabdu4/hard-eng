@@ -406,8 +406,9 @@ pub(crate) fn measure(program: &Path, open: &str, pages: &[Asked<'_>]) -> Result
     Ok(times)
 }
 
-fn seconds(time: u32) -> String {
-    format!("{:.1} s", f64::from(time) / 1000.0)
+/// A time in hundredths of a second, given in milliseconds.
+fn seconds(hundredths: u32) -> String {
+    format!("{:.2} s", f64::from(hundredths) / 100.0)
 }
 
 /// Whether a page is loaded again in a later take: a head over the limit, and in the last take not where the base
@@ -428,7 +429,8 @@ pub(crate) fn judge(route: &str, base: Option<u32>, head: u32) -> Option<String>
     }
     let screen = screen_text(route, None, PHONE);
     let at_base = match base {
-        Some(time) => format!("the base takes {}", seconds(time)),
+        // Rounded down, and the head up, so a time over the limit never reads as the limit.
+        Some(time) => format!("the base takes {}", seconds(time / 10)),
         None => "the base has no such page or did not load".to_owned(),
     };
     Some(match head {
@@ -437,7 +439,7 @@ pub(crate) fn judge(route: &str, base: Option<u32>, head: u32) -> Option<String>
         ),
         _ => format!(
             "{screen}: the page stays white for {} before its first content at the speed of a phone, over the limit of 1 s; {at_base}. Show content first and load the rest after",
-            seconds(head)
+            seconds(head.div_ceil(10))
         ),
     })
 }
@@ -453,6 +455,14 @@ mod tests {
         assert_eq!(phone_time(1300.0, 1200.0, 6.5), 1300);
         assert_eq!(phone_time(1700.0, 0.0, 26.0), 1700);
         assert_eq!(phone_time(1700.0, 9000.0, 26.0), 850);
+    }
+
+    #[test]
+    fn a_time_over_the_limit_never_reads_as_the_limit() {
+        let line = judge("/", Some(49), 1001);
+        assert!(
+            line.is_some_and(|line| line.contains("for 1.01 s") && line.contains("takes 0.04 s"))
+        );
     }
 
     #[test]
