@@ -37,6 +37,22 @@ const APPLE_TEXT: &str = include_str!("../../text/apple.yml");
 const APPLE_ENV: &str = "
       BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || format('origin/{0}', github.event.repository.default_branch) }}
       HARD_ENG_APPLE: ${{ needs.apple.result }}";
+/// The names under which GitHub lists the steps that the written jobs may skip: the cache step of `text/ci.yml`, by
+/// its full pin, and the two steps of Safari.
+pub(crate) fn skipped_steps() -> Vec<String> {
+    let cache = WORKFLOW_TEXT.lines().find_map(|line| {
+        let uses = line.trim_start().strip_prefix("- uses: ")?;
+        let uses = uses.split_whitespace().next()?;
+        uses.starts_with("actions/cache@")
+            .then(|| format!("Run {uses}"))
+    });
+    let safari = [SAFARI, SAFARI_PACKAGES].into_iter().filter_map(|step| {
+        let name = step.lines().next()?.trim_start().strip_prefix("- name: ")?;
+        Some(name.to_owned())
+    });
+    cache.into_iter().chain(safari).collect()
+}
+
 const PACKAGES: &str =
     r#""$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts"#;
 /// Each job asks, because the jobs share one cache of the tools and the first to end fills it.
