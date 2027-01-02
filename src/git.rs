@@ -2035,12 +2035,6 @@ pub(crate) fn moved_aside(
     wanted: &BTreeSet<&str>,
 ) -> Result<BTreeMap<String, (String, Option<String>)>, GitError> {
     let text = |bytes: Option<Vec<u8>>| bytes.and_then(|bytes| String::from_utf8(bytes).ok());
-    let shared = |old: &str, now: &str| {
-        let old = counted(old);
-        let lines = counted(now).into_iter();
-        let shared = lines.map(|(line, count)| old.get(&line).map_or(0, |held| count.min(*held)));
-        shared.sum::<usize>()
-    };
     if wanted.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -2103,19 +2097,21 @@ pub(crate) fn moved_texts_beside_their_tests(
     Ok(olds)
 }
 
-/// How often each line stands in a text, without the lines that hold no word. What a formatter
-/// changes in a line does not count.
 /// Whether less than half of the lines of a file's text now were in its old text, so the old text may have moved to another file.
 pub(crate) fn mostly_left(old: &str, now: &str) -> bool {
-    let old = counted(old);
-    let lines = counted(now);
-    let shared: usize = lines
-        .iter()
-        .map(|(line, count)| old.get(line).map_or(0, |held| (*count).min(*held)))
-        .sum();
-    shared * 2 < lines.values().sum()
+    shared(old, now) * 2 < counted(now).values().sum()
 }
 
+/// How many lines of the text now stand in the old text too.
+fn shared(old: &str, now: &str) -> usize {
+    let old = counted(old);
+    let lines = counted(now).into_iter();
+    let shared = lines.map(|(line, count)| old.get(&line).map_or(0, |held| count.min(*held)));
+    shared.sum()
+}
+
+/// How often each line stands in a text, without the lines that hold no word. What a formatter
+/// changes in a line does not count.
 fn counted(text: &str) -> std::collections::HashMap<String, usize> {
     let mut lines = std::collections::HashMap::new();
     let has_word = |line: &&str| line.contains(char::is_alphanumeric);
