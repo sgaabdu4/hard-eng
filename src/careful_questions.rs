@@ -92,7 +92,7 @@ pub(crate) fn questions(top: &Path, from: &str, to: &str) -> Result<String, GitE
             && file
                 .text
                 .lines()
-                .any(|line| is_code(line) && touches_rights(line))
+                .any(|line| is_code(&file.path, line) && touches_rights(line))
         {
             rights.push(format!("  {} (removed file)\n", file.path));
         }
@@ -119,7 +119,7 @@ pub(crate) fn questions(top: &Path, from: &str, to: &str) -> Result<String, GitE
             }
             None => {}
         }
-        let code = || file.text.lines().filter(|line| is_code(line));
+        let code = || file.text.lines().filter(|line| is_code(&file.path, line));
         let is_twilio = file.text.contains("twilio");
         let sends_here =
             |line: &str| sends_a_message(line) || is_twilio && line.contains("messages.create(");
@@ -161,16 +161,20 @@ fn added_lines(file: &ChangedText) -> Vec<(usize, &str)> {
         .enumerate()
         .map(|(row, line)| (row + 1, line.trim()))
         .filter(|(number, line)| {
-            u32::try_from(*number).is_ok_and(|number| added.contains(&number)) && is_code(line)
+            u32::try_from(*number).is_ok_and(|number| added.contains(&number))
+                && is_code(&file.path, line)
         })
         .collect()
 }
 
 /// Whether the line holds more than a comment or an import.
-fn is_code(line: &str) -> bool {
+fn is_code(path: &str, line: &str) -> bool {
     let line = line.trim_start();
+    // In SQL and other files a line that starts with `from` names what is read.
+    let is_from_import = path.ends_with(".py") && line.starts_with("from ");
     !line.is_empty()
-        && !["//", "#", "*", "/*", "--", "import ", "from ", "export *"]
+        && !is_from_import
+        && !["//", "#", "*", "/*", "--", "import ", "export *"]
             .iter()
             .any(|start| line.starts_with(start))
 }
@@ -179,7 +183,7 @@ fn is_code(line: &str) -> bool {
 fn loses_rights(file: &ChangedText) -> bool {
     let left: BTreeSet<&str> = file.text.lines().map(str::trim).collect();
     let mut before = file.before().lines().map(str::trim);
-    before.any(|line| is_code(line) && !left.contains(line) && touches_rights(line))
+    before.any(|line| is_code(&file.path, line) && !left.contains(line) && touches_rights(line))
 }
 
 fn touches_rights(line: &str) -> bool {
