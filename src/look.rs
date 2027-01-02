@@ -16,7 +16,7 @@ use crate::screen_owed::{self, Before, Owed, drawing, format, owed_between};
 use crate::screen_run::pictures::{LIST, Pictured};
 use crate::work::{CheckError, TempFolder, io, load};
 use serde::{Deserialize, Serialize};
-pub(crate) use shelf::folder;
+pub(crate) use shelf::{KEPT, MARKED, locked};
 use shelf::{Shelf, State};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;

@@ -33,11 +33,11 @@ pub(crate) fn part(root: &Path, from: &str) -> Result<(String, String), String> 
     if remotes.iter().any(|address| address.contains("gitlab")) {
         return Ok(Default::default());
     }
+    // Held while the pictures are read and written, so that no `look` of another worktree removes one.
+    let (looks, _lock) = look::locked(root).map_err(|error| error.to_string())?;
     let mut pairs = look::pairs(root, from).map_err(|error| error.to_string())?;
-    pairs.extend(kept(root, from)?);
-    let marks = look::folder(root)
-        .map_err(|error| error.to_string())?
-        .join("marked");
+    pairs.extend(kept(root, from, &looks.join(look::KEPT))?);
+    let marks = looks.join(look::MARKED);
     let mut shown = Vec::new();
     let mut small = 0;
     for pair in pairs {
@@ -143,14 +143,11 @@ fn test_folders(root: &Path, head: &str) -> BTreeSet<String> {
 }
 
 /// The pictures of tests that the branch changes or adds, written out of Git.
-fn kept(root: &Path, from: &str) -> Result<Vec<Pair>, String> {
+fn kept(root: &Path, from: &str, folder: &Path) -> Result<Vec<Pair>, String> {
     let told = |error: git::GitError| error.0;
     let head = git::resolve(root, "HEAD").map_err(told)?;
     let changed =
         crate::regression_run::changed(root, from, &head).map_err(|error| error.to_string())?;
-    let folder = look::folder(root)
-        .map_err(|error| error.to_string())?
-        .join("kept");
     let mut pairs = Vec::new();
     // The test folders are listed once, and only when a picture outside the folders of the test tools asks.
     let folders = OnceCell::new();
@@ -165,7 +162,7 @@ fn kept(root: &Path, from: &str) -> Result<Vec<Pair>, String> {
             let Some(bytes) = git::file_at(root, rev, &name).map_err(told)? else {
                 return Ok(None);
             };
-            stored(&folder, &format!("{file} {rev}"), &bytes).map(Some)
+            stored(folder, &format!("{file} {rev}"), &bytes).map(Some)
         };
         if let Some(after) = write(&head)? {
             pairs.push(Pair {

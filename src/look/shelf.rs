@@ -14,6 +14,9 @@ const FORMAT: u32 = 1;
 const MOST_TAKEN: usize = 40;
 const MOST_LOOKS: usize = 2000;
 const FILE: &str = "looks.json";
+/// The folders of the pictures that `request write` tells to attach. They stay, also after a later look.
+pub(crate) const MARKED: &str = "marked";
+pub(crate) const KEPT: &str = "kept";
 /// The name under which a picture holds the first commit that looked like it, when the list of that commit is gone. An older
 /// program in another worktree reads no field that it does not know.
 const FIRST: &str = "first commit";
@@ -101,6 +104,21 @@ pub(crate) fn folder(root: &Path) -> Result<PathBuf, CheckError> {
     Ok(data.join("looks").join(sha256_hex(of_project.as_bytes())))
 }
 
+/// The folder of the looks, made and held for as long as the file stays open.
+pub(crate) fn locked(root: &Path) -> Result<(PathBuf, fs::File), CheckError> {
+    let folder = folder(root)?;
+    // The pictures can show data of people, so only this account may look into it.
+    let mut maker = fs::DirBuilder::new();
+    maker
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .map_err(io)?;
+    let lock = fs::File::create(folder.join("lock")).map_err(io)?;
+    lock.lock().map_err(io)?;
+    Ok((folder, lock))
+}
+
 pub(super) fn read(root: &Path) -> Result<State, CheckError> {
     let file = folder(root)?.join(FILE);
     let bytes = match fs::read(&file) {
@@ -138,16 +156,7 @@ pub(super) struct Shelf {
 
 impl Shelf {
     pub fn open(root: &Path) -> Result<Self, CheckError> {
-        let folder = folder(root)?;
-        // The pictures can show data of people, so only this account may look into it.
-        let mut maker = fs::DirBuilder::new();
-        maker
-            .recursive(true)
-            .mode(0o700)
-            .create(&folder)
-            .map_err(io)?;
-        let lock = fs::File::create(folder.join("lock")).map_err(io)?;
-        lock.lock().map_err(io)?;
+        let (folder, lock) = locked(root)?;
         Ok(Self {
             state: read(root)?,
             folder,
@@ -167,14 +176,16 @@ impl Shelf {
         self.clear()
     }
 
-    /// Removes each folder of pictures that no kept list names.
+    /// Removes each folder of pictures that no kept list names, and that no request attaches.
     fn clear(&self) -> Result<(), CheckError> {
         let screens = self.state.taken.iter().flat_map(|taken| &taken.screens);
         let named: BTreeSet<&str> = screens.map(|seen| seen.files.as_str()).collect();
         for entry in fs::read_dir(&self.folder).map_err(io)? {
             let entry = entry.map_err(io)?;
             let name = entry.file_name();
-            let is_named = name.to_str().is_some_and(|name| named.contains(name));
+            let is_named = name
+                .to_str()
+                .is_some_and(|name| [MARKED, KEPT].contains(&name) || named.contains(name));
             if entry.file_type().map_err(io)?.is_dir() && !is_named {
                 fs::remove_dir_all(entry.path()).map_err(io)?;
             }

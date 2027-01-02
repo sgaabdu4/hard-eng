@@ -486,6 +486,39 @@ fn write_attaches_each_picture_once_when_two_screens_look_alike() -> Tested {
     Ok(())
 }
 
+/// The options of `request write` name files that stay until the request is opened, also after a `look`.
+#[test]
+fn the_pictures_of_a_request_stay_after_a_look() -> Tested {
+    let root = project("request-look", "Kept", &[])?;
+    git(&root, &["checkout", "-q", "main"])?;
+    let file = root.join("test/goldens/home.png");
+    std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+    std::fs::write(&file, picture(800, 600, [0; 4])?)?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "white"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(&root, &["checkout", "-q", "-b", "next"])?;
+    std::fs::write(&file, picture(800, 600, [300, 200, 420, 280])?)?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "a block"])?;
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let files = attached(&ran.err);
+    assert_eq!(files.len(), 2, "{}", ran.err);
+    for command in ["check", "look"] {
+        let ran = command::program()?
+            .args([command, "--base", "main", "--root"])
+            .arg(&root)
+            .current_dir(&root)
+            .output()?;
+        assert!(ran.status.success(), "{ran:?}");
+    }
+    for (file, words) in files {
+        assert!(Path::new(&file).is_file(), "{words}: {file} is gone");
+    }
+    Ok(())
+}
+
 /// The reader of the added plans and of the pictures asks Git once for all files, however many the branch changes.
 #[test]
 fn a_request_of_many_files_starts_git_a_fixed_few_times() -> Tested {
