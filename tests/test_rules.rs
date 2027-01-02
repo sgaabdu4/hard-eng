@@ -1061,5 +1061,13 @@ fn verify_names_no_removed_deno_test_whose_relative_import_changed() -> Fine {
     let records = repo.records(&[JOB])?;
     let record = records.get(JOB).ok_or("no test-rules record")?;
     assert_eq!(record.result, Outcome::Success, "{}", said(&out));
+    let unloaded = format!(
+        "{JOB}: these removed tests do not load against the new code, so they are not judged: {test}:5 one"
+    );
+    assert!(
+        said(&out).lines().any(|line| line == unloaded),
+        "{}",
+        said(&out)
+    );
     Ok(())
 }
