@@ -1,12 +1,14 @@
 {
   "schema_version": 1,
   "outcome": "A version goes into main only with the exact judge's pass in its column, and a tool that moves only with a shadow line: the old and the new tool run on the same input, same findings on the trial, no more CPU.",
-  "scope": "gate.sh (measured, judged_here, tools_moved, has_line), tests/gate.rs and rule 3 of RULES.md. The program does not change. Assumed: the column script writes the exact line as `exact: EXACT PASS: <new> against <old> (...)`; the gate takes it only when <old> is the commit of the last public version and, in a request into main, <new> has the program and packages of HEAD; main itself takes <new> as its request was judged, because a rebase merge leaves that commit on no branch.",
+  "scope": "gate.sh (measured, same_as_main, judged_here, tools_moved, has_line), tests/gate.rs and rule 3 of RULES.md. The program does not change. Assumed: the column script writes the exact line as `exact: EXACT PASS: <new> against <old> (...)`; the gate takes it only when <old> is the commit of the last public version and, in a request into main, <new> has the program and packages of HEAD; main itself takes <new> as its request was judged, because a rebase merge leaves that commit on no branch, and so does a later request that keeps main's column as it is, whose code line still binds it.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     { "id": "exact-line", "text": "A column into main with no line `exact: EXACT PASS` is refused.",
       "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shadow_line" } },
     { "id": "shadow-line", "text": "A tool whose pinned version differs from the last public version needs `shadow: SAME <tool> <old> -> <new>`; a tool that did not move needs none.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shadow_line" } },
+    { "id": "kept-column", "text": "Between the merge and the tag, a later request that keeps main's column passes though the judged commit is on no branch; one that also changes the program is refused.",
       "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shadow_line" } },
     { "id": "column-still-passes", "text": "A measured column with both lines still lets the version into main.",
       "proof": { "kind": "pin", "file": "tests/gate.rs", "test": "the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured" } }

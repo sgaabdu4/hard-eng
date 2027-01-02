@@ -1296,7 +1296,7 @@ fn part_one_judges_a_script_with_the_script_of_the_last_public_version() -> Test
 
 /// Speed is judged by counts of started programs and own instructions: a column into main names the exact judge's pass. A
 /// tool that moves is started as often as before, so the counts cannot see its own cost: it needs a shadow line, the old and
-/// the new tool run on the same input with the same findings.
+/// the new tool run on the same input with the same findings on the trial.
 #[test]
 fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shadow_line() -> Tested
 {
