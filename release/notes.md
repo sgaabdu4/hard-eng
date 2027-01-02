@@ -9,7 +9,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Guide ci:** join small jobs with the same setup; split only one longer than the rest together.
 - **Night run:** a project that releases from a work branch gets a nightly run when that branch has a new commit; check and verify judge its head against the default branch, as the release will.
 - **Stage:** a push after a green merged request reuses its check and verify results again. A cache step that the template skips, and the copies of a record that check keeps for the whole project, no longer make it run them again.
-- **White pages:** `screen` tells a changed page that stays white for more than a second at the speed of a phone, at 390 px, when the base paints it sooner. Chromium only.
+- **White pages:** `screen` tells a changed page that stays white for more than a second at the processor speed of a phone, at 390 px, when the base paints it sooner. Chromium only.
 - **Layouts:** a changed file that wraps the pages of a router Hard Eng cannot read stops the check until a page inside it is named with --route.
 - **Bars past the screen:** a bar at the edge of the screen that stands past it on a phone is a finding.
 - **Stacked branches:** a branch in a stack is pushed, and its request opened, only on the newest commit of the branch below, and each refusal names the step.

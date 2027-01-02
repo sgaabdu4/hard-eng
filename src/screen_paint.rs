@@ -435,10 +435,10 @@ pub(crate) fn judge(route: &str, base: Option<u32>, head: u32) -> Option<String>
     };
     Some(match head {
         WAIT_TIME.. => format!(
-            "{screen}: the page stays white for more than 5 s at the speed of a phone, so a person sees no content; {at_base}"
+            "{screen}: the page stays white for more than 5 s at the processor speed of a phone, so a person sees no content; {at_base}"
         ),
         _ => format!(
-            "{screen}: the page stays white for {} before its first content at the speed of a phone, over the limit of 1 s; {at_base}. Show content first and load the rest after",
+            "{screen}: the page stays white for {} before its first content at the processor speed of a phone, over the limit of 1 s; {at_base}. Show content first and load the rest after",
             seconds(head.div_ceil(10))
         ),
     })

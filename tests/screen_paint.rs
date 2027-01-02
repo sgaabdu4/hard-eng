@@ -92,6 +92,21 @@ fn a_new_page_that_stays_white_is_new_and_no_phone_width_measures_none() -> Fine
 }
 
 #[test]
+fn a_run_with_no_phone_width_says_that_white_pages_are_not_judged() -> Fine {
+    let (base, head) = (app(QUICK)?, app(HELD)?);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+    command
+        .args(["screen", "--base", &base, "--head", &head])
+        .args(["--route", "/", "--width", "375"])
+        .args(screen_app::browser()?)
+        .env("XDG_DATA_HOME", data("paint-no-phone")?);
+    let out = lines(&mut command)?;
+    let line = "screen: not judged: how long a page stays white, because no width is 390 px; add --width 390";
+    assert!(out.contains(line), "{out}");
+    Ok(())
+}
+
+#[test]
 fn a_page_that_got_faster_than_a_blank_base_is_not_new() -> Fine {
     assert_eq!(white(BLANK, HELD)?, Vec::<String>::new());
     Ok(())

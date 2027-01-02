@@ -513,6 +513,9 @@ impl Plan {
     /// The new faults of pages that stay white too long at the width of a phone. A page behind a sign-in is not loaded alone.
     fn white_pages(&self, kept: Option<&Kept<'_>>) -> Vec<String> {
         if !self.widths.contains(&screen_paint::PHONE) {
+            println!(
+                "screen: not judged: how long a page stays white, because no width is 390 px; add --width 390"
+            );
             return Vec::new();
         }
         let Some(program) = &self.browser.clone().or_else(machine_browser) else {
