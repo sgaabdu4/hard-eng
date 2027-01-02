@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A changed archive stops only on the members that the change or a commit brought, and the rules that judge a path judge a member as a file.",
-  "scope": "Only the secrets check of a working tree, a staged file, an earlier commit and a push. Each member with a new name or new bytes is read whole. One clean guide added to text/library/guides.zip gave 2 findings in 0.1.45 (generic-api-key and hard-eng.password) and passes now. Peak memory in debug builds, 6 commits that each add a member to a stored zip, before this work and now: push 135 and 139 MB with 2 MB members, 214 and 204 MB with 4 MB members; check 169 and 175 MB with 2 MB members. Assumed: a member that changed counts all its lines, also those that it held before.",
+  "scope": "Only the secrets check of a working tree, a staged file, an earlier commit and a push. Each member with a new name or new bytes is read whole. One clean guide added to text/library/guides.zip gave 2 findings in 0.1.45 (generic-api-key and hard-eng.password) and passes now. Peak memory (max RSS of children) in debug builds, 6 commits that each add a stored member to a zip, before this work and now, over three measured series: push with 2 MB members 135 to 147 MB and 2.8 to 3.8 s before, 139 to 158 MB and 3.3 to 3.9 s now; push with 4 MB members (refused in both by the 64 MiB limit of issue 2162) 214 to 231 MB before, 204 to 263 MB now; check with 2 MB members 169 MB before, 175 MB now. Assumed: a member that changed counts all its lines, also those that it held before.",
   "undo": "Revert the commit of this request.",
   "flow": [
     "flowchart TD\n  change[Changed<br/>archive] --> all[Read each<br/>member]\n  all --> found[Finding at<br/>the archive]",
