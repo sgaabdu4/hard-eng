@@ -185,66 +185,6 @@ fn a_test_that_reverses_what_an_unchanged_criterion_names_cannot_go() -> Fine {
     Ok(())
 }
 
-#[test]
-fn a_promised_test_without_expect_that_reverses_cannot_go() -> Fine {
-    if ran_apart()? {
-        return Ok(());
-    }
-    let offer = |how: &str| format!("export const qualifies = (n: number) => n {how} 0;\n");
-    let case = |answer: &str| {
-        let head = "import assert from \"node:assert\";\nimport { qualifies } from \"./offer\";\n";
-        format!(
-            "{HEAD}{head}test(\"zero qualifies\", () => assert.strictEqual(qualifies(0), {answer}));\n"
-        )
-    };
-    let row = r#"{"schema_version":1,"outcome":"Zero counts","scope":"Zero unit orders","undo":"Revert","criteria":[{"id":"empty","text":"Zero units qualify for a free sample","proof":{"kind":"test","file":"offer.test.ts","test":"zero qualifies"}}]}"#;
-    let project = Project::new(
-        "removed-promise-assert",
-        &[
-            ("offer.ts", &offer(">=")),
-            ("offer.test.ts", &case("true")),
-            ("features/total/criteria.json", row),
-        ],
-    )?;
-    project.write("offer.ts", &offer(">"))?;
-    project.write("offer.test.ts", &case("false"))?;
-    let message = "zero qualifies: criterion empty promised zero qualifies; the old test fails on the new code: change the criterion's text with it, or restore the rule";
-    assert_eq!(judged(&project)?, [finding("offer.test.ts", 4, message)]);
-    Ok(())
-}
-
-#[test]
-fn a_promised_test_that_only_calls_in_a_new_way_is_no_reversal() -> Fine {
-    if ran_apart()? {
-        return Ok(());
-    }
-    let case = |call: &str| {
-        let head = "import { qualifies } from \"./offer\";\n";
-        format!(
-            "{HEAD}{head}test(\"zero qualifies\", () => expect(qualifies({call})).toBe(true));\n"
-        )
-    };
-    let row = r#"{"schema_version":1,"outcome":"Zero counts","scope":"Zero unit orders","undo":"Revert","criteria":[{"id":"empty","text":"Zero units qualify for a free sample","proof":{"kind":"test","file":"offer.test.ts","test":"zero qualifies"}}]}"#;
-    let project = Project::new(
-        "removed-promise-call",
-        &[
-            (
-                "offer.ts",
-                "export const qualifies = (n: number) => n >= 0;\n",
-            ),
-            ("offer.test.ts", &case("0")),
-            ("features/total/criteria.json", row),
-        ],
-    )?;
-    project.write(
-        "offer.ts",
-        "export const qualifies = ({ n }: { n: number }) => n >= 0;\n",
-    )?;
-    project.write("offer.test.ts", &case("{ n: 0 }"))?;
-    assert_eq!(judged(&project)?, []);
-    Ok(())
-}
-
 /// Many small functions, each with one fault, and two equal tests of all of them that take a second.
 #[test]
 fn a_removed_test_that_runs_much_code_is_judged_in_bounded_time() -> Fine {

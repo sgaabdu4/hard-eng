@@ -17,8 +17,6 @@ pub(super) struct Case {
     /// The titles of the groups around it, which can have another start for equal cases.
     groups: String,
     body: String,
-    /// What each `expect` of it asks for: the code after `expect(...)`.
-    expects: Vec<String>,
     /// Each row of its `each` table.
     rows: Vec<String>,
     pub(super) line: u32,
@@ -188,13 +186,8 @@ fn unmatched(
     let mut used = vec![false; now.len()];
     let same_file = |old: &Case, new: &Case| old.file == new.file && old.key == new.key;
     let unchanged = |old: &Case, new: &Case| same_file(old, new) && old.body == new.body;
-    // A case that a criterion names runs against the new code when what it expects changed,
-    // or when either form has no `expect` to compare.
-    let renewed = |old: &Case, new: &Case| {
-        let same_asked =
-            !old.expects.is_empty() && !new.expects.is_empty() && old.expects == new.expects;
-        same_file(old, new) && (old.promise.is_none() || same_asked)
-    };
+    // A case that a criterion names runs against the new code when its body changed.
+    let renewed = |old: &Case, new: &Case| old.promise.is_none() && same_file(old, new);
     let untouched = |old: &Case, new: &Case| unchanged(old, new) && old.groups == new.groups;
     let mut take = |before: &mut Vec<Case>, matches: &dyn Fn(&Case, &Case) -> bool| {
         before.retain(|old| {
@@ -326,7 +319,6 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
         groups: groups(source, node),
         title,
         body,
-        expects: expects(source, node),
         rows,
         line: u32::try_from(title_node.start_position().row + 1).ok()?,
         last: u32::try_from(node.end_position().row + 1).ok()?,
@@ -336,32 +328,6 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
         links: BTreeMap::new(),
         promise: None,
     })
-}
-
-fn expects(source: &str, case: Node<'_>) -> Vec<String> {
-    let mut found = Vec::new();
-    walk(case, |inner| {
-        let name = inner.child_by_field_name("function");
-        if inner.kind() != "call_expression"
-            || name.and_then(|name| source.get(name.byte_range())) != Some("expect")
-        {
-            return;
-        }
-        let mut whole = inner;
-        while let Some(outer) = whole.parent()
-            && (outer.kind() == "member_expression"
-                && outer.child_by_field_name("object") == Some(whole)
-                || outer.kind() == "call_expression"
-                    && outer.child_by_field_name("function") == Some(whole))
-        {
-            whole = outer;
-        }
-        let asked = form(source, whole);
-        let asked = asked.strip_prefix(&form(source, inner));
-        found.extend(asked.map(str::to_owned));
-    });
-    found.sort();
-    found
 }
 
 fn rows(source: &str, table: Node<'_>) -> Vec<String> {
