@@ -1,6 +1,6 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.47
+## New in 0.1.48
 
 - **Time limit of a CI job:** each job tells Hard Eng its end, 3 minutes before the host's limit. A tool start after it stops red and names the part, instead of the host cancelling with no word.
 - **Jobs without a time limit:** a new workflow job with no `timeout-minutes` is a finding; old jobs, also when changed, count as old, and a job that calls another workflow takes its limits.
@@ -32,7 +32,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Env reads outside settings files:** with settings_owners in hard-eng.json of the base, `check` names an added read of an environment variable elsewhere.
 - **CI time limit:** `decide` stops a merge when a required job ran longer than ci_seconds in hard-eng.json of the base.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.47/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.48/text/pages/update.md).
 
 ## What it does
 
@@ -71,7 +71,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.47-linux-x64.gz` and `hard-eng-0.1.47-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.48-linux-x64.gz` and `hard-eng-0.1.48-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
