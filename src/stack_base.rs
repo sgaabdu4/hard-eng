@@ -38,7 +38,7 @@ pub(crate) fn stands_on(
 pub(crate) fn has_landed(root: &Path, below: &str, landed: &str) -> Result<bool, String> {
     let error = |error: git::GitError| error.0;
     let objects = ObjectGit::open(root).map_err(error)?;
-    let empty = git::empty_tree(root).map_err(error)?;
+    let empty = objects.empty_tree().to_owned();
     let at_tip = objects
         .join_parents(&empty, [landed, below])
         .map_err(error)?;
