@@ -2353,6 +2353,42 @@ fn a_patched_sleep_of_one_python_test_leaves_the_wait_of_another_a_finding_of_ch
 }
 
 #[test]
+fn a_python_wait_of_a_helper_thread_or_a_fake_server_is_no_finding_and_a_test_method_wait_is()
+-> Fine {
+    let repo = ready("own-helper-waits")?;
+    let tests = [
+        "import threading",
+        "import time",
+        "",
+        "",
+        "def test_timed():",
+        "    def later():",
+        "        time.sleep(1)",
+        "    threading.Thread(target=later).start()",
+        "",
+        "",
+        "class SlowApp:",
+        "    def slow(self):",
+        "        time.sleep(10)",
+        "",
+        "",
+        "class TestWaits:",
+        "    def test_slow(self):",
+        "        time.sleep(2)",
+        "",
+        "",
+        "def pause():",
+        "    time.sleep(3)",
+    ];
+    put(&repo, "tests/test_helpers.py", tests.join("\n") + "\n")?;
+    let wanted = [
+        at("tests/test_helpers.py", 18, "real-second-waits"),
+        at("tests/test_helpers.py", 22, "real-second-waits"),
+    ];
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
 fn a_fake_clock_of_one_test_leaves_the_wait_of_another_a_finding_of_check() -> Fine {
     let repo = ready("own-faked-waits")?;
     let script = [

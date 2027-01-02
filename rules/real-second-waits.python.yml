@@ -66,6 +66,14 @@ rule:
       any:
         - kind: while_statement
         - kind: for_statement
+        # A helper inside a test, such as a thread's target, and a method of a fake server do not hold up the test.
+        - kind: function_definition
+          inside: {kind: function_definition, stopBy: end}
+        - kind: function_definition
+          inside:
+            kind: class_definition
+            stopBy: end
+            not: {has: {field: name, regex: '^Test'}}
 constraints:
   DELAY: {regex: '^(?:[1-9][0-9_]*(?:\.[0-9]+)?)$'}
 when:
@@ -101,3 +109,13 @@ near:
     path: tests/test_sample.py
   - source: 'time.sleep(5)'
     path: app/sample.py
+  - source: |-
+      def test_timed():
+          def later():
+              time.sleep(1)
+    path: tests/test_sample.py
+  - source: |-
+      class SlowApp:
+          def slow(self):
+              time.sleep(10)
+    path: tests/test_sample.py
