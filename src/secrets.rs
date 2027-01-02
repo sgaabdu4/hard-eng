@@ -525,14 +525,13 @@ fn places(
         let line = lines.get(&(place.uri(), region.start_line))?;
         address::is_example_address(line, region.start_column, region.end_column)
     };
-    let is_id = |place: &Place, path: &str, judged: &str| {
+    let is_id = |place: &Place, path: &str| {
         let region = &place.physical_location.region;
         let line = lines.get(&(place.uri(), region.start_line))?;
         let start = address::offset(line, region.start_column)?;
         let end = address::offset(line, region.end_column)?;
         let is_one_line = region.start_line == region.end_line;
-        let is_test = is_test_code(judged);
-        Some(is_one_line && named_value::is_no_secret(line, (start, end), path, is_test))
+        Some(is_one_line && named_value::is_no_secret(line, (start, end), path, is_test_code(path)))
     };
     let mut read: BTreeMap<&str, Option<String>> = BTreeMap::new();
     let is_app_key = |place: &Place, path: &str| {
@@ -568,7 +567,7 @@ fn places(
                 ADDRESS => opens_nothing(place) == Some(true),
                 MONGO => is_example_address(place) == Some(true),
                 PASSWORD => is_example(judged),
-                first_scan::GENERIC => is_id(place, &file.path, judged) == Some(true),
+                first_scan::GENERIC => is_id(place, judged) == Some(true),
                 FIREBASE => has_firebase_name(judged) || is_app_key(place, judged) == Some(true),
                 _ => false,
             };
@@ -909,7 +908,7 @@ fn copy_changes(
     let mut shared = UNPACKED_BYTES;
     let held = tree.map(|tree| git::Held::of(root, tree)).transpose();
     let held = held.map_err(|error| error.0)?;
-    let known_now = |path| added.known.get(path).cloned().into_iter().collect();
+    let known_now = |path| added.known.get(path).cloned().unwrap_or_default();
     let mut hashed: BTreeMap<Arc<[u8]>, BTreeSet<(String, String)>> = BTreeMap::new();
     let now = |(path, lines): (_, Option<BTreeSet<u32>>)| {
         let content = fs::read(root.join(path))
@@ -951,7 +950,7 @@ fn copy_changes(
         Ok((
             one.path.as_str(),
             commit,
-            one.content.clone(),
+            one.content.to_vec(),
             one.lines.clone(),
             one.sent.clone(),
             one.known.clone(),
@@ -988,10 +987,6 @@ fn copy_changes(
                     .entry(archive.clone())
                     .or_insert_with(|| named_members(archive));
             }
-            let mut names: BTreeMap<String, usize> = BTreeMap::new();
-            for name in members.iter().filter_map(|member| member.name.clone()) {
-                *names.entry(name).or_default() += 1;
-            }
             // The same bytes hold the same members, so all below a known one are known too.
             let mut below = 0;
             members.retain(|member| {
@@ -999,11 +994,7 @@ fn copy_changes(
                     below -= 1;
                     return false;
                 }
-                let Some(name) = member
-                    .name
-                    .as_ref()
-                    .filter(|name| names.get(*name) == Some(&1))
-                else {
+                let Some(name) = &member.name else {
                     return true;
                 };
                 let one = (name.clone(), sha256_hex(&member.content));

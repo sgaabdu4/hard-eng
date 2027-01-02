@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use versions::{Pushed, Step, written};
+use versions::{Pushed, Step, know_base, once, written};
 
 const MOST_COMMITS: usize = 100;
 /// Commits that may follow a pushed branch of the most commits, so that it can repair its own checks.
@@ -704,8 +704,10 @@ impl Push<'_> {
         let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-push").map_err(io)?;
         let steps = Step::of(&self.top, base, commit)?;
         let whole = Step::whole(base, commit);
-        let read = steps.iter().chain([&whole]);
-        let pushed = Pushed::write(folder.path(), written(&self.top, read)?)?;
+        let mut versions = written(&self.top, &steps)?;
+        let whole = written(&self.top, [&whole])?;
+        know_base(&mut versions, &whole);
+        let pushed = Pushed::write(folder.path(), once(versions.into_iter().chain(whole)))?;
         self.judged_by_scan(branch, base, folder.path(), &pushed, words)
     }
 
@@ -719,8 +721,9 @@ impl Push<'_> {
         words: &str,
     ) -> Result<Summary, CheckError> {
         let mut judged = written(&self.top, [&Step::whole(base, commit)])?;
-        judged.retain(|version| self.top.join(&version.path).starts_with(&self.full));
         let mut versions = written(&self.top, &Step::of(&self.top, base, commit)?)?;
+        know_base(&mut versions, &judged);
+        judged.retain(|version| self.top.join(&version.path).starts_with(&self.full));
         versions.retain(|version| !judged.iter().any(|whole| whole.holds(version)));
         let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-push").map_err(io)?;
         let pushed = Pushed::write(folder.path(), versions)?;
