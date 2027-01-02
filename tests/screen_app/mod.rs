@@ -53,7 +53,10 @@ pub fn serve_asked(
     Ok(origin)
 }
 
-fn answer(mut stream: TcpStream, reply: &dyn Fn(&str, &str) -> Reply) -> Result<(), std::io::Error> {
+fn answer(
+    mut stream: TcpStream,
+    reply: &dyn Fn(&str, &str) -> Reply,
+) -> Result<(), std::io::Error> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut first = String::new();
     reader.read_line(&mut first)?;
