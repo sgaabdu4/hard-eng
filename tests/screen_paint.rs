@@ -1,8 +1,12 @@
 //! How long a page stays white before its first content, in a real browser at the speed of a phone.
+mod copied;
+mod scratch;
 mod screen_app;
 
 use hard_eng::screen_run::{Plan, run};
-use screen_app::{Reply, serve, tool};
+use screen_app::{Reply, serve, serve_asked, tool};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 type Fine = Result<(), Box<dyn std::error::Error>>;
@@ -100,6 +104,59 @@ fn a_new_page_that_stays_white_past_the_wait_is_new() -> Fine {
             && lines[0].contains("more than 5 s")
             && lines[0].contains("the base has no such page"),
         "{lines:?}"
+    );
+    Ok(())
+}
+
+/// The white pass loads a page with no cache, so such a request is one of its own.
+fn is_paint(heads: &str) -> bool {
+    heads.to_ascii_lowercase().contains("cache-control: no-cache")
+}
+
+/// A data folder with the screen tool and no pinned browser.
+fn data(name: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let data = scratch::scratch(name)?;
+    let tool = "tools/agent-browser";
+    let from = screen_app::data_home()?.join(tool);
+    copied::copy_tree(&from, &data.join("hard-eng").join(tool))?;
+    Ok(data)
+}
+
+/// The program's run of `/` at the width of a phone.
+fn program(base: &str, head: &str, data: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+    command
+        .args(["screen", "--base", base, "--head", head])
+        .args(["--route", "/", "--width", "390"])
+        .env("XDG_DATA_HOME", data);
+    command
+}
+
+fn lines(command: &mut Command) -> Result<String, Box<dyn std::error::Error>> {
+    let out = command.output()?;
+    Ok(String::from_utf8([out.stdout, out.stderr].concat())?)
+}
+
+/// The lines of the program with the browser of the tests named.
+fn told(name: &str, base: &str, head: &str) -> Result<String, Box<dyn std::error::Error>> {
+    lines(program(base, head, &data(name)?).args(screen_app::browser()?))
+}
+
+#[test]
+fn a_base_that_answers_an_empty_error_did_not_load_and_is_not_white() -> Fine {
+    let base = serve_asked(|path, heads| match path {
+        "/" if is_paint(heads) => Reply {
+            status: "503 Service Unavailable",
+            headers: String::new(),
+            body: String::new(),
+        },
+        "/" => Reply::ok(QUICK),
+        _ => Reply::none(),
+    })?;
+    let out = told("paint-empty", &base, &app(HELD)?)?;
+    assert!(
+        out.contains("the page stays white for 1.") && out.contains("or did not load"),
+        "{out}"
     );
     Ok(())
 }

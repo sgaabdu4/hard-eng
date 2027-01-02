@@ -34,6 +34,13 @@ impl Reply {
 pub fn serve(
     reply: impl Fn(&str) -> Reply + Send + Sync + 'static,
 ) -> Result<String, std::io::Error> {
+    serve_asked(move |path, _| reply(path))
+}
+
+/// An app whose reply also sees the header lines of the request.
+pub fn serve_asked(
+    reply: impl Fn(&str, &str) -> Reply + Send + Sync + 'static,
+) -> Result<String, std::io::Error> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let origin = format!("http://{}", listener.local_addr()?);
     let reply = Arc::new(reply);
@@ -46,12 +53,14 @@ pub fn serve(
     Ok(origin)
 }
 
-fn answer(mut stream: TcpStream, reply: &dyn Fn(&str) -> Reply) -> Result<(), std::io::Error> {
+fn answer(mut stream: TcpStream, reply: &dyn Fn(&str, &str) -> Reply) -> Result<(), std::io::Error> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut first = String::new();
     reader.read_line(&mut first)?;
+    let mut heads = String::new();
     let mut line = String::new();
     while reader.read_line(&mut line)? > 2 {
+        heads.push_str(&line);
         line.clear();
     }
     let path = first.split(' ').nth(1).unwrap_or_default();
@@ -67,7 +76,7 @@ fn answer(mut stream: TcpStream, reply: &dyn Fn(&str) -> Reply) -> Result<(), st
         status,
         headers,
         body,
-    } = reply(path);
+    } = reply(path, &heads);
     write!(
         stream,
         "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
