@@ -319,7 +319,8 @@ fn a_re_export_outside_the_library_that_becomes_a_part_is_named() -> Fine {
 }
 
 #[test]
-fn a_part_added_beside_the_tiers_while_a_file_goes_looks_up_renames_once() -> Fine {
+fn a_part_added_beside_the_tiers_while_a_file_goes_looks_up_renames_once_for_design_and_once_for_dead_code()
+-> Fine {
     let tiers = json!([format!("{PARTS}/atoms"), format!("{PARTS}/molecules")]);
     let repo = with_library("design-twins-renames", &tiers)?;
     git(
@@ -340,7 +341,7 @@ fn a_part_added_beside_the_tiers_while_a_file_goes_looks_up_renames_once() -> Fi
         .iter()
         .filter(|line| line.contains(" --find-renames=50% -l1000 --diff-filter=R "))
         .count();
-    assert_eq!(lookups, 1, "{}", log.join("\n"));
+    assert_eq!(lookups, 2, "{}", log.join("\n"));
     Ok(())
 }
 
