@@ -9,12 +9,13 @@ type Tested = Result<(), Box<dyn Error>>;
 
 /// How many programs beside Git `check` and then `verify` start after each kind of change.
 /// The number is exact, so a gain stays too. A higher one makes every task slower, so it needs a reason.
-const MOST: [(&str, [usize; 2]); 5] = [
+const MOST: [(&str, [usize; 2]); 6] = [
     ("a code edit", [10, 3]),
     ("nothing new", [0, 0]),
     ("a test edit", [8, 3]),
     ("a README line", [8, 3]),
     ("a new plan", [9, 3]),
+    ("a tsconfig edit", [9, 3]),
 ];
 
 const FILES: usize = 160;
@@ -40,6 +41,18 @@ fn change(repo: &Repo, kind: &str) -> Tested {
             let folder = repo.root.join("features/total");
             fs::create_dir_all(&folder)?;
             fs::write(folder.join("criteria.json"), PLAN)?;
+        }
+        "a tsconfig edit" => {
+            let folder = repo.root.join("environments");
+            fs::create_dir_all(&folder)?;
+            let live = "{\"sentry\": {\"dsn\": \"https://abc@o1.ingest.sentry.io/1\", \"environment\": \"production\"}}\n";
+            fs::write(folder.join("production.json"), live)?;
+            let local = "{\"sentry\": {\"dsn\": null, \"environment\": \"local\"}}\n";
+            fs::write(folder.join("local.json"), local)?;
+            fs::write(
+                repo.root.join("packages/shared/tsconfig.json"),
+                "{\n  \"extends\": \"../../tsconfig.base.json\",\n  \"compilerOptions\": { \"paths\": { \"@site\": [\"../../environments/local.json\"] } },\n  \"include\": [\"src\"]\n}\n",
+            )?;
         }
         _ => {}
     }

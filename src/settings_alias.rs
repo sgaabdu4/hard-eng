@@ -48,12 +48,7 @@ fn is_settings(path: &str) -> bool {
 }
 
 /// The aliases to the live settings that the change adds, in a project that has local settings too.
-pub(crate) fn weigh(
-    root: &Path,
-    base: &str,
-    changes: &[Change],
-    base_files: &[String],
-) -> Result<Weighed, CheckError> {
+pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weighed, CheckError> {
     let changed: Vec<&str> = changes
         .iter()
         .filter(|change| !change.deleted && is_settings(&change.path))
@@ -64,24 +59,30 @@ pub(crate) fn weigh(
     }
     let mut weighed = Weighed::default();
     let mut now = Vec::new();
-    for path in changed {
+    for path in &changed {
         let text =
             git::read_project_file(root, path).and_then(|bytes| String::from_utf8(bytes).ok());
         match text.and_then(|text| aliases(path, &text)) {
             Some(found) => now.extend(found),
-            None => weighed.broken.push(path.to_owned()),
+            None => weighed.broken.push((*path).to_owned()),
         }
     }
+    let ids = git::blob_ids(root, base)?;
+    let held: Vec<(&str, &str)> = changed
+        .iter()
+        .filter_map(|path| Some((*path, ids.get(*path)?.as_str())))
+        .collect();
+    let bytes = git::blobs(root, &held.iter().map(|(_, id)| *id).collect::<Vec<_>>())?;
     let mut before = BTreeSet::new();
-    for path in base_files.iter().filter(|path| is_settings(path)) {
-        let text = git::file_at(root, base, path)?.and_then(|bytes| String::from_utf8(bytes).ok());
+    for ((path, _), bytes) in held.into_iter().zip(bytes) {
+        let text = String::from_utf8(bytes).ok();
         let found = text
             .and_then(|text| aliases(path, &text))
             .unwrap_or_default();
-        before.extend(found.into_iter().map(|one| (one.alias, one.target)));
+        before.extend(found.into_iter().map(|one| (one.file, one.alias)));
     }
     for found in now {
-        if before.contains(&(found.alias.clone(), found.target.clone())) {
+        if before.contains(&(found.file.clone(), found.alias.clone())) {
             weighed.old += 1;
         } else {
             weighed.new.push(found);

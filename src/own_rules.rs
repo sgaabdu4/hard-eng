@@ -918,7 +918,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts)?;
     let servers = server_lists::weigh(run.root, run.base, run.changes)?;
     let workers = worker_first::weigh(run.root, run.base, run.changes, run.base_files)?;
-    let aliases = settings_alias::weigh(run.root, run.base, run.changes, run.base_files)?;
+    let aliases = settings_alias::weigh(run.root, run.base, run.changes)?;
     let documents = documents(&run, &mut judged)?;
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
     schema_step::judge(run.root, run.base, run.changes, &mut judged)?;
