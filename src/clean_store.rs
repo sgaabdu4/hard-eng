@@ -369,7 +369,15 @@ fn tool_versions(sweep: &mut Sweep) -> io::Result<()> {
                 Err(error) => Err(error),
                 Ok(used) if used.is_file() && age(&used) >= TOOL_KEPT => sweep
                     .remove_whole(&version.path, ".staging")
-                    .and_then(|()| fs::remove_file(&stamp)),
+                    .and_then(|()| fs::remove_file(&stamp))
+                    .and_then(|()| {
+                        // What install added beside this version goes with it.
+                        let added = tool.path.join(format!("bin-{}", version.name));
+                        match sweep.remove_folder(&added) {
+                            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                            removed => removed,
+                        }
+                    }),
                 Ok(_) => Ok(()),
             });
         }

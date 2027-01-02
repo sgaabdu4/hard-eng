@@ -3,7 +3,6 @@ mod scratch;
 
 use std::error::Error;
 use std::fs;
-use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
@@ -12,10 +11,11 @@ fn tools_install_leaves_a_bunx_beside_bun_that_runs_bun_x() -> Result<(), Box<dy
     let data = top.join("data");
     let tools = data.join("hard-eng/tools/bun");
     command::link_tree(&command::bun_dir()?, &tools)?;
-    for version in fs::read_dir(&tools)? {
-        match fs::remove_file(version?.path().join("bunx")) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
-            _ => {}
+    for entry in fs::read_dir(&tools)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|name| name.starts_with("bin-")) {
+            fs::remove_dir_all(entry.path())?;
         }
     }
     let ask = |words: &[&str]| {
@@ -25,7 +25,14 @@ fn tools_install_leaves_a_bunx_beside_bun_that_runs_bun_x() -> Result<(), Box<dy
     let installed = ask(&["tools", "install", "bun"])?;
     assert!(installed.status.success(), "{installed:?}");
     let bun = String::from_utf8(ask(&["tools", "path", "bun"])?.stdout)?;
-    let bunx = std::path::Path::new(bun.trim()).with_file_name("bunx");
+    let version = std::path::Path::new(bun.trim())
+        .parent()
+        .ok_or("no folder")?;
+    let name = version.file_name().and_then(|name| name.to_str());
+    let name = name.ok_or("no name")?;
+    // The version folder keeps only what an earlier release hashes.
+    assert!(!version.join("bunx").exists());
+    let bunx = version.with_file_name(format!("bin-{name}")).join("bunx");
     assert!(bunx.is_file(), "there is no {bunx:?}");
     assert_ne!(fs::metadata(&bunx)?.permissions().mode() & 0o111, 0);
 

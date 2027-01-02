@@ -276,7 +276,11 @@ fn in_order<'a>(root: &Path, separate: &BTreeSet<String>, dirs: &[&'a String]) -
 }
 
 fn start(root: &Path, bun: &Path, dir: &str, words: &[&str]) -> Result<bool, CheckError> {
-    let own = bun.parent().map(Path::to_owned).into_iter();
+    let added = bun.parent().map(crate::tools::bunx_beside).transpose();
+    let added = added
+        .map_err(|error| CheckError(error.to_string()))?
+        .flatten();
+    let own = added.into_iter().chain(bun.parent().map(Path::to_owned));
     let path = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(own.chain(std::env::split_paths(&path)))
         .map_err(|error| CheckError(error.to_string()))?;

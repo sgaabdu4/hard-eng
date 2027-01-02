@@ -224,7 +224,8 @@ fn a_right_file_installs_and_the_binary_runs() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn bun_gets_a_bunx_that_runs_bun_x_and_a_changed_one_is_refused() -> Result<(), Box<dyn Error>> {
+fn bun_gets_a_bunx_beside_its_folder_and_a_changed_one_is_written_again()
+-> Result<(), Box<dyn Error>> {
     let program: &[u8] = b"#!/bin/sh\necho \"$@\"\n";
     let archive = zip_with_files(&[("pack/bun", program)])?;
     let content = content_of(&[("bun", program)])?;
@@ -235,8 +236,16 @@ fn bun_gets_a_bunx_that_runs_bun_x_and_a_changed_one_is_refused() -> Result<(), 
     }
     case.lock.tools.insert("bun".into(), tool);
     let done = install(&case.lock, "bun", PLATFORM, &case.data, &case.fetch)?;
-    let bunx = done.path.with_file_name("bunx");
-    let script = "#!/bin/sh\nexec \"$(dirname \"$0\")/bun\" x \"$@\"\n";
+    let folder = done.path.parent().ok_or("no folder")?;
+    let bunx = folder
+        .with_file_name(format!("bin-{}", done.version))
+        .join("bunx");
+    // An earlier release hashes every file of the version folder.
+    assert_eq!(content_hash(folder)?, content);
+    let script = format!(
+        "#!/bin/sh\nexec \"$(dirname \"$0\")/../{}/bun\" x \"$@\"\n",
+        done.version
+    );
     assert_eq!(fs::read_to_string(&bunx)?, script);
     let mut tries = 0;
     let output = loop {
@@ -261,8 +270,8 @@ fn bun_gets_a_bunx_that_runs_bun_x_and_a_changed_one_is_refused() -> Result<(), 
         "an earlier install gets it too"
     );
     fs::write(&bunx, "#!/bin/sh\necho other\n")?;
-    let refused = binary_path(&case.lock, "bun", PLATFORM, &case.data);
-    assert!(refused.is_err(), "{refused:?}");
+    install(&case.lock, "bun", PLATFORM, &case.data, &case.fetch)?;
+    assert_eq!(fs::read_to_string(&bunx)?, script);
     Ok(())
 }
 

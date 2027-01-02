@@ -938,7 +938,7 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
     let flow = fs::read_to_string(project.root.join(WORKFLOW))?;
     let python = "          (cd tools && uv venv && uv pip install -r requirements.txt)\n      - name: Prepare the project\n";
     assert_eq!(flow.matches(python).count(), 2, "{flow}");
-    let own = "      - name: Prepare the project\n        shell: bash\n        run: |\n          PATH=\"$(dirname \"$(.he/hard-eng tools path bun)\"):$PATH\"\n          ";
+    let own = "      - name: Prepare the project\n        shell: bash\n        run: |\n          bun=\"$(.he/hard-eng tools path bun)\"; dir=\"${bun%/*}\"; PATH=\"${dir%/*}/bin-${dir##*/}:$dir:$PATH\"\n          ";
     for command in ["bun run generate", "cd a && ls"] {
         let step = format!("{own}{command}\n      - name: ");
         assert_eq!(flow.matches(&step).count(), 2, "{flow}");

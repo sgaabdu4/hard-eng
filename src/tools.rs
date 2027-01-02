@@ -702,21 +702,32 @@ fn list_files(
     Ok(())
 }
 
-const BUNX: &str = "bunx";
-const BUNX_SCRIPT: &[u8] = b"#!/bin/sh\nexec \"$(dirname \"$0\")/bun\" x \"$@\"\n";
-
-/// A step of CI calls `bunx`, which the archive of bun does not hold as a file.
-fn write_bunx(dir: &Path) -> Result<(), ToolsError> {
-    let script = dir.join(BUNX);
-    if fs::symlink_metadata(&script).is_ok() {
-        return Ok(());
+/// A step of CI calls `bunx`, which the archive of bun does not hold as a file. It goes into a folder
+/// beside the version folder, because each program judges that folder by its content hash.
+pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError> {
+    let named = version.file_name().and_then(|name| name.to_str());
+    let named = named.filter(|name| name.starts_with(|first: char| first.is_ascii_digit()));
+    let (Some(tool), Some(named)) = (version.parent(), named) else {
+        return Ok(None);
+    };
+    let folder = tool.join(format!("bin-{named}"));
+    let script = folder.join("bunx");
+    let text = format!("#!/bin/sh\nexec \"$(dirname \"$0\")/../{named}/bun\" x \"$@\"\n");
+    if fs::read(&script).is_ok_and(|held| held == text.as_bytes()) {
+        return Ok(Some(folder));
     }
+    fs::create_dir_all(&folder).map_err(io_error)?;
     // Made beside the folder, so that no other job reads half of it.
-    let name = format!(".bunx-{}-{}", std::process::id(), crate::work::unique());
-    let made = dir.with_file_name(name);
-    fs::write(&made, BUNX_SCRIPT).map_err(io_error)?;
-    set_executable(&made)?;
-    fs::rename(&made, &script).map_err(io_error)
+    let name = format!("writing-{}-{}", std::process::id(), crate::work::unique());
+    let made = tool.join(name);
+    let written = fs::write(&made, text)
+        .map_err(io_error)
+        .and_then(|()| set_executable(&made))
+        .and_then(|()| fs::rename(&made, &script).map_err(io_error));
+    if written.is_err() {
+        let _ = fs::remove_file(&made);
+    }
+    written.map(|()| Some(folder))
 }
 
 fn length(value: usize) -> [u8; 8] {
@@ -733,9 +744,6 @@ pub(crate) fn content_hash_with(
 ) -> Result<String, ToolsError> {
     let mut files = Vec::new();
     list_files(dir, "", &mut files)?;
-    // Written after the install, so no hash of the lock file holds it.
-    files
-        .retain(|(name, path)| name != BUNX || fs::read(path).ok().as_deref() != Some(BUNX_SCRIPT));
     files.sort();
     match store {
         Some(store) => crate::key::Disk::pin(dir, store, &files, || read_files(&files)),
@@ -903,7 +911,7 @@ pub fn install(
     }
     refuse_links(data, name, &tool.version)?;
     let bunx = |dir: &Path| match name {
-        "bun" => write_bunx(dir),
+        "bun" => bunx_beside(dir).map(drop),
         _ => Ok(()),
     };
     match binary_path(lock, name, platform, data) {
