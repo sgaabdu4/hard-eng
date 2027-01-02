@@ -641,25 +641,29 @@ pub(crate) fn faults(
 
 /// The first criteria file that the branch adds over `base` up to `head` and that draws how the program works: the body
 /// carries that drawing. A plan is owed for each change that adds or takes away a file, and it draws the way or says
-/// why the way stays.
-pub(crate) fn drawing_owed(root: &Path, base: &str, head: &str) -> Option<String> {
+/// why the way stays. A branch with no base or no shared commit owes none; a file that cannot be read is an error.
+pub(crate) fn drawing_owed(root: &Path, base: &str, head: &str) -> Result<Option<String>, String> {
     let name = branch_name(base);
     let start = git::resolve(root, &format!("refs/remotes/origin/{name}"))
-        .or_else(|_| git::resolve(root, base))
-        .ok()?;
-    let head = git::resolve(root, head).ok()?;
-    let from = git::merge_base(root, &start, &head).ok()?;
-    let changed = crate::regression_run::changed(root, &from, &head).ok()?;
-    let plans = plans_at(root, &head, &changed).ok()?;
+        .or_else(|_| git::resolve(root, base));
+    let (Ok(start), Ok(head)) = (start, git::resolve(root, head)) else {
+        return Ok(None);
+    };
+    let Ok(from) = git::merge_base(root, &start, &head) else {
+        return Ok(None);
+    };
+    let changed =
+        crate::regression_run::changed(root, &from, &head).map_err(|error| error.to_string())?;
+    let plans = plans_at(root, &head, &changed).map_err(|error| error.0)?;
     let names: Vec<String> = plans.iter().map(|(_, name, _)| name.clone()).collect();
-    let before = git::texts_at(root, &from, &names).ok()?;
-    plans.into_iter().find_map(|(file, name, body)| {
+    let before = git::texts_at(root, &from, &names).map_err(|error| error.0)?;
+    Ok(plans.into_iter().find_map(|(file, name, body)| {
         let is_old = before.iter().any(|(old, _)| *old == name);
         let text = String::from_utf8(body).ok().filter(|_| !is_old)?;
         let reading = criteria::judge(&text, Moment::Plan, &Facts::default());
         let flow = reading.header().and_then(|one| one.flow().cloned());
         matches!(flow, Some(Flow::Drawn { .. })).then_some(file)
-    })
+    }))
 }
 
 /// The criteria files among the `changed` files that `rev` holds, each with its name and its bytes. One batch reads all.
@@ -766,7 +770,7 @@ fn check(root: &Path, base: &str, file: &str) -> Result<bool, String> {
         format!("{file}: {error}. Next step: give the file of the body as --file.")
     })?;
     let mut faults = faults(&body, root, not_default(root, Some(base)).as_deref(), false);
-    let owed = drawing_owed(root, base, "HEAD");
+    let owed = drawing_owed(root, base, "HEAD")?;
     faults.extend(owed.and_then(|file| undrawn(&body, &file)));
     for fault in &faults {
         eprintln!("{fault}");
@@ -859,7 +863,8 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
     }
     let not_default = not_default(root, Some(base));
     let mut told = faults(&body, root, not_default.as_deref(), false);
-    told.extend(drawing_owed(root, base, "HEAD").and_then(|file| undrawn(&body, &file)));
+    let owed = drawing_owed(root, base, "HEAD")?;
+    told.extend(owed.and_then(|file| undrawn(&body, &file)));
     for fault in told {
         if !fault.text.contains(FILL) {
             eprintln!("hard-eng request write: {fault}");

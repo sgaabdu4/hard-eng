@@ -479,7 +479,11 @@ pub(super) fn judge(
         .as_deref()
         .filter(|_| asked.creates)
         .zip(head.flatten())
-        .and_then(|(base, head)| crate::request::drawing_owed(&root, base, &head));
+        .map(|(base, head)| crate::request::drawing_owed(&root, base, &head));
+    let owed = match owed.transpose() {
+        Ok(owed) => owed.flatten(),
+        Err(why) => return Some(format!("{UNREADABLE}: {why}. {WRITE_IT}")),
+    };
     for source in &asked.bodies {
         let body = match body(source, around) {
             Ok(body) => body,

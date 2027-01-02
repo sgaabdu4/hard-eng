@@ -1372,7 +1372,8 @@ pub(crate) fn file_at(root: &Path, rev: &str, path: &str) -> Result<Option<Vec<u
     git(root, &["show", &format!("{rev}:./{path}")], None).map(Some)
 }
 
-/// The path and the bytes of each file under the folders at a commit, from two starts of Git. A link is left out.
+/// The path and the bytes of each file under the folders at a commit, from two starts of Git, and one more for each
+/// further 500 folders, so the arguments stay within the limit of the system. A link is left out.
 pub(crate) fn texts_at(
     root: &Path,
     rev: &str,
@@ -1381,9 +1382,17 @@ pub(crate) fn texts_at(
     if folders.is_empty() {
         return Ok(Vec::new());
     }
-    let mut args = vec![rev, "--"];
-    args.extend(folders.iter().map(String::as_str));
-    let mut files = tree_records(root, &args)?;
+    let mut files = Vec::new();
+    for part in folders.chunks(500) {
+        let mut args = vec![rev, "--"];
+        args.extend(part.iter().map(String::as_str));
+        files.extend(tree_records(root, &args)?);
+    }
+    // A folder and a file below it can stand in two parts.
+    if folders.len() > 500 {
+        files.sort_by(|a, b| a.2.cmp(&b.2));
+        files.dedup_by(|a, b| a.2 == b.2);
+    }
     files.retain(|(mode, ..)| mode.starts_with("100"));
     let ids: Vec<&str> = files.iter().map(|(_, id, _)| id.as_str()).collect();
     let texts = blobs(root, &ids)?;
