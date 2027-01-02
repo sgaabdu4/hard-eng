@@ -1,6 +1,7 @@
 //! The local verify judges a changed criteria file from what it holds already, once the files are the ones of HEAD.
 //! Only a file that this judgement does not pass is judged again as the host judges it.
 
+use super::converted::may_be_converted;
 use super::{Landing, Trees, Verifying, landed_on, rows_of, rules_named};
 use crate::git;
 use crate::named_commits;
@@ -16,9 +17,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-
-/// A settings file that names one of these can make the bytes on the disk other than the ones of the commit.
-const CHANGES_BYTES: [&str; 3] = ["filter=", "ident", "working-tree-encoding"];
 
 pub(crate) struct Here<'a> {
     root: PathBuf,
@@ -83,10 +81,24 @@ impl<'a> Here<'a> {
         let Some(bytes) = git::read_project_file(&self.root, name) else {
             return Ok(None);
         };
-        if bytes.contains(&b'\r') || may_be_converted(&self.root, name)? {
+        if bytes.contains(&b'\r')
+            || self.changes_attributes()
+            || may_be_converted(&self.root, name)?
+        {
             return Ok(Some(git::blob_at(&self.root, self.start, name)?));
         }
         Ok(Some(bytes))
+    }
+
+    /// A change of a `.gitattributes` leaves the files on the disk as the old one made them.
+    fn changes_attributes(&self) -> bool {
+        self.changed.iter().any(|file| {
+            git::name_of(file).is_some_and(|name| {
+                Path::new(&name)
+                    .file_name()
+                    .is_some_and(|last| last == ".gitattributes")
+            })
+        })
     }
 
     /// The first line of the refusal of a changed criteria file that the host prints with no test run. A row that
@@ -236,22 +248,6 @@ fn is_link(root: &Path, name: &str) -> bool {
     let path = Path::new(name);
     let mut folders = path.ancestors().skip(1);
     is_one(path) && !folders.any(|folder| !folder.as_os_str().is_empty() && is_one(folder))
-}
-
-/// Whether a `.gitattributes` on the way to the file, or the one of the clone, names a conversion.
-fn may_be_converted(root: &Path, name: &str) -> Result<bool, CheckError> {
-    let top = git::repository(root)?;
-    let place = root.join(name);
-    let folders = place.ancestors().skip(1);
-    let settings = folders
-        .take_while(|folder| folder.starts_with(&top))
-        .map(|folder| folder.join(".gitattributes"))
-        .chain([top.join(".git/info/attributes")]);
-    Ok(settings.filter_map(|file| fs::read(file).ok()).any(|text| {
-        CHANGES_BYTES
-            .iter()
-            .any(|word| text.windows(word.len()).any(|part| part == word.as_bytes()))
-    }))
 }
 
 #[test]
