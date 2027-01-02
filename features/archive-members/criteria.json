@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A changed archive stops only on the members that the change or a commit brought, and the rules that judge a path judge a member as a file.",
-  "scope": "Only the secrets check of a working tree, a staged file, an earlier commit and a push. Each member with a new name or new bytes is read whole. One clean guide added to text/library/guides.zip gave 2 findings in 0.1.45 (generic-api-key and hard-eng.password) and passes now. Peak memory (max RSS of children) in debug builds, 6 commits that each add a stored member to a zip, before this work and now, over three measured series: push with 2 MB members 135 to 147 MB and 2.8 to 3.8 s before, 139 to 158 MB and 3.3 to 3.9 s now; push with 4 MB members (refused in both by the 64 MiB limit of issue 2162) 214 to 231 MB before, 204 to 263 MB now; check with 2 MB members 169 MB before, 175 MB now. Assumed: a member that changed counts all its lines, also those that it held before.",
+  "scope": "Only the secrets check of a working tree, a staged file, an earlier commit and a push. Each member with a new name or new bytes is read whole. One clean guide added to text/library/guides.zip gave 2 findings in 0.1.45 (generic-api-key and hard-eng.password) and passes now. Measured in debug builds with stand-in scanners, 0.1.47 and then now. One member added to a zip of 7 MB: check 0.5 and 0.5 s, and 0.2 and 0.2 s when the result is stored; for a tgz of 15 MB 1.1 and 1.0 s, and 0.3 and 0.3 to 0.4 s. Peak memory (max RSS of children) and time, 6 commits that each add a stored member to a zip: push with 2 MB members 135 MB and 2.8 s, then 138 MB and 3.1 s; push with 4 MB members (refused in both by the 64 MiB limit of issue 2162) 214 MB and 3.9 s, then 203 MB and 4.1 s; check with 2 MB members 168 MB and 2.4 s, then 189 MB and 2.6 s. Assumed: a member that changed counts all its lines, also those that it held before.",
   "undo": "Revert the commit of this request.",
   "flow": [
     "flowchart TD\n  change[Changed<br/>archive] --> all[Read each<br/>member]\n  all --> found[Finding at<br/>the archive]",
@@ -19,7 +19,7 @@
     },
     {
       "id": "path",
-      "text": "A made-up password in a member under a skills folder passes, and in another member or in a name with .. it stops.",
+      "text": "A made-up password in a member under a skills folder passes, also in a name that starts with ./, and in another member or in a name with .. it stops.",
       "proof": {
         "kind": "test",
         "file": "tests/supply.rs",
@@ -51,6 +51,15 @@
         "kind": "test",
         "file": "tests/supply.rs",
         "test": "a_member_that_is_a_sum_file_holds_the_hashes_of_packages"
+      }
+    },
+    {
+      "id": "gzip",
+      "text": "A gzip file that is packed again with the same text passes, also as a member, and stops when a line is new.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/supply.rs",
+        "test": "a_gzip_file_that_is_packed_again_with_the_same_text_is_no_finding"
       }
     }
   ]
