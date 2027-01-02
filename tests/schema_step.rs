@@ -85,6 +85,10 @@ fn an_appwrite_change_that_drops_or_narrows_stored_data_fails_and_an_added_thing
             "appwrite.config.json:20 schema-removes-data",
         ],
     )?;
+    let said = ran.line_of("appwrite.config.json:11 schema-changes-type");
+    let next =
+        "after the push, run `hard-eng drift` with a key in APPWRITE_API_KEY that can only read";
+    assert!(said.contains(next), "{said}");
     let said = ran.line_of("appwrite.config.json:4 schema-removes-data");
     assert!(said.contains("logs"), "{said}");
     assert!(said.contains("still named at app/uses.txt:1"), "{said}");

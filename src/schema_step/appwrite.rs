@@ -9,6 +9,10 @@ use serde_json::Value;
 mod model;
 pub(super) use model::{LISTS, whole};
 
+/// A push can leave a changed column as it was and end well.
+const LANDED: &str =
+    "after the push, run `hard-eng drift` with a key in APPWRITE_API_KEY that can only read";
+
 /// The findings of one file. `held` are the other config files, which stand for a file that is gone.
 pub(super) fn step(base: Option<&Source>, head: Option<&Source>, held: &[Source], told: &mut Told) {
     let mut unread = Vec::new();
@@ -226,7 +230,7 @@ fn changed(name: &str, before: &Object, now: &Object) -> Vec<(&'static str, Stri
     }
     let mut found: Vec<(&str, String)> = lost
         .into_iter()
-        .map(|what| (TYPE, format!("{what}; {KEEP}")))
+        .map(|what| (TYPE, format!("{what}; {KEEP}; {LANDED}")))
         .collect();
     if is_on(now, "required") && !is_on(before, "required") {
         let said = format!(
