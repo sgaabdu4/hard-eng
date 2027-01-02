@@ -1,6 +1,6 @@
 //! What the rules need to know about the project around a changed schema file.
 
-use super::appwrite::LISTS;
+use super::appwrite::{self, LISTS};
 use super::folders::{Kind, is_config, is_in, kind};
 use super::{Dialect, Source, texts_at};
 use crate::git::{self, Change};
@@ -105,6 +105,44 @@ pub(super) fn configs_now(root: &Path) -> Result<Vec<Source>, CheckError> {
         }
     }
     Ok(found)
+}
+
+/// Whether one of the `paths` is a config file on disk that holds a secret an app can read.
+pub(super) fn may_show_secret(root: &Path, paths: &BTreeSet<String>) -> bool {
+    let mut configs = paths
+        .iter()
+        .filter(|path| kind(path) == Some(Kind::Appwrite));
+    configs.any(|path| {
+        let text = git::project_text(root, path);
+        text.is_some_and(|text| appwrite::may_show(&source_now(root, path, text)))
+    })
+}
+
+/// Whether the base form of a changed file can hold tables: it is a JSON file that is gone, or one
+/// that names an id now. Another one, such as a lock file, is not read for it.
+pub(super) fn may_hold_tables(root: &Path, path: &str) -> bool {
+    let named = || git::project_text(root, path).is_some_and(|text| text.contains("\"$id\""));
+    path.ends_with(".json") && (!root.join(path).exists() || named())
+}
+
+/// A changed file as the base held it. An included file that the change leaves alone has on disk
+/// the text that it has at the base.
+pub(super) fn source_moved(
+    root: &Path,
+    at_base: &BTreeMap<String, String>,
+    changes: &[Change],
+    texts: &BTreeMap<String, Option<String>>,
+    path: &str,
+) -> Option<Source> {
+    let text = texts.get(path)?.clone()?;
+    Some(source(path, text, |at| {
+        if changes.iter().any(|change| change.path == at) {
+            texts.get(at)?.clone()
+        } else {
+            at_base.get(at)?;
+            git::project_text(root, at)
+        }
+    }))
 }
 
 /// The config files that take a list from a changed file. An include stays in the folder of its

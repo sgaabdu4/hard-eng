@@ -2,15 +2,23 @@
 
 use super::uses::{Of, Removal};
 use super::{BREAKS, KEEP, REMOVES, Source, TYPE, Told, UNREAD};
-use crate::plain::Object;
+use crate::plain::{self, Object};
 use model::{Lines, Model, model, text_of};
 use serde_json::Value;
 
 mod model;
+mod secret;
 pub(super) use model::LISTS;
 
-/// The findings of one file. `held` are the other config files, which stand for a file that is gone.
-pub(super) fn step(base: Option<&Source>, head: Option<&Source>, held: &[Source], told: &mut Told) {
+/// `held` are the other config files now, which stand for a file that is gone, and `moved` are the
+/// changed JSON files at the base.
+pub(super) fn step(
+    base: Option<&Source>,
+    head: Option<&Source>,
+    held: &[Source],
+    moved: &[Source],
+    told: &mut Told,
+) {
     let mut unread = Vec::new();
     let now = head.map(|source| model(source, &mut unread));
     for why in unread.drain(..) {
@@ -29,13 +37,21 @@ pub(super) fn step(base: Option<&Source>, head: Option<&Source>, held: &[Source]
         Some(Ok(model)) => Some(model),
         None => None,
     };
+    let mut past: Vec<Model> = moved.iter().filter_map(past_model).collect();
     let Some(base) = base else {
+        if let Some(now) = &now {
+            secret::shown(&past, now, &Lines::of(head), told);
+        }
         return;
     };
     let before = match model(base, &mut unread) {
         Ok(before) => before,
         Err(why) => {
             told.skip(1, format!("the base version cannot be read, {why}"));
+            if let Some(now) = &now {
+                past.extend(past_model(base));
+                secret::shown(&past, now, &Lines::of(head), told);
+            }
             return;
         }
     };
@@ -44,7 +60,30 @@ pub(super) fn step(base: Option<&Source>, head: Option<&Source>, held: &[Source]
     }
     let now = now.unwrap_or_else(|| union(&before, held));
     told.staying = now.names();
-    compare(&before, &now, &Lines::of(head), head.is_some(), told);
+    let lines = Lines::of(head);
+    compare(&before, &now, &lines, head.is_some(), told);
+    if head.is_some() {
+        past.push(before);
+        secret::shown(&past, &now, &lines, told);
+    }
+}
+
+/// The tables of a config file of the base. An included part that cannot be read adds nothing, and
+/// a list that no config file takes is of no project, so it holds none.
+fn past_model(source: &Source) -> Option<Model> {
+    let mut file = plain::object(&source.text).ok()?;
+    for (list, part) in &source.included {
+        let part = part.as_ref().ok().map(|text| plain::value(text));
+        if let Some(Ok(Some(part))) = part {
+            file.insert((*list).to_owned(), part);
+        }
+    }
+    Some(model::of(&file, &mut Vec::new()))
+}
+
+/// Whether the file holds a secret in a table that an app can read, so the base must be asked.
+pub(super) fn may_show(source: &Source) -> bool {
+    model(source, &mut Vec::new()).is_ok_and(|model| secret::holds(&model))
 }
 
 /// The files of the same project that stay, as one.
@@ -252,7 +291,7 @@ mod tests {
         let (base, head) = (base.map(alone), head.map(alone));
         let held: Vec<Source> = held.iter().map(|text| alone(text)).collect();
         let mut told = Told::default();
-        step(base.as_ref(), head.as_ref(), &held, &mut told);
+        step(base.as_ref(), head.as_ref(), &held, &[], &mut told);
         told.findings.iter().map(|one| one.rule).collect()
     }
 
@@ -352,7 +391,7 @@ mod tests {
         let old = table("{\"size\":40},{\"key\":\"c\"}");
         let head = table("{\"key\":\"title\",\"required\":true}");
         let mut told = Told::default();
-        step(Some(&alone(&old)), Some(&alone(&head)), &[], &mut told);
+        step(Some(&alone(&old)), Some(&alone(&head)), &[], &[], &mut told);
         let found: Vec<&str> = told.findings.iter().map(|one| one.rule).collect();
         assert_eq!(found, ["schema-removes-data"], "only the lost column c");
         let named = told.unread.iter().map(|one| one.why.as_str());
@@ -361,6 +400,97 @@ mod tests {
             "{:?}",
             told.unread
         );
+    }
+
+    #[test]
+    fn a_new_secret_in_a_table_that_an_app_can_read_is_found_and_one_for_the_server_alone_is_not() {
+        const SHOWN: &str = "schema-shows-secret";
+        let with = |settings: &str, kind: &str, key: &str| {
+            format!(
+                "{{\"tables\":[{{\"$id\":\"t\",{settings},\"columns\":[{{\"key\":\"{key}\",\"type\":\"{kind}\"}}]}}]}}"
+            )
+        };
+        let rows = |key: &str| with("\"rowSecurity\":true", "string", key);
+        for key in [
+            "loginCodeHash",
+            "password_hash",
+            "hashedPassword",
+            "apiKey",
+            "API_KEY",
+            "apikey",
+            "secretAccessKey",
+            "refreshToken",
+            "clientSecret",
+            "recoveryCodes",
+            "otp",
+        ] {
+            assert_eq!(rules(None, Some(&rows(key)), &[]), [SHOWN], "{key}");
+            assert_eq!(rules(Some("{}"), Some(&rows(key)), &[]), [SHOWN], "{key}");
+            assert_eq!(rules(Some(&rows(key)), Some(&rows(key)), &[]), [""; 0]);
+        }
+        for key in [
+            "photoHash",
+            "codeHash",
+            "inviteCode",
+            "pushToken",
+            "publicApiKey",
+            "apiKeyPrefix",
+            "apiKeyLast4",
+            "accessTokenExpiry",
+            "credentials",
+            "passwordUpdatedAt",
+            "otpChannel",
+            "secretary",
+        ] {
+            assert_eq!(rules(None, Some(&rows(key)), &[]), [""; 0], "{key}");
+        }
+        let mut moved = Told::default();
+        let old = alone(&rows("apiKey"));
+        step(
+            None,
+            Some(&old),
+            &[],
+            std::slice::from_ref(&old),
+            &mut moved,
+        );
+        assert_eq!(moved.findings, []);
+        assert_eq!(rules(Some("{"), Some(&rows("apiKey")), &[]), [SHOWN]);
+        // A config file with no projectId is of no project that has one.
+        let unnamed = alone(&rows("apiKey"));
+        let named = alone(&rows("apiKey").replacen('{', "{\"projectId\":\"p\",", 1));
+        let mut other = Told::default();
+        step(
+            None,
+            Some(&named),
+            &[],
+            std::slice::from_ref(&unnamed),
+            &mut other,
+        );
+        assert_eq!(other.findings.len(), 1);
+        let older = rows("apiKey").replace("rowSecurity", "documentSecurity");
+        assert_eq!(rules(None, Some(&older), &[]), [SHOWN]);
+        let hidden = with(
+            "\"$permissions\":[],\"rowSecurity\":false",
+            "string",
+            "apiKey",
+        );
+        let all = with(
+            "\"$permissions\":[\"read(\\\"users\\\")\"]",
+            "string",
+            "apiKey",
+        );
+        let writes = with(
+            "\"$permissions\":[\"create(\\\"users\\\")\"]",
+            "string",
+            "apiKey",
+        );
+        let time = with("\"rowSecurity\":true", "datetime", "apiKeySecret");
+        assert_eq!(rules(None, Some(&all), &[]), [SHOWN]);
+        for good in [&hidden, &writes, &time] {
+            assert_eq!(rules(None, Some(good), &[]), [""; 0], "{good}");
+        }
+        assert_eq!(rules(Some(&hidden), Some(&rows("apiKey")), &[]), [SHOWN]);
+        assert_eq!(rules(Some(&rows("apiKey")), Some(&hidden), &[]), [""; 0]);
     }
 
     #[test]
@@ -387,7 +517,13 @@ mod tests {
             (Some("{}"), r#"{"tables":{}}"#),
         ] {
             let mut told = Told::default();
-            step(base.map(alone).as_ref(), Some(&alone(head)), &[], &mut told);
+            step(
+                base.map(alone).as_ref(),
+                Some(&alone(head)),
+                &[],
+                &[],
+                &mut told,
+            );
             assert_eq!(told.findings, [], "{head}");
             assert_eq!(told.unread.len(), 1, "{head}");
         }

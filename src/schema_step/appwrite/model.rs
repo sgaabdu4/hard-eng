@@ -22,6 +22,8 @@ pub(super) struct Table {
     pub(super) columns: BTreeMap<String, Column>,
     /// A column of the list has no name, so a column that is not in `columns` may still be there.
     pub(super) has_unread: bool,
+    /// An app can be given the right to read its rows, all or one by one.
+    pub(super) is_readable: bool,
 }
 
 /// The stored things of a config file. A collection and a table are the same thing under two names.
@@ -92,12 +94,17 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
         let part = part.ok_or_else(|| format!("the included {list} holds no value"))?;
         file.insert((*list).to_owned(), part);
     }
+    Ok(of(&file, unread))
+}
+
+/// The stored things that the lists of a config file name.
+pub(super) fn of(file: &Object, unread: &mut Vec<String>) -> Model {
     let mut model = Model {
-        project: text_of(&file, "projectId").map(str::to_owned),
+        project: text_of(file, "projectId").map(str::to_owned),
         ..Model::default()
     };
     for name in DATABASES {
-        for (at, id, _) in entries(&file, name, "$id", unread) {
+        for (at, id, _) in entries(file, name, "$id", unread) {
             model.databases.insert(id.to_owned(), vec![(name, at)]);
         }
         if file.contains_key(name) {
@@ -108,7 +115,7 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
         }
     }
     for (name, inner) in TABLES {
-        for (at, id, entry) in entries(&file, name, "$id", unread) {
+        for (at, id, entry) in entries(file, name, "$id", unread) {
             let database = text_of(entry, "databaseId").unwrap_or_default();
             let table = model
                 .tables
@@ -118,6 +125,7 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
                     name: text_of(entry, "name").map(str::to_owned),
                     columns: BTreeMap::new(),
                     has_unread: false,
+                    is_readable: is_readable(entry),
                 });
             let unread_before = unread.len();
             for (column, key, value) in entries(entry, inner, "key", unread) {
@@ -136,7 +144,7 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
                 .or_insert_with(|| vec![(name, usize::MAX)]);
         }
     }
-    for (at, id, entry) in entries(&file, "buckets", "$id", unread) {
+    for (at, id, entry) in entries(file, "buckets", "$id", unread) {
         if let Some(name) = text_of(entry, "name") {
             model.bucket_names.insert(id.to_owned(), name.to_owned());
         }
@@ -145,7 +153,15 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
     if file.contains_key("buckets") {
         model.lists.insert("buckets", vec![("buckets", usize::MAX)]);
     }
-    Ok(model)
+    model
+}
+
+/// `rowSecurity` lets a server hand out the right to read a row, and a table can give it for all rows.
+fn is_readable(table: &Object) -> bool {
+    let rights = table.get("$permissions").and_then(Value::as_array);
+    let mut rights = rights.into_iter().flatten().filter_map(Value::as_str);
+    let is_on = |name: &str| table.get(name) == Some(&Value::Bool(true));
+    is_on("rowSecurity") || is_on("documentSecurity") || rights.any(|one| one.starts_with("read("))
 }
 
 pub(super) fn text_of<'a>(of: &'a Object, name: &str) -> Option<&'a str> {

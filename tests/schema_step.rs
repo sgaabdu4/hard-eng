@@ -1,5 +1,10 @@
+#[cfg(target_os = "linux")]
+#[expect(dead_code, reason = "only the count of Git starts is read here")]
+mod counted;
 mod schema;
 mod scratch;
+#[cfg(target_os = "linux")]
+mod support;
 mod ws;
 
 use hard_eng::record::Outcome;
@@ -90,6 +95,270 @@ fn an_appwrite_change_that_drops_or_narrows_stored_data_fails_and_an_added_thing
     assert!(said.contains("still named at app/uses.txt:1"), "{said}");
     assert!(said.contains("no other approval exists"), "{said}");
     Ok(())
+}
+
+#[test]
+fn a_secret_column_in_a_table_that_an_app_can_read_fails_and_a_table_for_the_server_passes() -> Fine
+{
+    let mut repo = ready("schema-secret")?;
+    put(&repo, CONFIG, APPWRITE)?;
+    commit(&mut repo)?;
+    let age = "{ \"key\": \"age\", \"type\": \"integer\" },";
+    let key =
+        format!("{age}\n        {{ \"key\": \"apiKey\", \"type\": \"string\", \"size\": 40 }},");
+    let for_server = APPWRITE.replace(age, &key);
+    put(&repo, CONFIG, &for_server)?;
+    assert_found(&repo, &[])?;
+    let readable = for_server.replace(
+        "\"$permissions\": []",
+        "\"$permissions\": [], \"rowSecurity\": true",
+    );
+    put(&repo, CONFIG, &readable)?;
+    assert_found(&repo, &["appwrite.config.json:14 schema-shows-secret"])?;
+    commit(&mut repo)?;
+    fs::remove_file(repo.root.join(CONFIG))?;
+    put(&repo, "appwrite.json", &readable)?;
+    assert_found(&repo, &[])?;
+    // The same table of another project does not make the column of this one old.
+    let other = readable.replace("\"projectId\": \"shop\"", "\"projectId\": \"other\"");
+    put(&repo, "other/appwrite.json", &other)?;
+    commit(&mut repo)?;
+    put(&repo, "appwrite.json", &for_server)?;
+    commit(&mut repo)?;
+    put(&repo, "appwrite.json", &readable)?;
+    assert_found(&repo, &["appwrite.json:14 schema-shows-secret"])?;
+    Ok(())
+}
+
+#[test]
+fn a_renamed_config_file_keeps_the_secrets_of_the_files_that_it_includes() -> Fine {
+    let mut repo = ready("schema-secret-renamed")?;
+    let config = r#"{ "projectId": "shop", "includes": { "tables": "./tables.json" } }"#;
+    let tables = r#"[{ "$id": "keys", "databaseId": "main", "rowSecurity": true, "columns": [{ "key": "apiKey", "type": "string" }] }]"#;
+    put(&repo, "shop/appwrite.json", config)?;
+    put(&repo, "shop/tables.json", tables)?;
+    commit(&mut repo)?;
+    fs::rename(
+        repo.root.join("shop/appwrite.json"),
+        repo.root.join("shop/appwrite.config.json"),
+    )?;
+    assert_found(&repo, &[])?;
+    Ok(())
+}
+
+#[test]
+fn a_project_folder_that_moves_keeps_the_secrets_of_its_included_files() -> Fine {
+    let mut repo = ready("schema-secret-folder")?;
+    let config = r#"{ "projectId": "shop", "includes": { "tables": "./tables.json" } }"#;
+    let tables = r#"[{ "$id": "keys", "databaseId": "main", "rowSecurity": true, "columns": [{ "key": "apiKey", "type": "string" }] }]"#;
+    put(&repo, "shop/appwrite.json", config)?;
+    put(&repo, "shop/tables.json", tables)?;
+    used(&repo, "keys apiKey")?;
+    commit(&mut repo)?;
+    fs::rename(repo.root.join("shop"), repo.root.join("store"))?;
+    assert_found(&repo, &[])?;
+    Ok(())
+}
+
+const KEYS: &str = r#"[{ "$id": "users", "databaseId": "main", "rowSecurity": true, "columns": [{ "key": "apiKey", "type": "string" }] }]"#;
+const SPLIT: &str = r#"{ "projectId": "shop", "includes": { "tables": "./tables.json" } }"#;
+
+#[test]
+fn a_base_part_that_cannot_be_read_makes_no_secret_old() -> Fine {
+    let mut repo = ready("schema-secret-unread")?;
+    put(
+        &repo,
+        "tpl/appwrite.json",
+        r#"{ "includes": { "tables": "./{{name}}.json" } }"#,
+    )?;
+    put(&repo, "shop/appwrite.json", SPLIT)?;
+    commit(&mut repo)?;
+    let inline = format!(r#"{{ "projectId": "shop", "tables": {KEYS} }}"#);
+    put(&repo, CONFIG, &inline)?;
+    assert_found(&repo, &["appwrite.config.json:1 schema-shows-secret"])?;
+    fs::remove_file(repo.root.join(CONFIG))?;
+    // The base of this file names a part that the base does not hold.
+    put(&repo, "shop/appwrite.json", &inline)?;
+    assert_found(&repo, &["shop/appwrite.json:1 schema-shows-secret"])?;
+    Ok(())
+}
+
+#[test]
+fn an_included_list_of_one_project_does_not_make_the_secret_of_another_old() -> Fine {
+    let mut repo = ready("schema-secret-list")?;
+    put(&repo, "a/appwrite.json", &SPLIT.replace("shop", "a"))?;
+    put(&repo, "a/tables.json", KEYS)?;
+    commit(&mut repo)?;
+    let more = KEYS.replace(
+        "{ \"key\": \"apiKey\", \"type\": \"string\" }",
+        "{ \"key\": \"apiKey\", \"type\": \"string\" }, { \"key\": \"email\", \"type\": \"string\" }",
+    );
+    put(&repo, "a/tables.json", &more)?;
+    let other = format!(r#"{{ "projectId": "b", "tables": {KEYS} }}"#);
+    put(&repo, "b/appwrite.json", &other)?;
+    assert_found(&repo, &["b/appwrite.json:1 schema-shows-secret"])?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_change_of_other_json_files_beside_a_new_config_file_reads_none_of_them() -> Fine {
+    let mut repo = ready("schema-secret-other")?;
+    put(
+        &repo,
+        "web/package.json",
+        r#"{ "name": "web", "version": "1.0.0" }"#,
+    )?;
+    put(
+        &repo,
+        "web/package-lock.json",
+        r#"{ "name": "web", "lockfileVersion": 3 }"#,
+    )?;
+    commit(&mut repo)?;
+    put(
+        &repo,
+        "web/package.json",
+        r#"{ "name": "web", "version": "1.0.1" }"#,
+    )?;
+    put(
+        &repo,
+        "web/package-lock.json",
+        r#"{ "name": "web", "lockfileVersion": 2 }"#,
+    )?;
+    let keys = format!(r#"{{ "projectId": "shop", "tables": {KEYS} }}"#);
+    put(&repo, "shop/appwrite.json", &keys)?;
+    assert_found(&repo, &["shop/appwrite.json:1 schema-shows-secret"])?;
+    // Another text, so that no stored pass answers the run that is counted.
+    put(&repo, "note.txt", "x")?;
+    // The other jobs read each of the two files twice, and no read is added.
+    let (reads, asked) = base_reads(&repo)?;
+    let mut times = Vec::new();
+    for path in ["web/package.json", "web/package-lock.json"] {
+        let id = ws::git(&repo.root, &["rev-parse", &format!("{}:{path}", repo.base)])?;
+        times.push(asked.iter().filter(|one| **one == id).count());
+    }
+    assert_eq!((reads, times), (3, vec![2, 2]), "{asked:?}");
+    Ok(())
+}
+
+#[test]
+fn a_secret_added_while_an_included_file_moves_or_goes_inline_is_new() -> Fine {
+    let mut repo = ready("schema-secret-include")?;
+    let old = KEYS.replace("apiKey", "email");
+    let more = old.replace(
+        "[{ \"key\": \"email\", \"type\": \"string\" }",
+        "[{ \"key\": \"email\", \"type\": \"string\" }, { \"key\": \"apiKey\", \"type\": \"string\" }",
+    );
+    put(&repo, "shop/appwrite.json", SPLIT)?;
+    put(&repo, "shop/tables.json", &old)?;
+    commit(&mut repo)?;
+    let found = ["shop/appwrite.json:1 schema-shows-secret"];
+    fs::remove_file(repo.root.join("shop/tables.json"))?;
+    put(&repo, "shop/db/tables.json", &more)?;
+    put(
+        &repo,
+        "shop/appwrite.json",
+        &SPLIT.replace("./tables", "./db/tables"),
+    )?;
+    assert_found(&repo, &found)?;
+    fs::remove_dir_all(repo.root.join("shop/db"))?;
+    let inline = format!(r#"{{ "projectId": "shop", "tables": {more} }}"#);
+    put(&repo, "shop/appwrite.json", &inline)?;
+    assert_found(&repo, &found)?;
+    // What was only moved into the file is not new.
+    let inline = format!(r#"{{ "projectId": "shop", "tables": {old} }}"#);
+    put(&repo, "shop/appwrite.json", &inline)?;
+    assert_found(&repo, &[])?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_moved_config_file_asks_the_base_only_for_the_files_of_the_change() -> Fine {
+    let mut repo = ready("schema-secret-reads")?;
+    put(&repo, "appwrite.json", SPLIT)?;
+    put(&repo, "tables.json", KEYS)?;
+    put(&repo, "data/big.json", "[1, 2, 3]")?;
+    commit(&mut repo)?;
+    fs::create_dir(repo.root.join("backend"))?;
+    for name in ["appwrite.json", "tables.json"] {
+        fs::rename(repo.root.join(name), repo.root.join("backend").join(name))?;
+    }
+    assert_found(&repo, &[])?;
+    // Another file, so that no stored pass answers the run that is counted.
+    put(&repo, "note.txt", "x")?;
+    let (_, asked) = base_reads(&repo)?;
+    let id = |path: &str| ws::git(&repo.root, &["rev-parse", &format!("{}:{path}", repo.base)]);
+    for moved in ["appwrite.json", "tables.json"] {
+        assert!(asked.contains(&id(moved)?), "{moved}: {asked:?}");
+    }
+    assert!(!asked.contains(&id("data/big.json")?), "{asked:?}");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_check_of_a_changed_appwrite_file_starts_git_to_read_the_base_only_as_often_as_before() -> Fine
+{
+    let mut repo = ready("schema-starts")?;
+    put(&repo, CONFIG, APPWRITE)?;
+    put(
+        &repo,
+        "shop/appwrite.json",
+        r#"{ "projectId": "other", "includes": { "tables": "./tables.json" } }"#,
+    )?;
+    put(&repo, "shop/tables.json", "[]")?;
+    commit(&mut repo)?;
+    put(
+        &repo,
+        CONFIG,
+        &APPWRITE.replace("\"size\": 40", "\"size\": 80"),
+    )?;
+    assert_found(&repo, &[])?;
+    // Another text, so that no stored pass answers the run that is counted.
+    put(
+        &repo,
+        CONFIG,
+        &APPWRITE.replace("\"size\": 40", "\"size\": 90"),
+    )?;
+
+    assert_eq!(base_reads(&repo)?.0, 3);
+
+    commit(&mut repo)?;
+    let added = r#"{ "projectId": "next", "tables": [{ "$id": "notes", "databaseId": "main", "rowSecurity": true, "columns": [{ "key": "text", "type": "string" }] }] }"#;
+    put(&repo, "next/appwrite.json", added)?;
+    assert_eq!(base_reads(&repo)?.0, 1);
+    Ok(())
+}
+
+/// How often one `check` starts Git to read texts, and which objects it asks for.
+#[cfg(target_os = "linux")]
+fn base_reads(repo: &ws::Repo) -> Result<(usize, Vec<String>), Box<dyn std::error::Error>> {
+    let watch = repo.root.with_file_name("watch");
+    let counted = counted::Counted::new(watch.clone())?;
+    let asked = watch.join("asked");
+    fs::write(&asked, "")?;
+    counted.count_git(&format!(
+        "case \"$*\" in *'cat-file --batch') t=$(mktemp) && cat >\"$t\" && cat \"$t\" >>'{}' && exec <\"$t\" && rm \"$t\" ;; esac",
+        hard_eng::git::shown(&asked)
+    ))?;
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+    command.args(["check", "--base", &repo.base, "--records"]);
+    let records = repo.records.with_file_name("counted-records");
+    if records.exists() {
+        fs::remove_dir_all(&records)?;
+    }
+    command.arg(records);
+    command
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .current_dir(&repo.root);
+    let cost = counted.run(command, "")?;
+    let is_read = |start: &&String| start.ends_with("cat-file --batch");
+    let asked = fs::read_to_string(asked)?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    Ok((cost.git.iter().filter(is_read).count(), asked))
 }
 
 #[test]

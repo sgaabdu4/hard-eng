@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "outcome": "A secret in a table that an app can read is stopped in check.",
+  "scope": "One rule for Appwrite config files in the job schema. No new job, no new program. Assumed: rowSecurity on, or any read() right, even for admins or a team, makes a table readable. Assumed: every name that ends in a secret word (as ApiKey or Password) is a secret unless it says public. Assumed: a column is old only when the base text of the judged config, its includes, or another file that the change touches held it in the same table; a column that only an untouched config holds is new in a changed one. Assumed: an included list is a .json file. Assumed: a config without projectId matches only another config without projectId.",
+  "undo": "Revert the commit of this request. No stored format changes.",
+  "criteria": [
+    {
+      "id": "secret",
+      "text": "A new column with a secret in a table that an app can read is a finding with its line, and one that only the server reads is none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema_step.rs",
+        "test": "a_secret_column_in_a_table_that_an_app_can_read_fails_and_a_table_for_the_server_passes"
+      }
+    }
+  ]
+}
