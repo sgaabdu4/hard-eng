@@ -28,6 +28,23 @@ static NOT_ASKED: LazyLock<Option<Regex>> = LazyLock::new(|| {
     )
 });
 
+/// What a skip of the person must be about, in the same sentence, to count as asked.
+static ABOUT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    pattern(
+        r"\b(?:tests?|testing|e2e|checks?|hooks?|gates?|reviews?|scans?|guards?|ci|lint\w*)\b|no-verify",
+    )
+});
+
+/// The sentences of the person's words that are about a check.
+fn about_checks(words: &str) -> String {
+    let cut = words
+        .replace(". ", "\n")
+        .replace("? ", "\n")
+        .replace("! ", "\n");
+    let about = cut.lines().filter(|line| hits(ABOUT.as_ref(), line));
+    about.collect::<Vec<_>>().join("\n")
+}
+
 /// A name, what offers it, what of the person's words names it first, and how the answer names those words.
 struct Skip {
     name: &'static str,
@@ -157,6 +174,7 @@ pub(super) fn heard(session: &str, words: &str) {
         Some(pattern) => pattern.replace_all(&lowered, " "),
         None => lowered.as_str().into(),
     };
+    let asked = about_checks(&asked);
     let slot = Slot::said(session);
     let mut named = said(&slot);
     let before = named.len();

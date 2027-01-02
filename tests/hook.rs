@@ -529,6 +529,33 @@ fn a_skip_the_person_asked_for_behind_another_not_is_not_stopped() -> Tested {
     offers_are_stopped("asked", &root, &data, &cases)
 }
 
+/// A skip word about something else asks for no skip of a test or a check.
+#[test]
+fn a_skip_word_about_something_else_unlocks_no_offer() -> Tested {
+    let (root, data) = plain("hook-skip-other")?;
+    let skip = "Want me to skip the e2e tests for now?";
+    let cases = [
+        (
+            skip,
+            Some("Skip the small talk and fix the login bug."),
+            true,
+        ),
+        (skip, Some("Skip the intro. The tests are slow."), true),
+        (
+            "Shall I override the guard here?",
+            Some("Override the colours in the theme."),
+            true,
+        ),
+        (skip, Some("CI is slow, skip it today."), false),
+        (
+            skip,
+            Some("Just skip login.spec.ts, and the e2e run."),
+            false,
+        ),
+    ];
+    offers_are_stopped("other", &root, &data, &cases)
+}
+
 /// A line meant for the person is not lost when the same turn end blocks an offered skip.
 #[test]
 fn a_blocked_skip_offer_passes_on_the_line_for_the_person() -> Tested {
