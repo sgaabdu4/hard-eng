@@ -68,7 +68,7 @@ pub(crate) fn earlier(
     let mut sent: BTreeMap<&str, Arc<str>> = BTreeMap::new();
     let packed: BTreeMap<&str, Arc<[u8]>> = contents
         .iter()
-        .filter(|(_, bytes)| looks_packed(bytes))
+        .filter(|(_, bytes)| opens_as_packed(bytes))
         .map(|(id, bytes)| (*id, bytes.clone()))
         .collect();
     let mut here: BTreeMap<&str, Option<Arc<[u8]>>> = BTreeMap::new();
@@ -82,7 +82,7 @@ pub(crate) fn earlier(
                     let bytes = read
                         .contains(one.path.as_str())
                         .then(|| read_project_file(root, &one.path));
-                    let bytes = bytes.flatten().filter(|bytes| looks_packed(bytes));
+                    let bytes = bytes.flatten().filter(|bytes| opens_as_packed(bytes));
                     bytes.map(Arc::from)
                 });
                 let base = old.get(&one.path).map(String::as_str);

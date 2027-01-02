@@ -1298,12 +1298,10 @@ fn blank(bytes: &mut [u8], holes: &[Range<usize>]) {
     }
 }
 
-/// Whether the bytes start or end as a gzip, zip or tar file does.
-pub(crate) fn looks_packed(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"\x1f\x8b")
-        || bytes.starts_with(b"PK\x03\x04")
-        || bytes.get(257..262) == Some(b"ustar")
-        || ends_as_zip(bytes)
+/// Whether the program opens the bytes as a packed file.
+pub(crate) fn opens_as_packed(bytes: &[u8]) -> bool {
+    let mut budget = UNPACKED_BYTES;
+    members(bytes, PACKED_DEPTH, &mut budget).is_ok_and(|found| found.is_some())
 }
 
 fn tar_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'static str> {
