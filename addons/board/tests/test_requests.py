@@ -64,17 +64,13 @@ class Requests(Case):
             path.write_text(broken)
         return path, kept
 
-    @parametrize(
-        "name, broken", [("posted.log", ""), ("state.json", "{"), ("state.json", "[]")]
-    )
+    @parametrize("name, broken", [("posted.log", ""), ("state.json", "{"), ("state.json", "[]")])
     def test_unreadable_history_stops_every_step_and_is_not_rewritten(
         self, name: str, broken: str
     ) -> None:
         self.since(firstCheck=ago(10))
         self.reply("ours", 3)
-        self.project.fake.actions.append(
-            comment("manual", 1, "m-owner", "Please wait", 2)
-        )
+        self.project.fake.actions.append(comment("manual", 1, "m-owner", "Please wait", 2))
         note = self.tmp / "note.txt"
         note.write_text("Noted.")
         path, kept = self.spoil(name, broken)
@@ -95,9 +91,7 @@ class Requests(Case):
         else:
             self.assertEqual(path.read_text(), broken)
         path.write_bytes(kept)
-        self.state.end_lease(
-            self.project.state, self.state.live_lease(self.project.state, 15)
-        )
+        self.state.end_lease(self.project.state, self.state.live_lease(self.project.state, 15))
         self.assertEqual(excerpts(self.report()["owner"]), ["Please wait"])
 
     def test_an_edit_by_hand_from_the_shared_account_is_listed(self) -> None:
@@ -142,9 +136,7 @@ class Requests(Case):
         self.assertEqual(excerpts(report["requests"]), [shown] * (who == "m-sam"))
 
     @parametrize("command", ["upload", "new"])
-    def test_our_own_picture_or_description_is_no_instruction(
-        self, command: str
-    ) -> None:
+    def test_our_own_picture_or_description_is_no_instruction(self, command: str) -> None:
         self.since(firstCheck=ago(10))
         if command == "upload":
             args = ["upload", "1", str(picture(self.tmp / "shot.png"))]
@@ -157,9 +149,7 @@ class Requests(Case):
         self.assertEqual(result.code, 0, result.text)
         self.state.end_lease(self.project.state, self.project.run_id)
         kinds = {str(a["type"]) for a in self.project.fake.actions}
-        self.assertIn(
-            "addAttachmentToCard" if command == "upload" else "updateCard", kinds
-        )
+        self.assertIn("addAttachmentToCard" if command == "upload" else "updateCard", kinds)
         self.assertEqual(self.report()["owner"], [])
 
     def test_a_dry_run_of_a_new_card_reads_nothing_of_its_description(self) -> None:
@@ -186,9 +176,7 @@ class Requests(Case):
         self.patch.setattr(self.project.mods.api, "transport", refusing)
 
     @parametrize("command", ["upload", "comment", "move", "new"])
-    def test_a_finished_write_stands_when_the_read_after_it_is_refused(
-        self, command: str
-    ) -> None:
+    def test_a_finished_write_stands_when_the_read_after_it_is_refused(self, command: str) -> None:
         shot = str(picture(self.tmp / "shot.png"))
         asked = self.write_note("@sam can you confirm the total?")
         if command == "upload":
@@ -232,9 +220,7 @@ class Requests(Case):
         uploads: list[str] = []
 
         def failing(request: urllib.request.Request) -> object:
-            if request.get_method() == "POST" and request.full_url.endswith(
-                "/attachments"
-            ):
+            if request.get_method() == "POST" and request.full_url.endswith("/attachments"):
                 uploads.append(request.full_url)
                 if len(uploads) == 2:
                     return self.project.mods.api.Reply(503, {}, b"down")
@@ -250,9 +236,7 @@ class Requests(Case):
 
     def reply_after_a_new_comment(self, at: float) -> None:
         """A comment comes in after the check, and then we reply."""
-        self.project.fake.actions.append(
-            comment("new", 1, "m-sam", "Also fix Save", at)
-        )
+        self.project.fake.actions.append(comment("new", 1, "m-sam", "Also fix Save", at))
         self.write_reply("The title is blue.")
 
     def dated(self, header: str = "Tue, 15 Jan 2030 12:00:00 GMT") -> None:
@@ -266,9 +250,7 @@ class Requests(Case):
 
         self.patch.setattr(self.project.mods.api, "transport", answer)
 
-    def new_comment_and_edit_when(
-        self, old: Data, asked: Callable[[str], bool]
-    ) -> None:
+    def new_comment_and_edit_when(self, old: Data, asked: Callable[[str], bool]) -> None:
         """When a request matches: a new comment, then an edit of an older one."""
         fake = self.project.fake
         real = self.project.mods.api.transport
@@ -282,9 +264,7 @@ class Requests(Case):
 
         self.patch.setattr(self.project.mods.api, "transport", meanwhile)
 
-    @parametrize(
-        "at, listed", [(-0.01, ["Also fix Save"]), (0.5, []), (-0.5, ["Also fix Save"])]
-    )
+    @parametrize("at, listed", [(-0.01, ["Also fix Save"]), (0.5, []), (-0.5, ["Also fix Save"])])
     def test_our_reply_hides_no_request_that_came_after_the_read(
         self, at: float, listed: list[str]
     ) -> None:
@@ -337,29 +317,21 @@ class Requests(Case):
         fake.actions = [old, make_action("fill", "updateCard", 1, "m-sam", 0.4)]
         self.since(checkedAt=ago(1))
         # Between the first and the second page of the board's actions.
-        self.new_comment_and_edit_when(
-            old, lambda url: "/actions" in url and "before=" in url
-        )
+        self.new_comment_and_edit_when(old, lambda url: "/actions" in url and "before=" in url)
         self.report()
         self.write_reply("It is blue.")
         self.assertIn("Also fix Save", excerpts(self.report()["requests"]))
 
     @parametrize("header", ["not a date", "Tue, 15 Jan 2030 12:00:00"])
-    def test_a_date_header_that_cannot_be_read_stops_no_check(
-        self, header: str
-    ) -> None:
+    def test_a_date_header_that_cannot_be_read_stops_no_check(self, header: str) -> None:
         self.dated(header)
         self.project.fake.actions = [comment("asked", 1, "m-sam", "Make it blue", 4)]
         self.assertEqual(excerpts(self.report()["requests"]), ["Make it blue"])
 
     def test_a_question_asked_after_a_late_request_stays_open(self) -> None:
-        self.project.fake.cards = [
-            make_card(1, "#1 Card", "l-doing", idLabels=["lb-sam"])
-        ]
+        self.project.fake.cards = [make_card(1, "#1 Card", "l-doing", idLabels=["lb-sam"])]
         self.project.fake.actions = [comment("new", 1, "m-sam", "Also fix Save", 90)]
-        self.project.fake.actions.append(
-            comment("ours", 1, "m-owner", "Which blue?", 80)
-        )
+        self.project.fake.actions.append(comment("ours", 1, "m-owner", "Which blue?", 80))
         self.state.log_posted(self.project.state, "ours", ago(100))
         report = self.report()
         self.assertEqual(excerpts(report["requests"]), ["Also fix Save"])
@@ -369,22 +341,16 @@ class Requests(Case):
         self.state.log_posted(self.project.state, "first")
         self.state.log_posted(self.project.state, "second", ago(1))
         self.assertEqual(self.state.posted_ids(self.project.state), {"first", "second"})
-        self.assertEqual(
-            self.state.posted_reads(self.project.state), {"second": ago(1)}
-        )
+        self.assertEqual(self.state.posted_reads(self.project.state), {"second": ago(1)})
 
     def test_an_edit_of_our_reply_hides_no_later_request(self) -> None:
         self.reply("ours", 3)
         edit_comment(self.project.fake.actions[-1], 1)
-        self.project.fake.actions.append(
-            comment("asked", 1, "m-sam", "Also fix Save", 2)
-        )
+        self.project.fake.actions.append(comment("asked", 1, "m-sam", "Also fix Save", 2))
         self.assertEqual(excerpts(self.report()["requests"]), ["Also fix Save"])
 
     @parametrize("data", [{"action": {"id": "gone"}}, {}])
-    def test_a_deleted_comment_leaves_the_requests(
-        self, data: dict[str, object]
-    ) -> None:
+    def test_a_deleted_comment_leaves_the_requests(self, data: dict[str, object]) -> None:
         fake = self.project.fake
         fake.actions = [
             comment("gone", 1, "m-sam", "Fix the title", 3),
@@ -403,9 +369,7 @@ class Requests(Case):
             make_card(1, "#1 Card", "l-doing", dateLastActivity=ago(at)),
             make_card(2, "#2 Card", "l-doing", dateLastActivity=ago(3)),
         ]
-        fake.actions = [
-            edit_comment(comment("asked", 1, "m-sam", "Make it blue", 5), at)
-        ]
+        fake.actions = [edit_comment(comment("asked", 1, "m-sam", "Make it blue", 5), at)]
         self.since(checkedAt=ago(1))
         self.assertEqual(excerpts(self.report()["requests"]), ["Make it blue"])
         self.assertEqual(excerpts(self.report()["requests"]), ["Make it blue"])
@@ -428,18 +392,14 @@ class Requests(Case):
             "move", "1", "testing", "--comment", self.ready_note(), "--check", "Tap it."
         )
         self.assertEqual(result.code, 0, result.text)
-        ours = [
-            a["id"] for a in self.project.fake.actions if a["type"] == "updateCard"
-        ][-1]
+        ours = [a["id"] for a in self.project.fake.actions if a["type"] == "updateCard"][-1]
         posted = self.state.posted_ids(self.project.state)
         self.assertEqual(posted, {str(result.payload["comment"]), ours})
 
     def test_an_earlier_move_to_the_same_list_is_not_claimed(self) -> None:
         self.patch.setattr(self.project.fake, "moved", no_change)
         lists = {"listBefore": {"id": "l-doing"}, "listAfter": {"id": "l-done"}}
-        self.project.fake.actions = [
-            make_action("by-hand", "updateCard", 1, "m-owner", 2, **lists)
-        ]
+        self.project.fake.actions = [make_action("by-hand", "updateCard", 1, "m-owner", 2, **lists)]
         result = self.project.write("move", "1", "done")
         self.assertEqual(result.code, 0, result.text)
         self.assertEqual(self.state.posted_ids(self.project.state), set())
@@ -471,9 +431,7 @@ class Requests(Case):
         result = self.project.write("move", "1", "done")
         self.assertEqual(result.code, 0, result.text)
         reads = [
-            c.query["limit"]
-            for c in self.project.fake.calls
-            if c.path == "/cards/card1/actions"
+            c.query["limit"] for c in self.project.fake.calls if c.path == "/cards/card1/actions"
         ]
         return self.state.posted_ids(self.project.state), reads
 
@@ -482,9 +440,7 @@ class Requests(Case):
         self.assertEqual(self.move_done(), ({"act-1"}, ["20", "20"]))
 
     def test_our_move_is_found_behind_twenty_later_changes(self) -> None:
-        self.after_our_move(
-            *(move_action(f"later-{n}", 1, "l-todo", -1 - n) for n in range(20))
-        )
+        self.after_our_move(*(move_action(f"later-{n}", 1, "l-todo", -1 - n) for n in range(20)))
         self.assertEqual(self.move_done(), ({"act-1"}, ["20", "20", "1000"]))
 
     def test_an_old_move_behind_twenty_changes_is_not_claimed(self) -> None:
@@ -508,15 +464,10 @@ class Requests(Case):
         self.patch.setattr(board, "paged", no_rows)
         cards = (1, 2, 3)
         events = Events(
-            board.Event(f"c{n}", f"card{n}", "comment", ago(1), "sam", "Fix")
-            for n in cards
+            board.Event(f"c{n}", f"card{n}", "comment", ago(1), "sam", "Fix") for n in cards
         )
-        deletions = [
-            make_action(f"d{n}", "deleteComment", n, "m-sam", 0) for n in cards
-        ]
-        self.assertEqual(
-            board.deleted_comments(None, deletions, events), {"c1", "c2", "c3"}
-        )
+        deletions = [make_action(f"d{n}", "deleteComment", n, "m-sam", 0) for n in cards]
+        self.assertEqual(board.deleted_comments(None, deletions, events), {"c1", "c2", "c3"})
         self.assertEqual(events.reads, 1)
 
     def ready_note(self) -> str:
@@ -540,7 +491,5 @@ class Requests(Case):
         self.assertEqual(excerpts(report["requests"]), ["[made the card]"])
 
     def test_a_card_that_leaves_the_board_is_no_request(self) -> None:
-        self.project.fake.actions = [
-            make_action("out", "moveCardFromBoard", 1, "m-sam", 2)
-        ]
+        self.project.fake.actions = [make_action("out", "moveCardFromBoard", 1, "m-sam", 2)]
         self.assertEqual(refs(self.report()["requests"]), set())
