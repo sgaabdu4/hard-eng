@@ -55,11 +55,11 @@
     },
     {
       "id": "live-fallback",
-      "text": "A fallback to production for a missing site name stops in code of each language, and the same line in a test file or a build mode such as NODE_ENV passes.",
+      "text": "A site name that falls back to production stops in code at its line, a fallback to local passes, and the same line in a test file passes.",
       "proof": {
         "kind": "test",
-        "file": "tests/rules.rs",
-        "test": "a_missing_site_name_that_falls_back_to_production_is_reported_in_code_and_not_in_tests"
+        "file": "tests/live_by_default.rs",
+        "test": "a_site_name_that_falls_back_to_production_stops_in_code_and_passes_in_a_test"
       }
     },
     {

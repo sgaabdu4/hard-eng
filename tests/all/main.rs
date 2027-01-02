@@ -138,6 +138,8 @@ mod language_old;
 mod languages;
 #[path = "../lint_rules.rs"]
 mod lint_rules;
+#[path = "../live_by_default.rs"]
+mod live_by_default;
 #[path = "../live_data.rs"]
 mod live_data;
 #[path = "../local_backend.rs"]
