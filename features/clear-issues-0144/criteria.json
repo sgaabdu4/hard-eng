@@ -105,7 +105,7 @@
     },
     {
       "id": "proof-after-a-tidy-up",
-      "text": "A proved regression test keeps its proof after a later change of its title, a helper or the fixed file. Only a row that was refused before costs more: one more history read per step back and at most 2 more test runs.",
+      "text": "A proved regression test keeps its proof after a later change of its title, a helper or the fixed file. Only a row that was refused before costs more: one more history read per step back and at most 5 more test runs: its older form on the head, the old code and the head without the fix, and each failing side once more.",
       "proof": {
         "kind": "test",
         "file": "tests/plan_run.rs",
