@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "outcome": "Hard Eng 0.1.48 tells on the machine of the writer what made CI red or held a merge: old findings that do not count the request, the failed row, a review nobody can give and a missing bunx.",
+  "scope": "check on a machine with no run of the whole project, the message of a failed criteria file, branch-rules and the advice of merge, and bunx beside the folder of bun with the steps that put it on PATH. No new program starts on the common path.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "count-owed", "text": "Without a run of the whole project, check refuses an old findings file that does not count the request.",
+      "proof": { "kind": "test", "file": "tests/old/check.rs", "test": "another_machine_refuses_what_the_files_alone_show_without_a_whole_run" } },
+    { "id": "moved-program", "text": "A moved program with the old findings file of the base is refused until pin has run.",
+      "proof": { "kind": "test", "file": "tests/pin_moves.rs", "test": "a_moved_lock_with_the_file_of_the_base_is_refused_without_a_whole_run_until_pin_has_run" } },
+    { "id": "failed-row", "text": "A criteria file that does not hold names the row that failed.",
+      "proof": { "kind": "test", "file": "tests/decide.rs", "test": "a_failed_proof_names_the_row_that_fails_and_not_the_one_that_passed" } },
+    { "id": "own-review", "text": "Branch-rules refuses a review that only the author could give, and prints a repair that keeps the checks.",
+      "proof": { "kind": "test", "file": "tests/branch_rules.rs", "test": "a_review_that_only_the_author_could_give_is_a_fault_and_the_repair_keeps_the_checks" } },
+    { "id": "administrators", "text": "Branch-rules refuses a classic protection that administrators go around.",
+      "proof": { "kind": "test", "file": "tests/branch_rules.rs", "test": "an_administrator_who_goes_around_the_protection_is_a_fault_until_it_holds_them" } },
+    { "id": "merge-advice", "text": "Merge tells to ask for no approval where nobody can give one.",
+      "proof": { "kind": "test", "file": "tests/merge.rs", "test": "a_review_nobody_can_give_tells_to_ask_for_0_approvals_and_names_the_base" } },
+    { "id": "bunx", "text": "Tools install writes bunx beside bun.",
+      "proof": { "kind": "test", "file": "tests/bunx.rs", "test": "tools_install_leaves_a_bunx_beside_bun_that_runs_bun_x" } },
+    { "id": "bun-named", "text": "A prepare step stops when bun cannot be named.",
+      "proof": { "kind": "test", "file": "tests/pin.rs", "test": "a_prepare_step_stops_before_its_command_when_bun_cannot_be_named" } },
+    { "id": "own-scripts", "text": "An own script finds bunx and runs a program of the project.",
+      "proof": { "kind": "test", "file": "tests/own_scripts.rs", "test": "an_own_script_finds_bunx_beside_bun_and_runs_a_program_of_the_project" } },
+    { "id": "closed-store", "text": "Install closes a folder of bun that others can write, and a store that cannot be written goes on without bunx.",
+      "proof": { "kind": "test", "file": "tests/own_scripts.rs", "test": "a_store_that_cannot_be_written_leaves_bunx_out_and_goes_on_with_bun" } }
+  ]
+}
