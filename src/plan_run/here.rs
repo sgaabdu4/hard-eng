@@ -260,9 +260,7 @@ fn an_untouched_link_is_read_as_the_text_that_it_names() -> Result<(), Box<dyn s
         crate::private::PrivateFolder::create(&std::env::temp_dir(), "hard-eng-here-test")?;
     let root = folder.path();
     let git = |args: &[&str]| -> Result<String, Box<dyn std::error::Error>> {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(root)
+        let out = crate::work::tool_command(std::path::Path::new("git"), root)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
             .args(args)
             .output()?;
