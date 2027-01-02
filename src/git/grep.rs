@@ -25,16 +25,10 @@ fn grep_files(
     words: &[&str],
     places: &[&str],
 ) -> Result<Vec<String>, GitError> {
-    let mut args = vec![
-        "grep",
-        "-l",
-        "-z",
-        "-a",
-        "--untracked",
-        "--no-full-name",
-        "--no-color",
-    ];
+    // The options stand where `files_now_holding` always had -F, so each search starts the same command as before.
+    let mut args = vec!["grep", "-l", "-z", "-a"];
     args.extend(how);
+    args.extend(["--untracked", "--no-full-name", "--no-color"]);
     args.extend(words.iter().flat_map(|word| ["-e", word]));
     args.push("--");
     args.extend(places);
