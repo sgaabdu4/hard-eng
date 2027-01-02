@@ -2,7 +2,10 @@ use super::deploy::started;
 use super::options::{Argument, Form, scan};
 use super::shell::{Call, RUN_TIME, Reading, Word};
 use super::{Refusal, unwrap};
+use ast_grep_core::tree_sitter::StrDoc;
+use ast_grep_language::SupportLang;
 use std::collections::BTreeSet;
+use std::path::Path;
 
 const LOADERS: [&str; 4] = ["dotenv", "dotenv-cli", "dotenvx", "env-cmd"];
 /// Programs from a package that set variables and start the program after them.
@@ -194,6 +197,14 @@ const CHANGERS: [(&str, &[&str]); 14] = [
     ("mysqlimport", &[]),
 ];
 const TRIAL: &str = "--dry-run";
+/// Options of a JavaScript runner that run a file of the project before the script.
+const PRELOADS: [&str; 5] = [
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+    "--experimental-loader",
+];
 /// Words of a runner before its script.
 const STEPS: [&str; 3] = ["run", "watch", "script"];
 
@@ -221,6 +232,8 @@ struct Values {
     mode: Option<String>,
     /// The call itself asks for a trial that changes nothing.
     is_trial: bool,
+    /// A file of such values that code in the command names, with the folder of the command.
+    named: Vec<(String, String)>,
 }
 
 impl Values {
@@ -230,6 +243,11 @@ impl Values {
             is_mode: self.is_mode || other.is_mode,
             mode: self.mode.or_else(|| other.mode.clone()),
             is_trial: self.is_trial,
+            named: if self.named.is_empty() {
+                other.named.clone()
+            } else {
+                self.named
+            },
         }
     }
 
@@ -269,6 +287,14 @@ pub(super) struct Live {
     texts: Vec<String>,
     /// A file with production values, and the file of other values that a command puts them into.
     copied: Option<(String, String)>,
+    /// Each file with production values whose text a command writes to the log, with its folder.
+    printed: Vec<(String, String)>,
+    /// Scripts that a run takes in besides its own, such as `source lib.sh` or `node -r ./setup.js`.
+    loaded: Vec<Script>,
+    /// Each file of production values that `source` took in.
+    took: Vec<String>,
+    /// Files that `NODE_OPTIONS` before this command runs before its script of Node.
+    preloads: Vec<Script>,
 }
 
 /// Programs that can name a file and never write what stands in it.
@@ -296,6 +322,8 @@ pub(super) struct Ask<'a> {
     /// If a folder holds a file with values that the base branch does not hold.
     pub has: &'a dyn Fn(&str, &str) -> bool,
     pub unmerged: &'a dyn Fn(&Script) -> Option<String>,
+    /// The file with production values that the text of a script names.
+    pub named: &'a dyn Fn(&Script) -> Vec<String>,
     pub untried: &'a dyn Fn(&Script) -> Option<String>,
 }
 
@@ -353,12 +381,22 @@ impl Live {
         self.begin(call);
     }
 
+    /// Files of production values that a call prints, from the folder where the shell stands.
+    pub(super) fn print(&mut self, files: Vec<String>, folder: Option<String>) {
+        if let Some(folder) = folder {
+            let files = files.into_iter();
+            self.printed
+                .extend(files.map(|file| (folder.clone(), file)));
+        }
+    }
+
     /// Starts the command behind the programs that only start another one.
     fn begin(&mut self, call: &Call) {
         let mut call = call.clone();
         let known = self.texts.len();
         unwrap(&mut call, &mut self.texts);
         self.own.look(&call.assignments);
+        self.preloads = self.preload(&call.assignments);
         self.own.is_mode |= call.assignments.iter().any(is_mode);
         self.own.is_trial |= call.words.iter().any(|word| word.text == TRIAL);
         if self.texts.len() > known {
@@ -370,6 +408,65 @@ impl Live {
     /// A text for a shell is read as commands of their own.
     fn keep_own(&mut self) {
         self.kept = std::mem::take(&mut self.kept).or(&self.own);
+    }
+
+    fn name_in(&mut self, code: Option<Code>, text: &str) {
+        let files = code
+            .map(|code| named_values(code, text))
+            .unwrap_or_default();
+        let folder = self.folder.clone().unwrap_or_default();
+        if self.own.named.is_empty() {
+            self.own.named = files
+                .into_iter()
+                .map(|file| (folder.clone(), file))
+                .collect();
+        }
+    }
+
+    /// Files that `NODE_OPTIONS` runs before each script of Node.
+    fn preload(&self, assignments: &[Word]) -> Vec<Script> {
+        let options = assignments
+            .iter()
+            .filter_map(|word| word.text.strip_prefix("NODE_OPTIONS="));
+        let mut found = Vec::new();
+        for options in options {
+            let words: Vec<&str> = options
+                .trim_matches(['\'', '"'])
+                .split_whitespace()
+                .collect();
+            let pairs = words.iter().zip(words.iter().skip(1));
+            let given = pairs
+                .filter(|(option, _)| PRELOADS.contains(option))
+                .map(|(_, file)| *file);
+            let joined = words.iter().filter_map(|word| {
+                let (option, file) = word.split_once('=')?;
+                PRELOADS.contains(&option).then_some(file)
+            });
+            // A path may stand in quotes of its own: `--require "./a.js"`.
+            let files = given
+                .chain(joined)
+                .map(|file| file.trim_matches(['\'', '"']));
+            let files: Vec<&str> = files.collect();
+            let own = files.into_iter().filter(|file| is_own_path(file));
+            found.extend(own.filter_map(|file| self.script(file)));
+        }
+        found
+    }
+
+    fn load(&mut self, path: &str) {
+        let script = self.script(path);
+        self.loaded.extend(script);
+    }
+
+    /// A script file that the guard can judge, with the folder it is named from.
+    fn script(&self, path: &str) -> Option<Script> {
+        let is_known =
+            !path.contains(RUN_TIME) && !(self.is_folder_hidden && !path.starts_with('/'));
+        let folder = self.folder.clone().unwrap_or_default();
+        is_known.then(|| Script::File {
+            folder,
+            path: path.to_owned(),
+        })
     }
 
     fn values(&self) -> Values {
@@ -411,7 +508,17 @@ impl Live {
         let is_made = |word: &&Word| word.text.contains(RUN_TIME);
         self.own.look(rest.iter().filter(is_made));
         match name {
-            "source" | "." => self.kept.look(rest.first()),
+            "source" | "." => {
+                self.kept.look(rest.first());
+                let values = rest.first().filter(|word| is_production(&word.text));
+                if let Some(word) = values {
+                    self.took.push(word.text.clone());
+                }
+                let script = rest.first().filter(|word| !is_production(&word.text));
+                if let Some(word) = script.filter(|word| is_file(&word.text)) {
+                    self.load(&word.text);
+                }
+            }
             "eval" => {
                 self.kept.look(rest);
                 let words: Vec<&str> = rest.iter().map(|word| &*word.text).collect();
@@ -598,15 +705,8 @@ impl Live {
     }
 
     fn file(&mut self, path: &str) {
-        let is_hidden = self.is_folder_hidden && !path.starts_with('/');
-        self.add(if path.contains(RUN_TIME) || is_hidden {
-            Script::Hidden
-        } else {
-            Script::File {
-                folder: self.folder.clone().unwrap_or_default(),
-                path: path.to_owned(),
-            }
-        });
+        let script = self.script(path).unwrap_or(Script::Hidden);
+        self.add(script);
     }
 
     fn run(&mut self, call: &Call, name: &str, words: &[Word]) {
@@ -633,6 +733,21 @@ impl Live {
         if is_database {
             return self.database(call, name, words, inline);
         }
+        // tsx takes node's options, and `deno run -` reads its code as node does.
+        let (as_name, given) = match (name, words.split_first()) {
+            ("tsx", _) => ("node", words),
+            ("deno", Some((run, rest))) if run.text == "run" => ("node", rest),
+            _ => (name, words),
+        };
+        let mut with_program = vec![Word::plain(as_name)];
+        with_program.extend(given.iter().cloned());
+        let whole = Call {
+            words: with_program,
+            ..call.clone()
+        };
+        if let Some((language, text)) = super::fed::text(&whole) {
+            self.name_in(language_code(language), &text);
+        }
         let (mut arguments, mut at) = scan(words, form, true);
         while let Some(step) = words.get(at)
             && STEPS.contains(&&*step.text)
@@ -641,7 +756,39 @@ impl Live {
             arguments.extend(more);
             at += 1 + next;
         }
+        // Code is given among the runner's own options, not in the script's arguments.
+        let own = words.get(..(at + 1).min(words.len())).unwrap_or_default();
+        let code = own.iter().zip(own.iter().skip(1));
+        let mut code = code.filter(|(option, _)| {
+            let letters = option
+                .text
+                .strip_prefix('-')
+                .filter(|own| !own.starts_with('-'));
+            let short = inline.iter().filter_map(|one| one.strip_prefix('-'));
+            let short: Vec<&str> = short.filter(|one| one.len() == 1).collect();
+            letters.is_some_and(|all| short.iter().any(|one| all.ends_with(one)))
+        });
+        let is_code = name.starts_with("python") || is_js_runner(name);
+        if let Some((_, text)) = code.next().filter(|_| is_code) {
+            let kind = if name.starts_with("python") {
+                Code::Python
+            } else {
+                Code::JavaScript
+            };
+            self.name_in(Some(kind), &text.text);
+        }
         let before = words.get(..at).unwrap_or_default();
+        if is_js_runner(name) {
+            self.loaded.extend(self.preloads.clone());
+            for argument in &arguments {
+                if let Argument::Value(option, value) = argument
+                    && PRELOADS.contains(&&**option)
+                    && is_own_path(&value.text)
+                {
+                    self.load(&value.text);
+                }
+            }
+        }
         let is_inline = |word: &Word| inline.iter().any(|option| holds(word, option));
         let script = words.get(at).map(|word| &*word.text);
         let reads = READS.iter().find(|(own, _)| *own == name);
@@ -689,7 +836,15 @@ impl Live {
                     self.given(call);
                 }
                 Some("-") => self.add(Script::Inline),
-                Some("eval" | "repl") if name == "deno" => self.add(Script::Inline),
+                Some("eval" | "repl") if name == "deno" => {
+                    // Its own options, as -p or --ext=ts, come before the code.
+                    let rest = words.get(at + 1..).unwrap_or_default();
+                    let (_, code) = scan(rest, form, true);
+                    if let Some(code) = rest.get(code) {
+                        self.name_in(Some(Code::TypeScript), &code.text);
+                    }
+                    self.add(Script::Inline);
+                }
                 Some("task") if name == "deno" => {
                     let rest = words.get(at + 1..).unwrap_or_default();
                     let (_, at) = scan(rest, form, true);
@@ -794,13 +949,29 @@ impl Live {
     }
 
     pub(super) fn refusal(self, ask: &Ask) -> Option<Refusal> {
-        if let Some((from, to)) = &self.copied {
-            return Some(Refusal::Merge(format!(
-                "This puts the production values of `{from}` into `{to}`. Each program that reads `{to}` then uses the production values, so later commands would change live data and nothing would show it. Name `{from}` in the one command that needs it, and give `{to}` local or test values."
-            )));
+        let copied = self.copied.as_ref().map(|(from, to)| format!(
+            "This puts the production values of `{from}` into `{to}`. Each program that reads `{to}` then uses the production values, so later commands would change live data and nothing would show it. Name `{from}` in the one command that needs it, and give `{to}` local or test values."
+        ));
+        // A copy, each file that is printed, and the run after them are told at once.
+        let mut printed: Vec<&String> = Vec::new();
+        for (folder, file) in &self.printed {
+            if !printed.contains(&file) && (ask.has)(folder, file) {
+                printed.push(file);
+            }
         }
-        Some(Refusal::Merge(
-            match self.first(ask, &mut BTreeSet::new())? {
+        let prints = printed.iter().map(|file| {
+            format!("This prints the production values of `{file}` into the log, where they stay. `grep -c '^NAME=' <file>` tells whether the file sets a name.")
+        });
+        let fault = self.fault(ask);
+        let all: Vec<String> = copied.into_iter().chain(prints).chain(fault).collect();
+        (!all.is_empty()).then(|| Refusal::Merge(all.join(" ")))
+    }
+
+    /// Why a run with production values is refused: each script that gets them, at once.
+    fn fault(&self, ask: &Ask) -> Option<String> {
+        let mut told: Vec<String> = Vec::new();
+        for fault in self.faults(ask) {
+            let text = match fault {
                 Fault::Unmerged(file, why) => format!(
                     "This run uses the production values of `{file}`, and {why}. A script that can change live data runs only from the merged base branch, with nothing else in the folder. Merge the script first, then run it in a clean checkout of the base branch. Compare the rows before and after with `hard-eng rows`. To try the script, give it local or test values."
                 ),
@@ -810,32 +981,65 @@ impl Live {
                 Fault::Outside(script, why) => {
                     format!("The package script `{script}` runs this: {}", why.text())
                 }
-            },
-        ))
+            };
+            if !told.contains(&text) {
+                told.push(text);
+            }
+        }
+        (!told.is_empty()).then(|| told.join(" "))
     }
 
-    /// The first script that gets production values and is not merged, or has no trial.
-    fn first(&self, ask: &Ask, seen: &mut BTreeSet<(Packed, Values)>) -> Option<Fault> {
-        let own = self.scripts.iter().find_map(|(script, values)| {
-            let file = values.found(ask)?;
-            let held = self.holder.as_ref().unwrap_or(script);
-            if let Some(why) = (ask.unmerged)(held) {
-                return Some(Fault::Unmerged(file, why));
+    /// Each script and package script of the command that gets production values and is not
+    /// merged or has no trial.
+    fn faults(&self, ask: &Ask) -> Vec<Fault> {
+        self.faults_in(ask, &mut BTreeSet::new())
+    }
+
+    fn faults_in(&self, ask: &Ask, seen: &mut BTreeSet<(Packed, Values)>) -> Vec<Fault> {
+        let mut all: Vec<Fault> = self
+            .own_scripts()
+            .filter_map(|(script, values)| self.fault_of(script, values, ask))
+            .collect();
+        for (wanted, values) in &self.packaged {
+            all.extend(packaged(wanted, values, ask, seen));
+        }
+        all
+    }
+
+    /// The scripts that the command runs, then those that they take in.
+    fn own_scripts(&self) -> impl Iterator<Item = (&Script, &Values)> {
+        static NONE: std::sync::LazyLock<Values> = std::sync::LazyLock::new(Values::default);
+        let loaded = self.loaded.iter().map(|script| (script, &*NONE));
+        let all = self.scripts.iter().map(|(script, values)| (script, values));
+        all.chain(loaded)
+    }
+
+    /// Why this script with these values is refused.
+    fn fault_of(&self, script: &Script, values: &Values, ask: &Ask) -> Option<Fault> {
+        let (file, held) = match values.found(ask) {
+            Some(file) => (file, self.holder.as_ref().unwrap_or(script)),
+            // The script itself loads them, so it is judged and not the one that starts it;
+            // code that stands in a package script is judged as that script.
+            None => {
+                let held = match script {
+                    Script::Inline | Script::Hidden => self.holder.as_ref().unwrap_or(script),
+                    _ => script,
+                };
+                (named_by(script, values, ask)?, held)
             }
-            // A build in the mode for production gets such values too, so only a named file asks for a trial.
-            if values.file.is_none() || values.is_trial {
-                return None;
-            }
-            let tried = match script {
-                Script::Inline | Script::Hidden => held,
-                _ => script,
-            };
-            Some(Fault::Untried(file, (ask.untried)(tried)?))
-        });
-        own.or_else(|| {
-            let mut all = self.packaged.iter();
-            all.find_map(|(wanted, values)| packaged(wanted, values, ask, seen))
-        })
+        };
+        if let Some(why) = (ask.unmerged)(held) {
+            return Some(Fault::Unmerged(file, why));
+        }
+        // A build in the mode for production gets such values too, so only a named file asks for a trial.
+        if values.file.is_none() || values.is_trial {
+            return None;
+        }
+        let tried = match script {
+            Script::Inline | Script::Hidden => held,
+            _ => script,
+        };
+        Some(Fault::Untried(file, (ask.untried)(tried)?))
     }
 
     /// A program that changes a database by its own files, such as migrations.
@@ -847,6 +1051,43 @@ impl Live {
         if steps.is_some_and(|(_, steps)| steps.is_empty()) || words.iter().any(is_step) {
             self.add(Script::Module(name.to_owned()));
         }
+    }
+}
+
+/// The file of production values that the code of a run names itself, when the folder holds it.
+fn named_by(script: &Script, values: &Values, ask: &Ask) -> Option<String> {
+    let mut held = values
+        .named
+        .iter()
+        .filter(|(folder, file)| (ask.has)(folder, file));
+    if let Some((_, file)) = held.next() {
+        return Some(file.clone());
+    }
+    let Script::File { folder, path } = script else {
+        return None;
+    };
+    // Code often names the file beside itself, as `path.resolve(__dirname, '../.env.production')`.
+    let own = Path::new(folder).join(path);
+    let beside = own.parent().and_then(Path::to_str).unwrap_or_default();
+    let files = (ask.named)(script).into_iter();
+    files.into_iter().find_map(|file| {
+        if (ask.has)(folder, &file) {
+            return Some(file);
+        }
+        // Named from the command's folder, not as `tool/../../.env.production`.
+        let shown = super::request::plain(&Path::new(beside).join(&file));
+        let shown = shown
+            .to_str()
+            .filter(|shown| !shown.is_empty() && !file.starts_with('/'));
+        (ask.has)(beside, &file).then(|| shown.map_or(file.clone(), str::to_owned))
+    })
+}
+
+fn language_code(language: super::fed::Language) -> Option<Code> {
+    match language {
+        super::fed::Language::Python => Some(Code::Python),
+        super::fed::Language::JavaScript => Some(Code::JavaScript),
+        super::fed::Language::Plain => None,
     }
 }
 
@@ -867,13 +1108,14 @@ fn packaged(
     values: &Values,
     ask: &Ask,
     seen: &mut BTreeSet<(Packed, Values)>,
-) -> Option<Fault> {
+) -> Vec<Fault> {
     if seen.len() > FOLLOWED || !seen.insert((wanted.clone(), values.clone())) {
-        return None;
+        return Vec::new();
     }
+    // Each package the name can mean, as under `pnpm -r run`, is told.
     (ask.packaged)(wanted)
         .into_iter()
-        .find_map(|(folder, text)| {
+        .flat_map(|(folder, text)| {
             let mut inner = Live {
                 folder: Some(folder.clone()),
                 kept: values.clone(),
@@ -884,6 +1126,7 @@ fn packaged(
                 ..Live::default()
             };
             let mut texts = vec![text];
+            let mut found = Vec::new();
             while let Some(text) = texts.pop() {
                 let Ok(reading) = super::shell::read(&text) else {
                     continue;
@@ -901,14 +1144,16 @@ fn packaged(
                         super::deploy::judge(super::program(&first.text), rest)
                     });
                     if let Some(why) = outside.filter(|_| !wanted.is_hidden) {
-                        return Some(Fault::Outside(wanted.name.clone(), why));
+                        found.push(Fault::Outside(wanted.name.clone(), why));
                     }
                     inner.see(&call);
                     texts.append(&mut inner.texts);
                 }
             }
-            inner.first(ask, seen)
+            found.extend(inner.faults_in(ask, seen));
+            found
         })
+        .collect()
 }
 
 /// The words that a package manager puts behind the text of a script.
@@ -1080,8 +1325,115 @@ fn is_of_values(path: &str) -> bool {
     (name == ".env" || name.starts_with(".env.")) && !name.split('.').any(is_model)
 }
 
+/// The kind of a script whose text is read for the file of values that it loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Code {
+    Shell,
+    Python,
+    JavaScript,
+    TypeScript,
+}
+
+/// The file with production values that code loads by itself, such as `load_dotenv('.env.production')`:
+/// a string of the code that names one, or for a shell script a command that takes one in.
+pub(crate) fn named_values(code: Code, text: &str) -> Vec<String> {
+    // Most scripts name no such file, and these need no grammar.
+    if mentioned(text).is_none() {
+        return Vec::new();
+    }
+    let grammar = match code {
+        Code::Shell => return loaded_by_shell(text),
+        Code::Python => SupportLang::Python,
+        Code::JavaScript => SupportLang::JavaScript,
+        Code::TypeScript => SupportLang::TypeScript,
+    };
+    let Ok(doc) = StrDoc::try_new(text, grammar) else {
+        return Vec::new();
+    };
+    let strings = crate::code::below(doc.tree.root_node()).into_iter();
+    let strings =
+        strings.filter(|node| ["string_content", "string_fragment"].contains(&node.kind()));
+    // After `${root}` or `{ROOT}` the path goes on from a folder, not from the top of the disk.
+    let named = strings.filter_map(|node| {
+        let part = text.get(node.byte_range())?;
+        let after = text
+            .get(..node.start_byte())
+            .is_some_and(|before| before.ends_with('}'));
+        Some(if after {
+            part.trim_start_matches('/')
+        } else {
+            part
+        })
+    });
+    named
+        .filter(|part| is_values_file(part))
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(crate) fn mentioned(text: &str) -> Option<&str> {
+    let ends = |c: char| c.is_whitespace() || "'\"`()[]{},;=<>".contains(c);
+    // Each such name holds `.env`, so only the words around it are read: a long bundle is
+    // searched, not split.
+    text.match_indices(".env").find_map(|(at, _)| {
+        let before = text.get(..at)?;
+        let start = before.rfind(ends).map_or(0, |found| {
+            let end = before.get(found..).unwrap_or_default().chars().next();
+            found + end.map_or(1, char::len_utf8)
+        });
+        let after = text.get(at..)?;
+        let end = after.find(ends).map_or(text.len(), |found| at + found);
+        text.get(start..end).filter(|part| is_values_file(part))
+    })
+}
+
+pub(super) fn is_values_file(part: &str) -> bool {
+    let name = part.rsplit('/').next().unwrap_or(part);
+    let is_named = name.starts_with(".env") || name.ends_with(".env") || name.ends_with(".envrc");
+    is_named && is_production(part)
+}
+
+/// The file of production values that a shell script takes in, read by the same rules as a command.
+fn loaded_by_shell(text: &str) -> Vec<String> {
+    let mut live = Live::default();
+    // The text a command hands to another shell (`bash -c`, `env -S`) is read the same way.
+    let mut texts = vec![text.to_owned()];
+    while let Some(text) = texts.pop() {
+        let Ok(reading) = super::shell::read(&text) else {
+            continue;
+        };
+        live.keep(&reading);
+        for call in &reading.calls {
+            live.see(call);
+            texts.append(&mut live.texts);
+        }
+    }
+    let scripts = live.scripts.iter().map(|(_, values)| values);
+    let packaged = live.packaged.iter().map(|(_, values)| values);
+    // The file a run gets, and the files that code in the script's commands names.
+    let run = scripts.chain(packaged).flat_map(|values| {
+        let named = values.named.iter().map(|(_, file)| file.clone());
+        values.file.clone().into_iter().chain(named)
+    });
+    // Values the script exports for what follows, as `export $(grep -v '^#' .env.production | xargs)`.
+    let kept = live.kept.file.clone();
+    // After `$DIR/` or `$(dirname "$0")/` the path goes on from the script's folder, as after
+    // `${root}` in other code.
+    let from_folder = |name: String| match name.strip_prefix(RUN_TIME) {
+        Some(rest) => rest
+            .trim_start_matches(RUN_TIME)
+            .trim_start_matches('/')
+            .to_owned(),
+        None => name,
+    };
+    let all = live.took.into_iter().chain(kept).chain(run);
+    let mut all: Vec<String> = all.map(from_folder).collect();
+    all.dedup();
+    all
+}
+
 /// A file with the values of an environment, by its name or by its folder.
-fn is_production(path: &str) -> bool {
+pub(super) fn is_production(path: &str) -> bool {
     let mut parts = path.rsplit('/').map(str::to_ascii_lowercase);
     let name = parts.next().unwrap_or_default();
     let folders: Vec<String> = parts.take(2).collect();
@@ -1097,4 +1449,18 @@ fn is_production(path: &str) -> bool {
     is_env
         && !holds(&name, &["example", "sample", "template", "dist"])
         && (is_live(&name) || folders.iter().any(|folder| is_live(folder)))
+}
+
+/// A program of `RUNNERS` that runs JavaScript or TypeScript given with `--eval`, and takes a
+/// preload.
+fn is_js_runner(name: &str) -> bool {
+    let mut all = RUNNERS.iter();
+    all.any(|(own, _, inline)| *own == name && inline.contains(&"--eval"))
+}
+
+/// A path to a file of the project itself, not the name of a package.
+fn is_own_path(file: &str) -> bool {
+    ["./", "../", "/"]
+        .iter()
+        .any(|start| file.starts_with(start))
 }

@@ -11,6 +11,8 @@ mod lost_cd;
 mod options;
 mod own_names;
 mod plain_write;
+mod printed;
+mod printers;
 mod record;
 mod request;
 mod settings;
@@ -25,6 +27,7 @@ pub(crate) use request::is_foreign;
 
 pub(crate) use live::writes as writes_rows;
 use live::{Ask, Live};
+pub(crate) use live::{Code, mentioned, named_values};
 pub use live::{Packed, Script};
 use options::{Argument, Form};
 pub(crate) use record::FORGED;
@@ -74,6 +77,8 @@ pub struct Place<'p> {
     pub packaged: &'p dyn Fn(&Packed) -> Vec<(String, String)>,
     /// If a folder holds a file with values that the base branch does not hold.
     pub has: &'p dyn Fn(&str, &str) -> bool,
+    /// The file with production values that the text of a script names.
+    pub named: &'p dyn Fn(&Script) -> Vec<String>,
     /// Why a script is not the one of the base branch.
     pub unmerged: &'p dyn Fn(Option<&str>, &Script) -> Option<String>,
     /// Why a merged script has no trial, with the names of the base branches.
@@ -103,12 +108,18 @@ pub(crate) fn refusal_in(
     let start = request::Before::default();
     let mut texts = vec![(command.to_owned(), false, Starter::Shell, start)];
     let mut seen = HashSet::new();
+    // The command and its readings with split words joined: their outputs are the command's own.
+    let mut own_texts = HashSet::from([command.to_owned()]);
     while let Some((text, is_temporary, starter, before)) = texts.pop() {
         if !seen.insert((text.clone(), is_temporary, starter, before.clone())) {
             continue;
         }
         let other = [shell::joined(&text), shell::whole(&text)];
-        let other = other.into_iter().flatten();
+        let other: Vec<String> = other.into_iter().flatten().collect();
+        if own_texts.contains(&text) {
+            own_texts.extend(other.iter().cloned());
+        }
+        let other = other.into_iter();
         texts.extend(other.map(|text| (text, is_temporary, starter, before.clone())));
         staging.is_temporary = is_temporary;
         let reading = match shell::read(&text) {
@@ -160,6 +171,22 @@ pub(crate) fn refusal_in(
                     live.see(carried);
                 }
                 live.see(&made);
+                // Only the command itself: a shell started by it has outputs that it can take.
+                let printed = own_texts
+                    .contains(&text)
+                    .then(|| printed::printed(&reading, &made));
+                if let Some(files) = printed.filter(|files| !files.is_empty()) {
+                    let folder = before.at(&effects, call.at, cwd).folder();
+                    // A cd that fails, into a folder that is not there, leaves the shell where it
+                    // was; a folder the guard cannot know is judged as that start folder too.
+                    let is_missing = folder
+                        .as_deref()
+                        .is_none_or(|folder| cwd.is_some_and(|cwd| !cwd.join(folder).is_dir()));
+                    if is_missing {
+                        live.print(files.clone(), Some(String::new()));
+                    }
+                    live.print(files, folder);
+                }
                 if let Some(cwd) = cwd {
                     let calls = std::iter::once(&made).chain(&carried);
                     let found = calls.filter_map(|one| discard::folder(&store, &reading, one, cwd));
@@ -233,6 +260,11 @@ pub(crate) fn refusal_in(
                 return Some(refusal.text());
             }
         }
+        // A printer in text the guard cannot read is judged as printing.
+        let lost = printed::unread(&reading);
+        if own_texts.contains(&text) && !lost.is_empty() {
+            live.print(lost, Some(String::new()));
+        }
         let mut unread = reading.unread.iter().map(|word| program(word));
         if starter != Starter::Text
             && let Some(name) = unread.find(|word| PROGRAMS.contains(word))
@@ -255,6 +287,7 @@ pub(crate) fn refusal_in(
             each.find_map(|base| (place.unmerged)(Some(base), script))
         },
         untried: &|script| (place.untried)(&base(), script),
+        named: place.named,
     };
     if let Some(refusal) = live.refusal(&ask)
         && (place.is_project)()

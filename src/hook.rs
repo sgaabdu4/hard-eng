@@ -124,6 +124,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                     .chain(other.map(|(_, name)| name))
                     .collect()
             };
+            let known = std::cell::OnceCell::new();
             let place = guard::Place {
                 base: &bases,
                 is_whole: &|path| {
@@ -143,7 +144,11 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 },
                 in_background: *in_background,
                 packaged: &|wanted| live_data::packaged(&event.cwd, wanted),
-                has: &|folder, name| live_data::is_live(&event.cwd.join(folder), name, &bases),
+                has: &|folder, name| {
+                    let kept = || known.get_or_init(bases).clone();
+                    live_data::is_live(&event.cwd, &event.cwd.join(folder), name, &kept)
+                },
+                named: &|script| live_data::named(&event.cwd, script),
                 unmerged: &|base, script| live_data::unmerged(&event.cwd, base, script),
                 untried: &|bases, script| live_run::untried(&event.cwd, bases, script),
                 data: &|| approval::data().unwrap_or_default(),

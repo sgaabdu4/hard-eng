@@ -194,6 +194,7 @@ fn refused_order(text: &str) -> Option<String> {
         in_background: false,
         packaged: &|_| Vec::new(),
         has: &|_, _| false,
+        named: &|_| Vec::new(),
         unmerged: &|_, _| None,
         untried: &|_, _| None,
         data: &String::new,

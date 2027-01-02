@@ -150,6 +150,10 @@ pub(super) struct Call {
     /// The files that it reads from `cat`.
     pub poured: Shared<Word>,
     pub at: usize,
+    /// For a write: the part of the text whose output it takes; after `exec`, all that follows.
+    pub of: Option<Range<usize>>,
+    /// For a write: the output it takes, 1 unless the redirect names another.
+    pub descriptor: u32,
     /// Where the braces begin whose whole output a redirect takes.
     pub group: Option<usize>,
     /// Where the part ends that the shell reaches only when this `cd` has run.
@@ -203,6 +207,8 @@ pub(super) struct Reading {
     pub calls: Vec<Call>,
     /// `tee <target>` for each file that a redirect writes.
     pub writes: Vec<Call>,
+    /// `tee /dev/fd/<n>` for each redirect that joins the output to another one, as `>&2` does.
+    pub joined: Vec<Call>,
     /// Assignments that stay for later commands.
     pub kept: Vec<Word>,
     pub unset_unknown: bool,
@@ -222,10 +228,17 @@ pub(super) struct Reading {
     pub background: Vec<Range<usize>>,
     /// The parts that a shell of their own runs.
     pub subshells: Vec<Range<usize>>,
+    /// The parts whose output the shell puts into a word.
+    pub substituted: Vec<Range<usize>>,
+    /// The parts whose output goes to the program around them as a file, as in `<(...)`.
+    pub fed: Vec<Range<usize>>,
     /// What `export` and `unset` say of `GH_REPO`, with the place.
     pub repositories: Vec<(usize, Word)>,
     /// Each later part of a pipeline, with what stands before it.
     pub pipes: Vec<(Range<usize>, Range<usize>)>,
+    /// What the shell really pipes: each part of a pipeline but the last, of a list before it
+    /// only the last.
+    pub piped: Vec<Range<usize>>,
     /// Where a declaration keeps a variable inside its function.
     pub locals: Vec<(Range<usize>, String)>,
     /// The declarations that write variables out, such as `export -p`.
@@ -505,6 +518,7 @@ pub(super) fn read(source: &str) -> Result<Reading, String> {
         source,
         reading: Reading::default(),
         added: HashMap::new(),
+        zeros: HashSet::new(),
         left: Cell::new(Some(braces::MOST_WORDS)),
     };
     let mut open = vec![doc.tree.root_node()];
@@ -623,6 +637,8 @@ struct Reader<'s> {
     source: &'s str,
     reading: Reading,
     added: HashMap<usize, Call>,
+    /// Where a redirect stands whose lone `0` before it is no word of the command.
+    zeros: HashSet<usize>,
     /// How many words the lists in braces may still make; none after more than that.
     left: Cell<Option<usize>>,
 }
@@ -634,19 +650,28 @@ impl Reader<'_> {
                 let before = node.prev_named_sibling().map(|before| before.byte_range());
                 self.reading.background.extend(before);
             }
-            "subshell" | "command_substitution" | "process_substitution" => {
+            "subshell" => self.reading.subshells.push(node.byte_range()),
+            "command_substitution" => {
                 self.reading.subshells.push(node.byte_range());
+                self.reading.substituted.push(node.byte_range());
+            }
+            "process_substitution" => {
+                self.reading.subshells.push(node.byte_range());
+                self.reading.fed.push(node.byte_range());
             }
             "pipeline" => {
                 let piped = all_children(node).into_iter().filter(Node::is_named);
-                let own = piped.map(|part| {
-                    let list = listed(part);
-                    let last = list.and_then(|list| all_children(list).pop());
-                    last.unwrap_or(part)
-                });
-                self.reading
-                    .subshells
-                    .extend(own.map(|part| part.byte_range()));
+                let own: Vec<Range<usize>> = piped
+                    .map(|part| {
+                        let list = listed(part);
+                        let last = list.and_then(|list| all_children(list).pop());
+                        last.unwrap_or(part).byte_range()
+                    })
+                    .collect();
+                self.reading.subshells.extend(own.iter().cloned());
+                // The last part writes where the pipeline writes.
+                let before_last = own.len().saturating_sub(1);
+                self.reading.piped.extend(own.into_iter().take(before_last));
                 let parts = all_children(node)
                     .into_iter()
                     .filter(Node::is_named)
@@ -915,6 +940,7 @@ impl Reader<'_> {
                 "variable_assignment" => call.assignments.push(self.assignment(part)),
                 "file_redirect" | "herestring_redirect" => self.redirect(part, &mut call),
                 "subshell" | "comment" => {}
+                _ if self.zeros.contains(&part.end_byte()) => {}
                 _ => {
                     // The grammar makes two words of `$a:$b-$c`.
                     let last = call.words.pop_if(|_| is_torn_off);
@@ -1031,10 +1057,83 @@ impl Reader<'_> {
         let is_output = all_children(node)
             .iter()
             .any(|part| part.kind().contains('>'));
-        let around = node.parent().and_then(|parent| parent.named_child(0));
+        // A redirect before the name of a command belongs to that command, and the shell does it
+        // before those after the name.
+        // A redirect after a here-document stands inside it; one after a function's body is
+        // taken as the function's.
+        let mut parent = node.parent();
+        while let Some(inner) = parent.filter(|one| one.kind().ends_with("doc_redirect")) {
+            parent = inner.parent();
+        }
+        let mut around = parent.and_then(|parent| {
+            if ["command", "function_definition"].contains(&parent.kind()) {
+                Some(parent)
+            } else {
+                parent.named_child(0)
+            }
+        });
+        // A redirect after `a && b` or `a | b` takes only the output of `b`.
+        while let Some(list) = around.filter(|one| ["list", "pipeline"].contains(&one.kind())) {
+            let last = u32::try_from(list.named_child_count().saturating_sub(1)).unwrap_or(0);
+            around = list.named_child(last);
+        }
         let is_group = |one: &Node<'_>| ["compound_statement", "subshell"].contains(&one.kind());
         let group = around.filter(is_group).map(|one| one.start_byte());
+        let of = around.map(|one| one.byte_range());
+        // The number before the sign, read from the text: the grammar splits `01>`.
+        let text = self.slice(node.start_byte(), node.end_byte());
+        let lead = text.split(['<', '>', '&']).next().unwrap_or_default();
+        let descriptor = (!lead.is_empty() && lead.chars().all(|c| c.is_ascii_digit()))
+            .then(|| lead.parse().unwrap_or(u32::MAX));
+        // `{name}>file` opens a new output, which the grammar reads as a word before `>file`; it
+        // reads a lone `0>` as `$0` and `>`.
+        let before = self.slice(node.start_byte().saturating_sub(2), node.start_byte());
+        let is_named = self.is_named_output(node.start_byte());
+        // The `0` stands alone only after the start, a space or one of `;&|(`.
+        // or the `)` that closes a subshell.
+        let is_after_subshell = before.starts_with(')')
+            && node
+                .parent()
+                .and_then(|parent| parent.named_child(0))
+                .is_some_and(|body| body.kind() == "subshell");
+        let is_input = before.ends_with('0')
+            && (before.len() < 2
+                || before.starts_with(|c: char| c.is_whitespace() || ";&|(".contains(c))
+                || is_after_subshell)
+            && descriptor.is_none();
+        // That `0` is no word of the command, as in `cat 0<file`.
+        if is_input {
+            self.zeros.insert(node.start_byte());
+            call.words.pop_if(|word| word.text == "0");
+        }
+        // Nor is the `{name}` of a new output.
+        if is_named {
+            self.zeros.insert(node.start_byte());
+            call.words
+                .pop_if(|word| word.text.starts_with('{') && word.text.ends_with('}'));
+        }
+        let descriptor = match (is_named, is_input) {
+            (true, _) => u32::MAX,
+            (_, true) => 0,
+            _ => descriptor.unwrap_or(u32::from(is_output)),
+        };
+        // `>&-` closes the output and `<>`, which the grammar cannot read, opens a file: neither
+        // leaves it on the log.
+        let is_closed = has(">&-") || has("<&-") || has("ERROR");
+        if is_closed {
+            self.reading.joined.push(Call {
+                words: vec![Word::plain("tee"), Word::plain("/dev/fd/-")],
+                at: node.start_byte(),
+                group,
+                of: of.clone(),
+                descriptor,
+                ..Call::default()
+            });
+        }
         let mut targets = 0;
+        if self.loose_line(node, call) {
+            return;
+        }
         for part in all_children(node) {
             match part.kind() {
                 "file_redirect" => self.redirect(part, call),
@@ -1047,21 +1146,105 @@ impl Reader<'_> {
                     let word = self.word(part);
                     if targets > 1 {
                         call.words.extend(self.words(part));
-                    } else if has(">&") && word.text.chars().all(|c| matches!(c, '0'..='9' | '-')) {
-                        // `2>&1` joins two outputs and writes no file.
+                    } else if (has(">&") || has("<&"))
+                        && word.text.chars().all(|c| matches!(c, '0'..='9' | '-'))
+                    {
+                        // `2>&1` joins two outputs and writes no file; `>&2-` moves one.
+                        let from = word.text.trim_end_matches('-');
+                        self.reading.joined.push(Call {
+                            words: vec![
+                                Word::plain("tee"),
+                                Word::plain(&format!("/dev/fd/{from}")),
+                            ],
+                            at: node.start_byte(),
+                            group,
+                            of: of.clone(),
+                            descriptor,
+                            ..Call::default()
+                        });
+                        // The moved output is closed after it.
+                        if word.text.ends_with('-') && from != descriptor.to_string() {
+                            self.reading.joined.push(Call {
+                                words: vec![Word::plain("tee"), Word::plain("/dev/fd/-")],
+                                at: node.start_byte(),
+                                group,
+                                of: of.clone(),
+                                descriptor: from.parse().unwrap_or(u32::MAX),
+                                ..Call::default()
+                            });
+                        }
                     } else if is_output {
+                        // `&>` and `>&file` take the second output too.
+                        if has("&>") || has("&>>") || has(">&") {
+                            self.reading.joined.push(Call {
+                                words: vec![Word::plain("tee"), word.clone()],
+                                at: node.start_byte(),
+                                group,
+                                of: of.clone(),
+                                descriptor: 2,
+                                ..Call::default()
+                            });
+                        }
                         self.reading.writes.push(Call {
                             words: vec![Word::plain("tee"), word],
                             at: node.start_byte(),
                             group,
+                            of: of.clone(),
+                            descriptor,
                             ..Call::default()
                         });
-                    } else if has("<") {
+                    } else if has("<") && descriptor == 0 {
+                        // Only `<file` and `0<file` give the input; `3<file` opens another.
                         call.files.push(word);
                     }
                 }
             }
         }
+    }
+
+    /// A here-document's line with more after its start than the grammar can read, as
+    /// `cat <<EOF file > out` or `cat <<EOF x; cat file`: its words count as the command's, with
+    /// no redirect, and as unread.
+    fn loose_line(&mut self, node: Node<'_>, call: &mut Call) -> bool {
+        // A pipe the grammar reads, as `cat <<EOF | sh`, leaves no error.
+        if node.kind() != "heredoc_redirect" || !node.has_error() {
+            return false;
+        }
+        let parts = all_children(node);
+        let start = parts.iter().find(|part| part.kind() == "heredoc_start");
+        let body = parts.iter().find(|part| part.kind() == "heredoc_body");
+        let (Some(start), Some(body)) = (start, body) else {
+            return false;
+        };
+        let line = self.slice(start.end_byte(), body.start_byte()).to_owned();
+        let words = line.split(|c: char| c.is_whitespace() || ";|&<>".contains(c));
+        let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+        call.words.extend(words.iter().copied().map(Word::plain));
+        self.reading
+            .unread
+            .extend(words.into_iter().map(str::to_owned));
+        call.input.push(self.word(*body));
+        true
+    }
+
+    /// A `{name}` that stands right before a redirect, as a word of its own.
+    fn is_named_output(&self, at: usize) -> bool {
+        let before = self.slice(0, at);
+        let Some(inside) = before.strip_suffix('}') else {
+            return false;
+        };
+        let Some((start, name)) = inside.rsplit_once('{') else {
+            return false;
+        };
+        // A name, or an element of an array: `{a[1]}`.
+        let own = name.split_once('[').map_or(name, |(own, _)| own);
+        let is_name = !own.is_empty()
+            && own.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !own.starts_with(|c: char| c.is_ascii_digit())
+            && (own == name || name.ends_with(']'));
+        let is_alone =
+            start.is_empty() || start.ends_with(|c: char| c.is_whitespace() || ";&|(".contains(c));
+        is_name && is_alone
     }
 
     fn assignment(&self, node: Node<'_>) -> Word {

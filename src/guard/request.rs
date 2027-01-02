@@ -189,6 +189,16 @@ impl Inner {
 }
 
 impl Before {
+    /// The folder where the shell stands: empty for the one where the command starts, nothing
+    /// when it is not known.
+    pub(super) fn folder(&self) -> Option<String> {
+        match &self.folder {
+            Folder::Start => Some(String::new()),
+            Folder::Literal(path) => path.to_str().map(str::to_owned),
+            Folder::Unknown => None,
+        }
+    }
+
     /// What stands before the place `at` of a text that starts after `self`.
     pub(super) fn at(&self, effects: &Effects<'_>, at: usize, cwd: Option<&Path>) -> Before {
         let reading = effects.reading;

@@ -236,7 +236,7 @@ fn production_values_do_not_go_into_a_file_that_programs_read_by_themselves() ->
         "grep -c URL .env.production; echo URL=x > .env.example",
         "echo 'values of .env.production' > .env.local",
         "cp environments/production.json /tmp/a.json",
-        "diff .env.production .env.local",
+        "diff -q .env.production .env.local",
         // The production file is only looked at.
         "ls -la .env.production; cat .env.example > .env.local",
         "ls -la .env.production && cat > .env.local <<EOF\nA=b\nEOF",
@@ -423,6 +423,48 @@ fn workspace_files(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     )?;
     support::write(&root, "config/.env.production", "URL=x\n")?;
     Ok(root)
+}
+
+/// Each package that a name can mean is judged, as under `pnpm -r run`.
+#[test]
+fn the_script_of_each_package_is_judged() -> Tested {
+    let root = workspace_files("live-each-package")?;
+    let loads = "require('dotenv').config({ path: '../../.env.production' });\n";
+    for package in ["api", "web"] {
+        support::write(
+            &root,
+            &format!("packages/{package}/package.json"),
+            &format!(
+                "{{\"name\": \"{package}\", \"scripts\": {{\"lw\": \"node load-{package}.js\"}}}}"
+            ),
+        )?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "scripts"])?;
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    )?;
+    tried(&root)?;
+    for package in ["api", "web"] {
+        support::write(
+            &root,
+            &format!("packages/{package}/load-{package}.js"),
+            loads,
+        )?;
+    }
+    // The folder's changes are told once, naming the first.
+    let both = reason("pnpm -r run lw", &root)?.unwrap_or_default();
+    assert!(
+        both.contains(LIVE) && both.contains("load-api.js"),
+        "{both}"
+    );
+    support::write(&root, "packages/api/load-api.js", "console.log(1);\n")?;
+    git(&root, &["add", "-A", "packages/api"])?;
+    git(&root, &["commit", "-q", "-m", "api"])?;
+    let web = reason("pnpm -r run lw", &root)?.unwrap_or_default();
+    assert!(web.contains("load-web.js"), "{web}");
+    Ok(())
 }
 
 /// The commands pass while all is merged, and none does with an open change.
@@ -924,4 +966,678 @@ fn a_package_script_that_changes_what_runs_outside_is_refused_by_its_name() -> T
         "cd \"$OTHER\" && npm run deploy",
     ];
     judge(&root, &free, None)
+}
+
+const PRINTS: &str = "prints the production values";
+
+fn refused_as_printing(root: &Path, commands: &[&str]) -> Tested {
+    let mut wrong = Vec::new();
+    for command in commands {
+        let found = reason(command, root)?;
+        if !found
+            .as_deref()
+            .is_some_and(|reason| reason.contains(PRINTS))
+        {
+            wrong.push(format!("{command}\n  found {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "not refused:\n{}", wrong.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn a_command_that_prints_production_values_into_the_log_is_refused() -> Tested {
+    let root = project("live-printed")?;
+    support::write(
+        &root,
+        "config/environments/production.rb",
+        "Rails.application.configure do\nend\n",
+    )?;
+    support::write(&root, "environments/production/main.tf", "locals {}\n")?;
+    support::write(&root, ".env.production.local", "URL=y\n")?;
+    // Each printed file is told at once.
+    let both = reason("cat .env.production .env.production.local", &root)?;
+    let both = both.unwrap_or_default();
+    assert!(
+        both.contains("`.env.production`") && both.contains("`.env.production.local`"),
+        "{both}"
+    );
+    let copied = reason(
+        "cat .env.production && cp .env.production .env.local",
+        &root,
+    )?;
+    let copied = copied.unwrap_or_default();
+    assert!(
+        copied.contains(PRINTS) && copied.contains("into `.env.local`"),
+        "{copied}"
+    );
+    let printing = [
+        "cat .env.production",
+        // An exec may change each output, so a redirect done before it no longer counts.
+        "xxd -ps .env.production",
+        "env -uCI cat .env.production",
+        // An output number no redirect here opened may come from a script before.
+        ". ./setup.sh; cat .env.production >&3",
+        "grep URL < .env.production",
+        "jq -f p.jq < .env.production",
+        "jq -nR input < .env.production",
+        "{ eval 'exec 1>&2'; cat .env.production; } >/dev/null",
+        "{ . ./setup.sh; cat .env.production; } >/dev/null",
+        "{ command -p exec 1>&2; cat .env.production; } >/dev/null",
+        "{ command eval 'exec 1>&2'; cat .env.production; } >/dev/null",
+        "{ builtin source ./setup.sh; cat .env.production; } >/dev/null",
+        "f() { exec 1>&2; }; { f; cat .env.production; } >/dev/null",
+        "for i in 1 2; do cat .env.production; exec 1>&2; done 2>&1 >/dev/null",
+        "xxd -offset 0 .env.production",
+        // Only the printer's own redirects count, not one around other commands too.
+        "if true; then cat .env.production; fi > /dev/null",
+        "{ time exec 1>&2; cat .env.production; } >/dev/null",
+        "e=eval; { $e 'exec 1>&2'; cat .env.production; } 2>&1 >/dev/null",
+        "cat .env.production && ls 2>/dev/null | wc -l",
+        "sed -n '/URL/w/dev/stderr' .env.production >/dev/null",
+        "cat .env.production > ../../dev/stdout",
+        "uniq .env.production ../../dev/stderr",
+        "sed -n 'w ../../dev/stderr' .env.production >/dev/null",
+        "cat /dev/stdin < .env.production",
+        "cat /dev/./stdin < .env.production",
+        "cat /proc/thread-self/fd/0 < .env.production",
+        "cat scripts/../../../dev/stdin < .env.production",
+        "cat .env.production > ~/../../dev/stdout",
+        "(cat .env.production)0>/dev/null",
+        "awk '{print | \"cat 1>&2\"}' .env.production >/dev/null",
+        "cat 0<.env.production",
+        "jq -n --args -f .env.production",
+        "sort --files0-from=.env.production",
+        // An error that quotes the file goes to the error output.
+        "sort -o out --files0-from=.env.production",
+        "jq -n -f .env.production >/dev/null",
+        "sed -n 'w /tmp/../dev/stderr' .env.production >/dev/null",
+        "awk '{print | c}' .env.production >/dev/null",
+        "awk '{system (\"true\")}' .env.production >/dev/null",
+        "gawk -dF '{print}' .env.production",
+        // The last part of a pipeline writes to the log.
+        "ls | head .env.production",
+        "awk -f .env.production /dev/null",
+        "sed -i 'w /dev/stderr' .env.production",
+        "cat <<EOF .env.production>/dev/stdout\nx\nEOF",
+        "cat <<EOF .env.production >&2\nx\nEOF",
+        "cat <<EOF .env.production >/dev/tty\nx\nEOF",
+        "cat <<EOF .env.production >/dev/null 1>&2\nx\nEOF",
+        "{ $(printf exec) 1>&2; cat .env.production; } >/dev/null",
+        "cat .env.production > /dev/stdin",
+        "sed -i --debug 'w /dev/stderr' .env.production 2>/dev/null",
+        "sed -i -e 'w /dev/stdout' -e 'w /dev/stderr' .env.production 2>/dev/null",
+        "sed -n 'w/tmp/../dev/stderr' .env.production >/dev/null",
+        // A script from a file is not read.
+        "sed -i -f fix.sed .env.production",
+        "awk -f fix.awk .env.production > /dev/null",
+        "uniq .env.production {a}>/dev/null",
+        "{a}>/dev/null cat .env.production",
+        "cat <<EOF x >/dev/null; cat .env.production\nx\nEOF",
+        "sort -c .env.production >/dev/null",
+        // A number no redirect opened counts as the log, in a script too.
+        "sed -i 's/x/y/w /dev/fd/10' .env.production",
+        "xxd --R always .env.production",
+        "sort -o /dev/fd/3 .env.production 3>&1",
+        "uniq .env.production /dev/fd/3 3>&1",
+        "cat .env.production > /proc/thread-self/fd/1",
+        "xxd -Ralways .env.production",
+        "xxd -i -nsecrets .env.production",
+        "awk '{print}' OFS=, < .env.production",
+        "awk --exec=p.awk .env.production",
+        "sort -o /dev/stderr .env.production > /dev/null",
+        "uniq .env.production /dev/stderr > /dev/null",
+        "xxd .env.production /dev/tty > /dev/null",
+        "{ cat .env.production - <<EOF >&2\nx\nEOF\n} > /dev/null",
+        "diff .gitignore - < .env.production",
+        "xxd -cols 16 .env.production",
+        "{ command exec 1>&2; cat .env.production; } > /dev/null",
+        "{ \\exec 1>&2; cat .env.production; } > /dev/null",
+        "cat .env.production {a[1]}>/dev/null",
+        "sed -i 'w /dev///stdout' .env.production",
+        "sed -n 'w /dev/stderr' .env.production > /tmp/x",
+        "awk '{print > \"/dev/stderr\"}' .env.production > /tmp/x",
+        "cat .env.production {a_name_longer_than_sixty_four_letters_to_look_back_over_and_more}>/dev/null",
+        "cat .env.production >/dev/null 1<&2",
+        "(exec >/dev/null; cat .env.production)",
+        "exec >/dev/null 2>&1; cat .env.production",
+        "exec >/dev/null; cat .env.production",
+        "exec >/tmp/run.log && cat .env.production",
+        "exec 1>/tmp/x && cat .env.production",
+        "exec &>/dev/null; cat .env.production >&2",
+        "sed -i 'w/dev/stdout' .env.production",
+        "exec 3>&1 && cat .env.production >&3",
+        "exec >/dev/null; { exec 1>&2; }; cat .env.production",
+        "exec >/dev/null; >&2 exec; cat .env.production",
+        "{ exec 1>&2; cat .env.production; } > /dev/null",
+        "exec >/dev/null; (exec 1>&2; cat .env.production)",
+        "if true; then exec 1>&2; cat .env.production; fi >/dev/null",
+        "grep --binary URL .env.production",
+        "sed -i --debug s/a/a/ .env.production",
+        "gawk -i inplace 1 .env.production",
+        "xxd -R never .env.production",
+        "exec >/dev/null 2>logs/err.log; cat .env.production",
+        "exec >/dev/null 2>&3; cat .env.production",
+        "exec </nonexist/in >/dev/null; cat .env.production",
+        "exec 2>/dev/tty >/dev/null; cat .env.production",
+        "cd nosuch; cat .env.production",
+        // A redirect around the printer does not count, nor does a cd's folder an earlier
+        // command makes: the folder is judged as it is now.
+        "{ cat .env.production; } >/dev/null",
+        "mkdir -p out && cd out && cat .env.production",
+        "mkdir -p out; cd out; cat .env.production",
+        "f() { cat .env.production; } >/dev/null",
+        "{ cat .env.production; }>/tmp/x.txt",
+        "{ cat .env.production; } > /tmp/x",
+        "(cat .env.production) > /tmp/x",
+        "for i in 1; do cat .env.production; done > /tmp/x",
+        "case x in x) cat .env.production;; esac > /dev/null",
+        "{ cat .env.production; } 1>&2 > /dev/null",
+        "( cat .env.production ) >&2 >/tmp/z",
+        "{ cat .env.production >&2; } 2>/tmp/x",
+        "{ cat .env.production >&2; } &>/dev/null",
+        "true <<EOF; cat .env.production\nx\nEOF",
+        "head -5c .env.production",
+        "jq --indent 2 --args -f .env.production",
+        // A here-document's line with more words is read with no redirect.
+        "cat <<EOF .env.production >&2-\nx\nEOF",
+        "cat <<EOF - <.env.production\nx\nEOF",
+        "diff - <<EOF .env.production > /tmp/o\nA=1\nEOF",
+        "cd scripts; cd -; cat .env.production",
+        "sed -i 's/x/y/w /dev/stdout' .env.production",
+        "exec >/dev/nul; cat .env.production",
+        "exec >/tmp/run.log; cat .env.production",
+        "grep --regex=URL .env.production",
+        "sed --expr=p -n .env.production",
+        "awk --so='{print}' .env.production",
+        "true || exec >/dev/null; cat .env.production",
+        "[ -t 1 ] && exec >/tmp/run.log 2>&1; cat .env.production",
+        "sort --check=d .env.production",
+        "cat .env.production 0>/dev/null",
+        "{ cat .env.production; } 0>/dev/null",
+        "exec > ./run.log; cat .env.production",
+        "cat .env.production >&2-",
+        "cat .env.production {fd}>out.txt",
+        "sort -o //dev/stdout .env.production",
+        "uniq .env.production //dev/stdout",
+        "jq -n -r '$a' --args --rawfile a .env.production",
+        "jq -R prog.jq -f .env.production",
+        "exec >/tmp/log; cat .env.production",
+        "exec >&3; cat .env.production",
+        ">/dev/null cat .env.production >&2",
+        "cat .env.production > //dev/stdout",
+        "cat .env.production > /dev/./stdout",
+        "exec > \"$LOG\"; cat .env.production",
+        "exec > .; cat .env.production",
+        "exec > scripts; cat .env.production",
+        "exec > /tmp/$X/; cat .env.production",
+        "exec > \"\"; cat .env.production",
+        "grep URL .env.production",
+        "grep -- URL .env.production",
+        "grep -e URL .env.production",
+        "grep -eURL .env.production",
+        "grep -e .gitignore .env.production",
+        "head -n 3 .env.production",
+        "tail .env.production",
+        "tac .env.production",
+        "nl .env.production",
+        "sed -n p .env.production",
+        "sed -f/tmp/x.sed .env.production",
+        "awk '{print}' .env.production",
+        "awk -F= '{print $2}' .env.production",
+        "diff .env.production .env.example",
+        "cat < .env.production",
+        "cut -d= -f2 .env.production",
+        "cut -d= -f1 .env.production",
+        "base64 .env.production",
+        "xxd .env.production",
+        "od -c .env.production",
+        "strings .env.production",
+        "sort .env.production",
+        "sort -c .env.production",
+        "uniq .env.production",
+        "jq -R . .env.production",
+        "cat .env.production 2>/dev/null",
+        "cat .env.production > /dev/stderr",
+        "cat .env.production >/dev/fd/2",
+        "cat .env.production > /proc/self/fd/1",
+        "cat .env.production > /tmp/x >&2",
+        "cat .env.production > /tmp/x 1>&2",
+        "{ cat .env.production >&2; } > /dev/null",
+        "{ cat .env.production; } > /dev/stderr",
+        "cd scripts && cat ../.env.production",
+        "timeout 5 cat .env.production",
+        "command cat .env.production",
+        "nice cat .env.production",
+        "env -i cat .env.production",
+        "cat ./.env.production",
+        "cat .//.env.production",
+        "cat .env.example; cat .env.production",
+        "diff --from-file .env.production .gitignore",
+        "diff --from-file=.env.production .gitignore",
+        "diff --context .env.production .gitignore",
+        "od -c -w .env.production",
+        "cut -s -d= -f1 -d: .env.production",
+        "cat .env.production >&2 2>/tmp/x",
+        "exec > /tmp/log; exec > /dev/tty; cat .env.production",
+        "(exec > /dev/null); cat .env.production",
+        "f() { exec > /dev/null; }; cat .env.production",
+        "if false; then exec > /dev/null; fi; cat .env.production",
+        "cat .env.production && ls > /dev/null",
+        "exec > /dev/null & cat .env.production",
+        "uniq .env.production -",
+        "jq -n --rawfile v .env.production '$v'",
+        "cut -s -d= -f1 .env.production",
+        "cat .env.pro\\\nduction",
+        "exec > logs/run.log 2>&1; cat .env.production",
+        "(cd scripts); cat .env.production",
+    ];
+    refused_as_printing(&root, &printing)?;
+    let quiet = [
+        "env -C /tmp cat .env.production",
+        "env -u CI -C /tmp cat .env.production",
+        "cat .env.production >/dev/null 3>&1",
+        "grep URL .gitignore < .env.production",
+        "exec 2>/dev/null; cat .env.production > /tmp/x",
+        "cat .env.production >/dev/fd/$fd",
+        "cat .env.production +0>/dev/null",
+        "jq -n -f .env.production 2>/dev/null",
+        "sed -n 'w /tmp/dev/stderr' .env.production >/dev/null",
+        "awk 'a || b' .env.production > /tmp/o",
+        "awk -F'|' '{print $1}' .env.production > /tmp/o",
+        "awk -F= '{print $1 \"|\" $2}' .env.production > /tmp/o",
+        "awk '{print sprintf(\"%s|%s\", $1, $2)}' .env.production > /tmp/o",
+        "sed -i 's|LOG_FILE=/dev/stdout|LOG_FILE=/var/log/app.log|' .env.production",
+        "sed -i 'w /dev/stderr' .env.production 2>/dev/null",
+        "echo URL | grep -F -f - .env.production >/dev/null && echo found",
+        "awk '{print}' /dev/stdin < .env.production > /tmp/o",
+        "cat .env.production {a}>/dev/null >/dev/null",
+        "cat - {a}<.env.production",
+        "cat 3<.env.production",
+        "awk '/^(A|B)_/ {print $1}' .env.production > /tmp/o",
+        "sort -c .env.production 2>/dev/null",
+        // What a substitution among its words runs is no other command of this shell.
+        "diff .env.production <(echo) >/tmp/x",
+        "X=$(date) cat .env.production >/tmp/x",
+        "diff .env.production <(echo) | head",
+        // The shell pipes a group or an `if` as a whole.
+        "{ cat .env.production; echo; } | wc -l",
+        "if true; then cat .env.production; echo; fi | grep -c URL",
+        "xxd -cols 16 .env.production /tmp/o",
+        "sed -i 's/a/b/w /tmp/dev/stdout' .env.production",
+        "{ exec 2>/dev/null; cat .env.production > /tmp/x; } >/dev/null",
+        "diff .env.production - <<EOF >/dev/null\nx\nEOF",
+        "sort -o /dev/stderr .env.production 2> /dev/null",
+        "sed -n 'w /dev/stderr' .env.production 2>/dev/null >/dev/null",
+        "sed -n 'w /dev/stdout' .env.production > /tmp/x",
+        "diff --br .env.production .gitignore",
+        "grep --binary -c URL .env.production",
+        "cat .env.production 01>/dev/null",
+        "sort --out=/tmp/x.txt .env.production",
+        "grep --cou URL .env.production",
+        "cat .env.production 2>&1-",
+        "sort --check=q .env.production",
+        "cat .env.production >&-",
+        "cat .env.production 1>&-",
+        "cat .env.production 1<>/dev/null",
+        "grep -c URL .env.production",
+        "grep -q URL .env.production && echo yes",
+        "grep -l URL .env.production",
+        "wc -l .env.production",
+        "ls -la .env.production",
+        "test -f .env.production",
+        "cat .env.example",
+        "cat .env.production > /tmp/names.txt",
+        "cat .env.production > /tmp/x; echo done",
+        "cat environments/production.json",
+        "grep -e .env.production .gitignore",
+        "grep -E '.env.production' .gitignore",
+        "grep -A 2 .env.production .gitignore",
+        "grep -m 1 .env.production .gitignore",
+        "sed -i 's/x/y/' .env.production",
+        "sed -i.bak 's/x/y/' .env.production",
+        "sort -o /tmp/x .env.production",
+        "sort -C .env.production",
+        "diff -q .env.production .env.example",
+        "cat .env.production | sha256sum",
+        "cat *.md",
+        "grep -r URL src",
+        "grep -rn TODO .",
+        "rg TODO",
+        "echo \"$(date)\"; x=$(cat .env.production)",
+        "URL=$(grep URL .env.production | cut -d= -f2-) echo done",
+        "source .env.production; echo done",
+        "set -x; set +x; source .env.production",
+        "ENV_FILE=.env.production; echo \"using $ENV_FILE\"",
+        "dotenv -e .env.production -- vite build --mode env",
+        "cat config/environments/production.rb",
+        "cat environments/production/main.tf",
+        "true && cat .env.production > /tmp/x",
+        "cd scripts && cat ../.env.production > /tmp/x",
+        ">/dev/null cat .env.production",
+        "cat .env.production 2>/tmp/x >&2",
+        "bash -c 'cat .env.production' | wc -l",
+        "bash -c 'cat .env.production' > /tmp/x",
+        "uniq .env.production /tmp/out",
+        "xxd .env.production /tmp/out",
+        "jq -e .env.production app.json",
+        "jq --arg p .env.production '.a' app.json",
+        "jq -n --arg p .env.production '$p'",
+        "jq -n '$ARGS' --args .env.production",
+    ];
+    judge(&root, &quiet, None)?;
+    // A file of values that the base holds is public, by whatever path it is named.
+    support::write(&root, "deploy/.env.production", "URL=public\n")?;
+    git(&root, &["add", "-f", "deploy/.env.production"])?;
+    git(&root, &["commit", "-q", "-m", "public"])?;
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    )?;
+    let full = root.join("deploy/.env.production");
+    let full = format!("cat {}", full.to_str().ok_or("path")?);
+    // Through a linked folder too.
+    std::fs::create_dir_all(root.join("deploy/sub"))?;
+    std::os::unix::fs::symlink(root.join("deploy/sub"), root.join("sl"))?;
+    let public = [
+        "cat deploy/.env.production",
+        "cat ./deploy/.env.production",
+        "cat scripts/../deploy/.env.production",
+        "cat sl/../.env.production",
+        &full,
+    ];
+    judge(&root, &public, None)?;
+    // Git is asked in the file's own folder, also from outside the project.
+    let outside = format!("cd / && {full}");
+    judge(&root, &[&outside], None)?;
+    // A link into another repository that commits the file is no public file here.
+    let other = project_files("live-public-other")?;
+    support::write(&other, "prod.env", "URL=secret\n")?;
+    git(&other, &["add", "-f", "prod.env"])?;
+    git(&other, &["commit", "-q", "-m", "values"])?;
+    git(
+        &other,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    )?;
+    let _ = std::fs::remove_file(root.join(".env.production"));
+    std::os::unix::fs::symlink(other.join("prod.env"), root.join(".env.production"))?;
+    let linked = reason("cat .env.production", &root)?.unwrap_or_default();
+    assert!(linked.contains(PRINTS), "{linked}");
+    // So is a linked folder into it.
+    std::os::unix::fs::symlink(&other, root.join("ext"))?;
+    let folder = reason("cat ext/prod.env", &root)?.unwrap_or_default();
+    assert!(folder.contains(PRINTS), "{folder}");
+    // So is that repository's file by its full path: only this project's commits count.
+    let full = other.join("prod.env");
+    let full = full.to_str().ok_or("the folder name is not text")?;
+    let full = reason(&format!("cat {full}"), &root)?.unwrap_or_default();
+    assert!(full.contains(PRINTS), "{full}");
+    Ok(())
+}
+
+#[test]
+fn a_script_that_loads_production_values_by_itself_is_judged_as_a_run_with_them() -> Tested {
+    let root = project("live-loads")?;
+    let loads = "from dotenv import load_dotenv\nload_dotenv('.env.production')\n";
+    let mut name = root.file_name().ok_or("name")?.to_owned();
+    name.push("-copy.py");
+    let outside = root.with_file_name(name);
+    std::fs::write(&outside, loads)?;
+    let outside = outside.to_str().ok_or("path")?;
+    judge(
+        &root,
+        &[&format!("python3 {outside}")],
+        Some("outside the repository"),
+    )?;
+    let node = "require('dotenv').config({ path: '.env.production' });\n";
+    for (file, text) in [
+        ("local/copy.py", loads),
+        ("local/own.js", node),
+        ("local/own.mjs", node),
+        (
+            "local/run.sh",
+            "set -a; . ./.env.production; set +a\nnode scripts/fix.ts\n",
+        ),
+        (
+            "local/tool",
+            "#!/usr/bin/env node\nrequire('dotenv').config({ path: '.env.production' });\n",
+        ),
+        (
+            "local/exports.sh",
+            "export $(grep -v '^#' .env.production | xargs)\n",
+        ),
+        (
+            "local/real/b.py",
+            "from dotenv import load_dotenv\nload_dotenv('.env.production.local')\n",
+        ),
+        ("local/real/.env.production.local", "URL=x\n"),
+        (
+            "local/inline.sh",
+            "python3 -c \"from dotenv import load_dotenv; load_dotenv('.env.production')\"\n",
+        ),
+        (
+            "local/tool-1.2",
+            "#!/usr/bin/env node\nrequire('dotenv').config({ path: '.env.production' });\n",
+        ),
+        (
+            "local/versioned",
+            "#!/usr/bin/python3.11\nfrom dotenv import load_dotenv\nload_dotenv('.env.production')\n",
+        ),
+        (
+            "local/deep/beside.js",
+            "require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env.production') });\n",
+        ),
+        ("local/setup.cjs", node),
+        (
+            "local/own.ts",
+            "import dotenv from 'dotenv';\ndotenv.config({ path: '.env.production' });\n",
+        ),
+        (
+            "local/uv-tool",
+            "#!/usr/bin/env -S uv run --script\nfrom dotenv import load_dotenv\nload_dotenv('.env.production')\n",
+        ),
+        (
+            "local/beside.sh",
+            "DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\n. \"$DIR/../.env.production\"\n",
+        ),
+        // Node finds a path with no ending by its ending.
+        (
+            "local/found.js",
+            "require('dotenv').config({ path: '.env.production' });\n",
+        ),
+        // Node takes rd/index.js before rd.ts, and a folder's main before index.js.
+        ("local/rd/index.js", node),
+        // bun takes bt.ts before the folder.
+        ("local/bt.ts", node),
+        ("local/bt/index.js", "console.log(1);\n"),
+        // Node skips the first line and runs the code.
+        (
+            "local/both.js",
+            "#!/usr/bin/env -S node --env-file=.env.production.local\nrequire('dotenv').config({ path: '.env.production' });\n",
+        ),
+        ("local/rd.ts", "export const a = 1;\n"),
+        ("local/pk/package.json", "{\"main\": \"main.js\"}"),
+        ("local/pk/main.js", node),
+        (
+            "local/pkg/index.js",
+            "require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env.production') });\n",
+        ),
+        (
+            "local/deno-tool",
+            "#!/usr/bin/env -S deno run --allow-run=/bin/bash\nDeno.readTextFileSync('.env.production');\n",
+        ),
+        // The interpreter of the first line is given the file.
+        (
+            "local/env-file",
+            "#!/usr/bin/env -S node --env-file=.env.production\nconsole.log(1);\n",
+        ),
+        (
+            "local/nested.sh",
+            "sh -c '. ./.env.production; node scripts/fix.js'\n",
+        ),
+        (
+            "local/tsx-tool",
+            "#!/usr/bin/env -S npx tsx\nimport dotenv from 'dotenv';\ndotenv.config({ path: '.env.production' });\n",
+        ),
+        (
+            "local/layered.js",
+            "require('dotenv').config({ path: '.env.production' });\nrequire('dotenv').config({ path: '.env.production.local', override: true });\n",
+        ),
+        (
+            "local/interp.js",
+            "require('dotenv').config({ path: `${__dirname}/../.env.production` });\n",
+        ),
+        (
+            "package.json",
+            "{\"scripts\": {\"x\": \"node local/own.js\", \"y\": \"node local/interp.js\", \"two\": \"node local/own.js && node local/interp.js\", \"both\": \"node local/own.js && vercel deploy --prod\", \"peek\": \"node -e \\\"require('dotenv').config({ path: '.env.production' })\\\"\"}}",
+        ),
+    ] {
+        support::write(&root, file, text)?;
+    }
+    let mut latin = b"# caf\xe9\n".to_vec();
+    latin.extend_from_slice(loads.as_bytes());
+    std::fs::write(root.join("local/latin.py"), latin)?;
+    let mut zero = b"\0".to_vec();
+    zero.extend_from_slice(loads.as_bytes());
+    std::fs::write(root.join("local/zero.py"), zero)?;
+    std::fs::create_dir_all(root.join("local/pp"))?;
+    let fifo = hard_eng::work::tool_command(Path::new("mkfifo"), &root)
+        .args(["local/pipe.py", "local/pp/package.json"])
+        .status()?;
+    assert!(fifo.success());
+    git(&root, &["add", "package.json"])?;
+    git(&root, &["commit", "-qm", "x"])?;
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    )?;
+    let ignored = [
+        "python3 local/copy.py",
+        "node local/own.js",
+        "bash local/run.sh",
+        "source local/run.sh",
+        ". local/run.sh",
+        "node -r ./local/own.js scripts/fix.ts",
+        "node --import ./local/own.mjs scripts/fix.ts",
+        "npm run x",
+        "./local/tool",
+        "./local/tool-1.2",
+        "bash local/inline.sh",
+        "source local/exports.sh && node scripts/fix.ts",
+        "./local/versioned",
+        "node local/deep/beside.js",
+        "NODE_OPTIONS='--require ./local/setup.cjs' node scripts/fix.ts",
+        "NODE_OPTIONS='--require \"./local/setup.cjs\"' node scripts/fix.ts",
+        "npx tsx local/own.ts",
+        "./local/tsx-tool",
+        "./local/uv-tool",
+        "bash local/nested.sh",
+        "bash local/beside.sh",
+        "node local/found",
+        "node local/pkg",
+        "node local/rd",
+        "node local/pk",
+        "bun ./local/bt",
+        "node local/both.js",
+        "./local/deno-tool",
+        "./local/env-file",
+        "node local/layered.js",
+        "python3 local/latin.py",
+        "node local/interp.js",
+    ];
+    judge(&root, &ignored, Some("Git ignores"))?;
+    // Each file the path can name is told.
+    let both = reason("bun ./local/bt", &root)?.unwrap_or_default();
+    assert!(
+        both.contains("bt.ts") && both.contains("bt/index.js"),
+        "{both}"
+    );
+    // Each script that loads them is told at once.
+    let two = reason("node -r ./local/own.js local/interp.js", &root)?.unwrap_or_default();
+    assert!(two.contains("own.js") && two.contains("interp.js"), "{two}");
+    let both = reason("npm run both", &root)?.unwrap_or_default();
+    assert!(both.contains("own.js") && both.contains("`both`"), "{both}");
+    for both in ["npm run x && npm run y", "npm run two"] {
+        let two = reason(both, &root)?.unwrap_or_default();
+        assert!(two.contains("own.js") && two.contains("interp.js"), "{two}");
+    }
+    std::os::unix::fs::symlink(root.join("local/deep"), root.join("sl"))?;
+    // The shell goes into a folder by its words, so `cd sl/..` is the top again.
+    judge(
+        &root,
+        &["cd sl/.. && ./local/tool"],
+        Some("production values"),
+    )?;
+    std::fs::remove_file(root.join("sl"))?;
+    // The folder beside a script is where a link in its path leads.
+    std::fs::create_dir_all(root.join("local/real/sub"))?;
+    std::os::unix::fs::symlink(root.join("local/real/sub"), root.join("local/lk"))?;
+    judge(&root, &["python3 local/lk/../b.py"], Some("Git ignores"))?;
+    std::fs::remove_file(root.join("local/lk"))?;
+    let inline = [
+        "python3 -c \"from dotenv import load_dotenv; load_dotenv('.env.production')\"",
+        "python3 -Sc \"from dotenv import load_dotenv; load_dotenv('.env.production')\"",
+        "node -e \"require('dotenv').config({ path: '.env.production' })\"",
+        "node -pe \"require('dotenv').config({ path: '.env.production' })\"",
+        "python3 <<'EOF'\nfrom dotenv import load_dotenv\nload_dotenv('.env.production')\nEOF",
+        "echo \"require('dotenv').config({ path: '.env.production' })\" | node",
+        "deno eval \"Deno.readTextFileSync('.env.production')\"",
+        "deno eval -p \"Deno.readTextFileSync('.env.production')\"",
+        "tsx --eval \"require('dotenv').config({ path: '.env.production' })\"",
+        "echo \"require('dotenv').config({ path: '.env.production' })\" | tsx",
+        "echo \"require('dotenv').config({ path: '.env.production' })\" | deno run -",
+    ];
+    judge(&root, &inline, Some("stands in the command"))?;
+    for (file, text) in [
+        ("local/other.py", "import os\nos.environ['PROD_URL']\n"),
+        (
+            "local/note.js",
+            "// never load .env.production here\nrequire('dotenv').config({ path: '.env.local' });\n",
+        ),
+        (
+            "local/names.sh",
+            "cut -d= -f1 .env.production\ngit check-ignore -q .env.production && echo ok\n",
+        ),
+        (
+            "local/example.py",
+            "load_dotenv('.env.production.example')\n",
+        ),
+        // A folder in the path of the first line names no language.
+        (
+            "local/rb",
+            "#!/opt/node/bin/ruby\n# require('dotenv').config({ path: '.env.production' })\n",
+        ),
+    ] {
+        support::write(&root, file, text)?;
+    }
+    let passing = [
+        "python3 local/other.py",
+        "node local/note.js",
+        "bash local/names.sh",
+        "python3 local/example.py",
+        "python3 -c \"print(1)\"",
+        "python3 local/zero.py",
+        "python3 local/pipe.py",
+        "node local/pp",
+        // Code among the script's own arguments is not the runner's.
+        "python3 local/other.py -c \"print('.env.production')\"",
+        "NODE_OPTIONS='--require ./local/setup.cjs' ls",
+        "export NODE_OPTIONS='--require ./local/setup.cjs'; python3 -c \"print(1)\"",
+        "npm run peek",
+        "./local/rb",
+    ];
+    judge(&root, &passing, None)?;
+    merge(&root, "scripts/load.py", loads)?;
+    judge(&root, &["python3 scripts/load.py"], None)?;
+    support::write(&root, "scripts/load.py", &format!("{loads}print(1)\n"))?;
+    judge(&root, &["python3 scripts/load.py"], Some("not committed"))?;
+    std::fs::remove_file(root.join(".env.production"))?;
+    judge(
+        &root,
+        &[
+            "python3 local/copy.py",
+            "node -e \"require('dotenv').config({ path: '.env.production' })\"",
+        ],
+        None,
+    )
 }
