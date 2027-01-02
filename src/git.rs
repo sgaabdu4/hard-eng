@@ -11,7 +11,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-const DIFF_OPTIONS: [&str; 4] = [
+pub(crate) use crate::git_renames::renamed;
+
+pub(crate) const DIFF_OPTIONS: [&str; 4] = [
     "--no-renames",
     "--relative",
     "--ignore-submodules=none",
@@ -742,7 +744,7 @@ fn utf8(bytes: &[u8]) -> Result<&str, GitError> {
     })
 }
 
-fn split_nul(bytes: &[u8]) -> Result<Vec<String>, GitError> {
+pub(crate) fn split_nul(bytes: &[u8]) -> Result<Vec<String>, GitError> {
     bytes
         .split(|byte| *byte == 0)
         .filter(|part| !part.is_empty())
@@ -1867,54 +1869,6 @@ fn texts_before(
     Ok(paths
         .zip(olds)
         .filter_map(|(path, old)| Some((path, String::from_utf8(old).ok()?)))
-        .collect())
-}
-
-/// The path and the text at `base` of each file in `wanted` that Git calls renamed in `tree`.
-pub(crate) fn renamed(
-    root: &Path,
-    base: &str,
-    tree: &str,
-    wanted: &BTreeSet<&str>,
-) -> Result<BTreeMap<String, (String, Option<String>)>, GitError> {
-    let options = [
-        "diff",
-        "--raw",
-        "-z",
-        "--find-renames=50%",
-        "-l1000",
-        "--diff-filter=R",
-    ];
-    let out = git(
-        root,
-        &[&options, &DIFF_OPTIONS[1..], &[base, tree, "--"]].concat(),
-        None,
-    )?;
-    let words = split_nul(&out)?;
-    let mut moved = Vec::new();
-    for record in words.chunks(3) {
-        let read = match record {
-            [meta, from, to] if meta.contains(" R") => {
-                meta.split(' ').nth(2).map(|id| (id, from, to))
-            }
-            _ => None,
-        };
-        let (id, from, to) = read.ok_or_else(|| {
-            GitError(format!(
-                "git diff printed a rename that cannot be read: {record:?}"
-            ))
-        })?;
-        if wanted.contains(to.as_str()) {
-            moved.push((id, from, to));
-        }
-    }
-    let ids: Vec<&str> = moved.iter().map(|(id, ..)| *id).collect();
-    // A base text that cannot be read holds no old finding.
-    let olds = blobs(root, &ids).unwrap_or_default();
-    let mut olds = olds.into_iter().map(|blob| String::from_utf8(blob).ok());
-    Ok(moved
-        .into_iter()
-        .map(|(_, from, to)| (to.clone(), (from.clone(), olds.next().flatten())))
         .collect())
 }
 

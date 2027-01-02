@@ -4,6 +4,7 @@ use crate::design_imports::{ALL, Module, Target, Tree};
 use crate::design_library::under;
 use crate::design_parts::{self as parts, ending, grammar, line, nodes, parse, script, text};
 use crate::git::{self, Change};
+use crate::git_renames::Renames;
 use crate::report::Location;
 use crate::work::CheckError;
 use ast_grep_language::SupportLang;
@@ -590,6 +591,7 @@ pub(crate) fn judge(
     changes: &[Change],
     library: &[String],
     tree: &Tree<'_>,
+    renames: &Renames<'_>,
 ) -> Result<Styled, CheckError> {
     if library.is_empty() {
         return Ok(Styled::default());
@@ -608,7 +610,7 @@ pub(crate) fn judge(
         && changes.iter().any(|change| change.deleted)
         && !new.is_empty()
     {
-        for (path, (old, before)) in git::renamed(root, base, now, &new)? {
+        for (path, (old, before)) in renames.with_texts(now, &new)? {
             // The library may style its parts, so what leaves it is new outside.
             if under(library, &old) {
                 continue;

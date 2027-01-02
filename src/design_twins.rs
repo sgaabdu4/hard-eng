@@ -5,6 +5,7 @@ use crate::design_library::{likeness, pieces, under, without_platform};
 use crate::design_parts::{ending, is_aside, parse, script};
 use crate::design_proof::{COPY, LEAST_COPY};
 use crate::git::{self, Change};
+use crate::git_renames::Renames;
 use crate::project::Screens;
 use crate::report::Location;
 use crate::work::CheckError;
@@ -47,6 +48,7 @@ pub(crate) struct Seen<'s> {
     pub before: Option<&'s BTreeSet<String>>,
     /// The base texts that the design job has read.
     pub texts: &'s BTreeMap<String, Option<String>>,
+    pub renames: &'s Renames<'s>,
     /// The tree of the work tree, which shows where a new file came from.
     pub tree: Option<&'s str>,
     pub changes: &'s [Change],
@@ -319,14 +321,14 @@ fn drop_moved<'f>(
     if fresh.is_empty() || !seen.changes.iter().any(|change| change.deleted) {
         return Ok(renamed);
     }
-    let moved = git::renamed(seen.root, seen.base, tree, &fresh)?;
+    let moved = seen.renames.sources(tree, &fresh)?;
     suspects.retain(|key| {
         let files = now.all.get(key).into_iter().flat_map(|part| &part.files);
         let mut from = files.filter_map(|file| moved.get(*file)).peekable();
         if from.peek().is_none() {
             return true;
         }
-        let is_renamed = !from.any(|(source, _)| name_of(source) == key.1);
+        let is_renamed = !from.any(|source| name_of(source) == key.1);
         if is_renamed {
             renamed.insert(key.clone());
         }

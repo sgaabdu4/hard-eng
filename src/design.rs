@@ -10,6 +10,7 @@ use crate::design_styles as styles;
 use crate::design_twins;
 use crate::design_yes::{Standing, record, standing};
 use crate::git::{self, Change};
+use crate::git_renames::Renames;
 use crate::jobs;
 use crate::project::{Project, Screens};
 use crate::report::{Location, Outcome};
@@ -486,6 +487,7 @@ impl Judged {
 fn new_pages<'p>(
     run: &Run<'_>,
     before: Option<&BTreeSet<String>>,
+    renames: &Renames<'_>,
     tree: &Tree<'_>,
     is_in: &dyn Fn(&str) -> bool,
     found: &'p [String],
@@ -499,7 +501,7 @@ fn new_pages<'p>(
         && run.changes.iter().any(|change| change.deleted)
         && !new.is_empty()
     {
-        for (path, (from, _)) in git::renamed(run.root, run.base, now, &new)? {
+        for (path, from) in renames.sources(now, &new)? {
             if is_in(&from) && matches!(pages::page_of(tree, &from), Page::Yes(_)) {
                 new.remove(path.as_str());
             }
@@ -512,10 +514,19 @@ impl Judged {
     fn styles(
         &mut self,
         run: &Run<'_>,
+        renames: &Renames<'_>,
         tree: &Tree<'_>,
     ) -> Result<BTreeMap<String, Option<String>>, CheckError> {
         let library = union(&run.config.base.library, &run.config.head.library);
-        let styled = styles::judge(run.root, run.base, run.tree, run.changes, &library, tree)?;
+        let styled = styles::judge(
+            run.root,
+            run.base,
+            run.tree,
+            run.changes,
+            &library,
+            tree,
+            renames,
+        )?;
         self.findings.extend(styled.findings);
         if !styled.unjudged.is_empty() {
             self.notes.push(format!(
@@ -549,7 +560,12 @@ impl Judged {
     }
 
     /// The start pages of apps that draw nothing until their script runs.
-    fn starts(&mut self, run: &Run<'_>, tree: &Tree<'_>) -> Result<(), CheckError> {
+    fn starts(
+        &mut self,
+        run: &Run<'_>,
+        renames: &Renames<'_>,
+        tree: &Tree<'_>,
+    ) -> Result<(), CheckError> {
         let is_new_blank = |path: &&str| {
             let is_blank_at_base =
                 || read_at(run.root, run.base, path).is_some_and(|text| pages::is_blank(&text));
@@ -564,7 +580,7 @@ impl Judged {
             && !blank.is_empty()
             && run.changes.iter().any(|change| change.deleted)
         {
-            for (path, (from, _)) in git::renamed(run.root, run.base, now, &blank)? {
+            for (path, from) in renames.sources(now, &blank)? {
                 if pages::is_start(&from)
                     && read_at(run.root, run.base, &from).is_some_and(|text| pages::is_blank(&text))
                 {
@@ -585,6 +601,7 @@ impl Judged {
         &mut self,
         run: &Run<'_>,
         before: Option<&BTreeSet<String>>,
+        renames: &Renames<'_>,
         library: &[String],
         tree: Tree<'_>,
     ) -> Result<(), CheckError> {
@@ -606,7 +623,7 @@ impl Judged {
             .filter(|path| is_in(path) && !under(library, path))
             .cloned()
             .collect();
-        let new = new_pages(run, before, &tree, &is_in, &found)?;
+        let new = new_pages(run, before, renames, &tree, &is_in, &found)?;
         let is_changed = |path: &str| run.changes.iter().any(|change| change.path == path);
         let mut walker = Walker::new(tree, &templates);
         let (mut old, mut unjudged, mut unjudged_old) = (Vec::new(), Vec::new(), 0);
@@ -692,6 +709,7 @@ impl Judged {
 
 pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut judged = Judged::default();
+    let renames = Renames::new(run.root, run.base);
     judged.notes.extend(run.config.note.clone());
     let read = |path: &str| git::project_text(run.root, path);
     let tree = Tree::new(git::tree_paths(run.root, ".")?.into_iter().collect(), &read);
@@ -717,7 +735,7 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         .collect();
     let at = judged.findings.len();
     judged.look(run, has_base)?;
-    texts.extend(judged.styles(run, &tree)?);
+    texts.extend(judged.styles(run, &renames, &tree)?);
     let before: Option<BTreeSet<String>> = has_base
         .then(|| git::files_at(run.root, run.base, "."))
         .transpose()?
@@ -728,6 +746,7 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
             base: run.base,
             before: before.as_ref(),
             texts: &texts,
+            renames: &renames,
             tree: run.tree,
             changes: run.changes,
             files: &tree.files,
@@ -737,9 +756,9 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         &folders,
     )?;
     judged.findings.splice(at..at, twins);
-    judged.starts(run, &tree)?;
+    judged.starts(run, &renames, &tree)?;
     judged.own(run, &library, &head, &tree)?;
-    judged.pages(run, before.as_ref(), &library, tree)?;
+    judged.pages(run, before.as_ref(), &renames, &library, tree)?;
     written(run, judged)
 }
 

@@ -230,8 +230,7 @@ fn a_renamed_copy_of_a_part_beside_the_tiers_is_named_as_a_copy_and_an_old_one_i
     Ok(())
 }
 
-fn started(repo: &ws::Repo, file: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    repo.append(file, "export const edited = 1;\n")?;
+fn logged(repo: &ws::Repo) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
     let counting = repo.root.with_file_name("counting");
     let log = counting.join("started");
     std::fs::create_dir_all(&counting)?;
@@ -246,11 +245,15 @@ fn started(repo: &ws::Repo, file: &str) -> Result<Vec<String>, Box<dyn std::erro
     )?;
     let path = format!("{}:{path}", hard_eng::git::path_text(&counting)?);
     let ran = screens::check_with(repo, &[("PATH", path.as_str())])?;
-    assert_eq!(own(ran.found()), Vec::<String>::new(), "{}", ran.said);
-    Ok(std::fs::read_to_string(&log)?
-        .lines()
-        .map(str::to_owned)
-        .collect())
+    let log = std::fs::read_to_string(&log)?;
+    Ok((own(ran.found()), log.lines().map(str::to_owned).collect()))
+}
+
+fn started(repo: &ws::Repo, file: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    repo.append(file, "export const edited = 1;\n")?;
+    let (found, log) = logged(repo)?;
+    assert_eq!(found, Vec::<String>::new());
+    Ok(log)
 }
 
 #[test]
@@ -312,6 +315,32 @@ fn a_re_export_outside_the_library_that_becomes_a_part_is_named() -> Fine {
         "{}",
         ran.said
     );
+    Ok(())
+}
+
+#[test]
+fn a_part_added_beside_the_tiers_while_a_file_goes_looks_up_renames_once() -> Fine {
+    let tiers = json!([format!("{PARTS}/atoms"), format!("{PARTS}/molecules")]);
+    let repo = with_library("design-twins-renames", &tiers)?;
+    git(
+        &repo.root,
+        &["rm", "-q", &format!("{PARTS}/organisms/SwitchRow.tsx")],
+    )?;
+    put(
+        &repo,
+        &format!("{PARTS}/feature/Fresh.tsx"),
+        &part("Fresh", "div"),
+    )?;
+    let (found, log) = logged(&repo)?;
+    assert_eq!(
+        found,
+        [format!("{PARTS}/feature/Fresh.tsx part-outside-tiers")]
+    );
+    let lookups = log
+        .iter()
+        .filter(|line| line.contains(" --find-renames=50% -l1000 --diff-filter=R "))
+        .count();
+    assert_eq!(lookups, 1, "{}", log.join("\n"));
     Ok(())
 }
 
