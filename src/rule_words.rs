@@ -266,6 +266,10 @@ const RULES: &[(&str, &str)] = &[
         "this readme still starts with the text of a starter. Say what the project is and how to run it",
     ),
     (
+        "live-by-default",
+        "a missing site name means production, so a test or dev run that names no site uses live data. Make it an error or fall back to local",
+    ),
+    (
         "left-over-conflict-marker",
         "a merge conflict marker is left here. Solve the conflict and remove the marker",
     ),

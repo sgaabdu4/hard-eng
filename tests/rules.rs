@@ -1178,3 +1178,38 @@ fn the_headers_of_the_dart_generators_mark_a_written_file_and_a_like_sentence_do
         );
     }
 }
+
+#[test]
+fn a_missing_site_name_that_falls_back_to_production_is_reported_in_code_and_not_in_tests()
+-> Result<(), String> {
+    let rule = "live-by-default";
+    for (file, bad, good) in [
+        (
+            "src/lib/config.ts",
+            "export function site(value?: string) {\n  if (!value || value === \"production\") return \"production\";\n  return value;\n}\n",
+            "export function site(value?: string) {\n  if (!value) return \"local\";\n  return value;\n}\n",
+        ),
+        (
+            "scripts/site.mjs",
+            "export const site = name?.trim() || \"production\";\n",
+            "export const mode = process.env.NODE_ENV || \"production\";\n",
+        ),
+        (
+            "app/settings.py",
+            "SITE = os.environ.get(\"SITE\", \"production\")\n",
+            "SITE = os.environ.get(\"SITE\", \"local\")\n",
+        ),
+        (
+            "lib/site.dart",
+            "const site = String.fromEnvironment('SITE', defaultValue: 'production');\n",
+            "const site = String.fromEnvironment('SITE', defaultValue: 'local');\n",
+        ),
+    ] {
+        let line = if file.ends_with(".ts") { 2 } else { 1 };
+        assert_eq!(reported(rule, file, bad)?, [line], "{bad}");
+        assert_eq!(reported(rule, file, good)?, [0u32; 0], "{good}");
+    }
+    let test = "export const site = name || \"production\";\n";
+    assert_eq!(reported(rule, "tests/site.test.ts", test)?, [0u32; 0]);
+    Ok(())
+}

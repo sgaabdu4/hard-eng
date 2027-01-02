@@ -1,0 +1,43 @@
+id: live-by-default
+language: JavaScript
+rule:
+  kind: string
+  regex: ^["'](production|prod)["']$
+  any:
+    - follows: {regex: '^(\|\||\?\?)$'}
+      inside:
+        kind: binary_expression
+        field: right
+        all:
+          - not: {has: {field: left, regex: '\b(NODE_ENV|MODE|BABEL_ENV)\b'}}
+          - not: {inside: {kind: pair, has: {field: key, regex: '^["'']?environment["'']?$'}}}
+    - inside: {kind: object_assignment_pattern, field: right}
+    - inside: {kind: assignment_pattern, field: right}
+    - inside:
+        kind: return_statement
+        any:
+          - inside: &missing
+              kind: if_statement
+              field: consequence
+              has:
+                field: condition
+                regex: '!\s*[\w$(]|(^|[^!=])===?\s*(null|undefined)\b|\b(null|undefined)\s*===?[^=]|\.isEmpty\b'
+          - inside:
+              kind: statement_block
+              inside: *missing
+---
+bad:
+  - source: |-
+      const site = name?.trim() || "production";
+      export function read(site = "prod") {
+        if (!site) return "production";
+      }
+    lines: [1, 2, 3]
+good:
+  - |-
+    const site = name?.trim() || "local";
+near:
+  - |-
+    const mode = process.env.NODE_ENV || "production";
+    posthog.init(key, { environment: site ?? "production" });
+    const state = status ?? "live";

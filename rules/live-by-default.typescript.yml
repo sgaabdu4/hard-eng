@@ -1,0 +1,71 @@
+id: live-by-default
+language: TypeScript
+rule:
+  kind: string
+  regex: ^["'](production|prod)["']$
+  any:
+    - follows: {regex: '^(\|\||\?\?)$'}
+      inside:
+        kind: binary_expression
+        field: right
+        all:
+          - not: {has: {field: left, regex: '\b(NODE_ENV|MODE|BABEL_ENV)\b'}}
+          - not: {inside: {kind: pair, has: {field: key, regex: '^["'']?environment["'']?$'}}}
+    - inside: {kind: object_assignment_pattern, field: right}
+    - inside: {kind: assignment_pattern, field: right}
+    - inside: {kind: required_parameter, field: value}
+    - inside: {kind: optional_parameter, field: value}
+    - inside:
+        kind: return_statement
+        any:
+          - inside: &missing
+              kind: if_statement
+              field: consequence
+              has:
+                field: condition
+                regex: '!\s*[\w$(]|(^|[^!=])===?\s*(null|undefined)\b|\b(null|undefined)\s*===?[^=]|\.isEmpty\b'
+          - inside:
+              kind: statement_block
+              inside: *missing
+---
+bad:
+  - source: |-
+      export const site = name?.trim() || "production";
+      export const mode = value ?? 'prod';
+    lines: [1, 2]
+  - source: |-
+      export function site(value?: string) {
+        if (!value || value === "production") return "production";
+        if (value == null) {
+          return "production";
+        }
+        return value;
+      }
+    lines: [2, 4]
+  - source: |-
+      export function read(site = "production") {}
+      export function open({ name = "prod" }: Options = {}) {}
+      const { SITE = "production" } = process.env;
+    lines: [1, 2, 3]
+good:
+  - |-
+    export function site(value?: string) {
+      if (!value) throw new Error("name the site");
+      return value;
+    }
+near:
+  - |-
+    const mode = process.env.NODE_ENV || "production";
+    const built = import.meta.env.MODE ?? "production";
+    const babel = process.env.BABEL_ENV || "production";
+  - |-
+    Sentry.init({ environment: site || "production" });
+    const state = status ?? "live";
+    const same = site === "production";
+    const other = site || "production-eu";
+  - |-
+    // const site = name || "production";
+    export function site(value?: string) {
+      if (value !== undefined) return "production";
+      return "local";
+    }
