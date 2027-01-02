@@ -224,6 +224,49 @@ fn a_right_file_installs_and_the_binary_runs() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn bun_gets_a_bunx_that_runs_bun_x_and_a_changed_one_is_refused() -> Result<(), Box<dyn Error>> {
+    let program: &[u8] = b"#!/bin/sh\necho \"$@\"\n";
+    let archive = zip_with_files(&[("pack/bun", program)])?;
+    let content = content_of(&[("bun", program)])?;
+    let mut case = case("tools-bunx", &archive, &sha256_hex(&archive), &content)?;
+    let mut tool = case.lock.tools.remove("tool").ok_or("no tool")?;
+    for artifact in tool.platforms.values_mut() {
+        artifact.binary = "bun".into();
+    }
+    case.lock.tools.insert("bun".into(), tool);
+    let done = install(&case.lock, "bun", PLATFORM, &case.data, &case.fetch)?;
+    let bunx = done.path.with_file_name("bunx");
+    let script = "#!/bin/sh\nexec \"$(dirname \"$0\")/bun\" x \"$@\"\n";
+    assert_eq!(fs::read_to_string(&bunx)?, script);
+    let mut tries = 0;
+    let output = loop {
+        match std::process::Command::new(&bunx).arg("cowsay").output() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 200 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            done => break done?,
+        }
+    };
+    assert_eq!(String::from_utf8(output.stdout)?, "x cowsay\n");
+    assert_eq!(
+        binary_path(&case.lock, "bun", PLATFORM, &case.data)?,
+        done.path
+    );
+
+    fs::remove_file(&bunx)?;
+    let again = install(&case.lock, "bun", PLATFORM, &case.data, &case.fetch)?;
+    assert!(
+        !again.fresh && bunx.is_file(),
+        "an earlier install gets it too"
+    );
+    fs::write(&bunx, "#!/bin/sh\necho other\n")?;
+    let refused = binary_path(&case.lock, "bun", PLATFORM, &case.data);
+    assert!(refused.is_err(), "{refused:?}");
+    Ok(())
+}
+
+#[test]
 fn a_file_with_a_wrong_checksum_is_refused_and_nothing_is_left_behind() -> Result<(), Box<dyn Error>>
 {
     let archive = zip_with(MEMBER, b"changed content")?;

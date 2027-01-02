@@ -702,6 +702,23 @@ fn list_files(
     Ok(())
 }
 
+const BUNX: &str = "bunx";
+const BUNX_SCRIPT: &[u8] = b"#!/bin/sh\nexec \"$(dirname \"$0\")/bun\" x \"$@\"\n";
+
+/// A step of CI calls `bunx`, which the archive of bun does not hold as a file.
+fn write_bunx(dir: &Path) -> Result<(), ToolsError> {
+    let script = dir.join(BUNX);
+    if fs::symlink_metadata(&script).is_ok() {
+        return Ok(());
+    }
+    // Made beside the folder, so that no other job reads half of it.
+    let name = format!(".bunx-{}-{}", std::process::id(), crate::work::unique());
+    let made = dir.with_file_name(name);
+    fs::write(&made, BUNX_SCRIPT).map_err(io_error)?;
+    set_executable(&made)?;
+    fs::rename(&made, &script).map_err(io_error)
+}
+
 fn length(value: usize) -> [u8; 8] {
     u64::try_from(value).unwrap_or(u64::MAX).to_le_bytes()
 }
@@ -716,6 +733,9 @@ pub(crate) fn content_hash_with(
 ) -> Result<String, ToolsError> {
     let mut files = Vec::new();
     list_files(dir, "", &mut files)?;
+    // Written after the install, so no hash of the lock file holds it.
+    files
+        .retain(|(name, path)| name != BUNX || fs::read(path).ok().as_deref() != Some(BUNX_SCRIPT));
     files.sort();
     match store {
         Some(store) => crate::key::Disk::pin(dir, store, &files, || read_files(&files)),
@@ -882,8 +902,13 @@ pub fn install(
         }
     }
     refuse_links(data, name, &tool.version)?;
+    let bunx = |dir: &Path| match name {
+        "bun" => write_bunx(dir),
+        _ => Ok(()),
+    };
     match binary_path(lock, name, platform, data) {
         Ok(path) => {
+            bunx(&version_dir(data, name, &tool.version))?;
             return Ok(Installed {
                 path,
                 version: tool.version.clone(),
@@ -923,6 +948,7 @@ pub fn install(
         }
         return Err(error);
     }
+    bunx(&dir)?;
     crate::clean_store::new_tool(&dir);
     Ok(Installed {
         path: dir.join(&found.binary),
