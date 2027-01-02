@@ -97,13 +97,19 @@ impl Beside {
             let host = host.and_then(|url| url.host_str().map(str::to_lowercase));
             Some((name.clone(), host.unwrap_or_else(|| text.to_owned())))
         });
-        Beside(texts.collect())
+        Beside(texts.filter(|(_, text)| !is_tuning(text)).collect())
     }
 
     /// Only what is surely the same is stopped: a setting that one side alone names, or that is not filled, leaves it open.
     fn is_apart(&self, other: &Beside) -> bool {
         self.0 != other.0 || !self.0.values().all(|text| is_filled(text))
     }
+}
+
+/// A number or a switch tunes the database and names no place.
+fn is_tuning(text: &str) -> bool {
+    let is_number = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    is_number || text == "true" || text == "false"
 }
 
 /// An id that somebody or the pipeline still fills in names no database.
