@@ -1194,6 +1194,65 @@ fn a_proto_branch_needs_no_result_and_its_added_secrets_are_still_refused() -> F
     Ok(())
 }
 
+fn zipped(members: &[(&str, &str)]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, content) in members {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default())?;
+        zip.write_all(content.as_bytes())?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
+#[test]
+fn a_push_of_an_archive_reads_only_the_members_that_each_commit_brought() -> Fine {
+    let mut project = plain("push-archive")?;
+    project.compiled_rules()?;
+    let put = |project: &Project, members: &[(&str, &str)]| -> Result<String, Box<dyn Error>> {
+        fs::write(project.root.join("guides.zip"), zipped(members)?)?;
+        project.commit_all("guides")
+    };
+    let old = ("a.md", PLANTED);
+    let (one, two) = (("b.md", "b\n"), ("c.md", "c\n"));
+    put(&project, &[old])?;
+    project.publish_main()?;
+    put(&project, &[old, one])?;
+    has(
+        &project.push("proto/guides")?,
+        true,
+        &["proto/guides: pass"],
+    );
+    let clean = put(&project, &[old, one, two])?;
+    has(
+        &project.push("proto/guides")?,
+        true,
+        &["proto/guides: pass"],
+    );
+
+    let new = ("d.md", "token = \"PLANTED-another-value\"\n");
+    let added = put(&project, &[old, one, two, new])?;
+    put(&project, &[old, one, two])?;
+    let short = |commit: &str| commit.get(..12).map(str::to_owned).ok_or("short");
+    let refused = project.push("proto/guides")?;
+    let line = format!("guides.zip test.planted in commit {}", short(&added)?);
+    has(&refused, false, &[&line]);
+    assert!(
+        !said(&refused).contains(&short(&clean)?),
+        "{}",
+        said(&refused)
+    );
+
+    // A commit can bring back what the base holds, also when no file differs in the end.
+    git(&project.root, &["reset", "-q", "--hard", "main"])?;
+    put(&project, &[one])?;
+    put(&project, &[old])?;
+    has(
+        &project.push("proto/guides")?,
+        true,
+        &["proto/guides: pass"],
+    );
+    Ok(())
+}
+
 /// The command that a refused push names for unfinished work.
 fn save_command(out: &Output) -> Option<String> {
     let said = said(out);

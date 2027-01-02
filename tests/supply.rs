@@ -1347,10 +1347,22 @@ fn a_member_of_an_archive_that_did_not_change_is_no_finding_again() -> Fine {
         if name == "guides.jar" {
             members.push(("inner.zip", &inner));
         }
+        // Only a tar file holds two members with one name.
+        if name.ends_with(".tar") || name.ends_with(".tgz") {
+            members.push(("certs/a.pfx", b"other store\n"));
+        }
         repo.base = put(&repo, name, &packed(name, &members)?)?;
         members.push(("b.md", b"b\n"));
         fs::write(repo.root.join(name), packed(name, &members)?)?;
         has(&check(&repo)?, true, &[]);
+
+        // A new member behind the known ones is still read.
+        let added = members.len() - 1;
+        members[added].1 = b"token = PLANTED-a-new-value\n";
+        fs::write(repo.root.join(name), packed(name, &members)?)?;
+        let stops = format!("{name}:1 test.planted (secrets)");
+        has(&check(&repo)?, false, &[&stops]);
+        members[added].1 = b"b\n";
 
         let longer = format!("{old}more = PLANTED-another-value\n");
         members[0].1 = longer.as_bytes();
@@ -1402,6 +1414,43 @@ fn a_member_path_is_judged_as_the_path_of_a_file() -> Fine {
             has(&judged(name, "x/skills/../notes.md")?, false, &[&stops]);
         }
     }
+    Ok(())
+}
+
+/// The stand-in scanners, with one that names each `h1:` hash by the rule for a generic key.
+fn hash_scanners(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let folder = scratch(name)?;
+    for entry in fs::read_dir(ws::command::SCANNERS.1)? {
+        let entry = entry?;
+        let text = fs::read_to_string(entry.path())?
+            .replace("test.planted", "betterleaks.generic-api-key")
+            .replace("-e PLANTED-", "-e h1:")
+            .replace("/PLANTED-[A-Za-z0-9-]*/", "/h1:[A-Za-z0-9]*=/");
+        let target = folder.join(entry.file_name());
+        fs::write(&target, text)?;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(folder)
+}
+
+#[test]
+fn a_member_that_is_a_sum_file_holds_the_hashes_of_packages() -> Fine {
+    let repo = project("supply-archive-sums")?;
+    let scanners = hash_scanners("supply-archive-sums-scanners")?;
+    let env = [(
+        ws::command::SCANNERS.0,
+        hard_eng::git::path_text(&scanners)?,
+    )];
+    let hash = ["h1:Ab3dEf7hIj9lMn1pQr5tU", "v8xYz2bCd4fGh6jKl0nOp1="].concat();
+    let text = format!("example.com/mod v1.0.0 {hash}\n");
+    let judged = |member: &str| -> Result<Output, Box<dyn Error>> {
+        let archive = packed("mod.zip", &[(member, text.as_bytes())])?;
+        fs::write(repo.root.join("mod.zip"), archive)?;
+        repo.run_with_env("check", &env)
+    };
+    has(&judged("x/go.sum")?, true, &[]);
+    let stops = "mod.zip:1 betterleaks.generic-api-key (secrets)";
+    has(&judged("x/notes.txt")?, false, &[stops]);
     Ok(())
 }
 
