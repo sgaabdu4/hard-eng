@@ -1,7 +1,7 @@
 use crate::code::{self, Code, DEPTH, Index, TESTS, WRAPPERS, below, children, field};
 use crate::git::{self, AddedLine, GitError};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tree_sitter::{Node, Point, Tree};
 
 const COMMENTS: [&str; 7] = [
@@ -288,15 +288,18 @@ fn of_a_test<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l 
         index: &index,
     };
     let is_of_tests = is_of_tests(code, path);
-    let set = std::cell::OnceCell::new();
+    let runs = std::cell::OnceCell::new();
+    let file = root.join(path);
+    let file = file.canonicalize().unwrap_or(file);
     let mut rows = BTreeSet::new();
     for member in below(top) {
         let word = field(member, "property").filter(|_| member.kind() == "member_expression");
         if let Some(word) = word.filter(|word| WORDS.contains(&code.said(*word)))
             && switches_off(code, member, is_of_tests)
             && !honest_skip(code, member).is_some_and(|name| {
-                set.get_or_init(|| set_by_playwright_runs(root))
-                    .contains(name)
+                runs.get_or_init(|| playwright_runs(root))
+                    .iter()
+                    .any(|run| run.set.contains(name) && run.runs(&file))
             })
         {
             rows.insert(word.start_position().row);
@@ -366,13 +369,73 @@ fn environment_name<'t>(code: Code<'t>, condition: Node<'t>) -> Option<&'t str> 
     is_env.then(|| code.property(read)).flatten()
 }
 
-/// The names of the environment that a GitHub workflow sets for the step that runs Playwright: in the workflow, the job
-/// or that step itself, never in another step.
-fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
+/// A step of a workflow that runs Playwright for a change.
+struct Run {
+    /// The names of the environment that the workflow, the job or the step itself sets, never another step.
+    set: BTreeSet<String>,
+    /// The folder in which the step runs.
+    folder: PathBuf,
+    /// The words behind each `playwright test` of the step.
+    tests: Vec<Vec<String>>,
+}
+
+impl Run {
+    /// Whether the step runs this test file: the file lies in its folder, and a command that names spec files names it.
+    fn runs(&self, file: &Path) -> bool {
+        file.starts_with(&self.folder)
+            && self.tests.iter().any(|words| {
+                let mut specs = named_specs(words).peekable();
+                specs.peek().is_none() || specs.any(|spec| is_named(file, spec))
+            })
+    }
+}
+
+/// The words that name spec files, without a line behind the name.
+fn named_specs(words: &[String]) -> impl Iterator<Item = &str> {
+    // The next word is the value of these options and no file.
+    const VALUED: [&str; 5] = ["-g", "--grep", "--grep-invert", "--reporter", "--output"];
+    let mut is_value = false;
+    words.iter().filter_map(move |word| {
+        let is_skipped = is_value || word.starts_with('-');
+        is_value = VALUED.contains(&word.as_str());
+        let name = word.split(':').next().unwrap_or_default();
+        let last = name.rsplit('/').next().unwrap_or_default();
+        let is_spec = last.contains(".spec") || last.contains(".test");
+        (!is_skipped && is_spec).then_some(name.strip_prefix("./").unwrap_or(name))
+    })
+}
+
+/// Playwright reads such a word as a pattern of the path. A shell fills in a `*` first.
+fn is_named(file: &Path, spec: &str) -> bool {
+    let is_pattern = file.to_str().is_some_and(|path| {
+        fancy_regex::Regex::new(spec).is_ok_and(|it| it.is_match(path).unwrap_or(false))
+    });
+    is_pattern
+        || globset::GlobBuilder::new(&format!("**/{spec}"))
+            .literal_separator(true)
+            .build()
+            .is_ok_and(|it| it.compile_matcher().is_match(file))
+}
+
+/// Only such a workflow runs for each change.
+fn runs_for_a_change(workflow: &yaml_serde::Value) -> bool {
+    let is_change =
+        |event: &yaml_serde::Value| matches!(event.as_str(), Some("push" | "pull_request"));
+    match workflow.get("on") {
+        Some(yaml_serde::Value::Sequence(events)) => events.iter().any(is_change),
+        Some(yaml_serde::Value::Mapping(events)) => {
+            events.iter().any(|(event, _)| is_change(event))
+        }
+        Some(event) => is_change(event),
+        None => false,
+    }
+}
+
+fn playwright_runs(root: &Path) -> Vec<Run> {
     let top = git::repository(root).unwrap_or_else(|_| root.to_owned());
-    let mut set = BTreeSet::new();
+    let mut runs = Vec::new();
     let Ok(entries) = std::fs::read_dir(top.join(".github/workflows")) else {
-        return set;
+        return runs;
     };
     // GitHub runs only the .yml and .yaml files of the folder itself.
     for entry in entries.flatten() {
@@ -387,7 +450,7 @@ fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
         let Ok(mut workflow) = yaml_serde::from_slice::<yaml_serde::Value>(&text) else {
             continue;
         };
-        if workflow.apply_merge().is_err() {
+        if workflow.apply_merge().is_err() || !runs_for_a_change(&workflow) {
             continue;
         }
         let jobs = workflow.get("jobs").and_then(yaml_serde::Value::as_mapping);
@@ -408,13 +471,16 @@ fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
                     .or_else(|| in_defaults(job))
                     .or_else(|| in_defaults(&workflow));
                 let folder = top.join(folder.unwrap_or_default());
-                if starts_playwright(&folder, &filled_in(run).0, 0) {
-                    set.extend(set_for_step([&workflow, job, step]));
+                let tests = starts_playwright(&folder, &filled_in(run).0, 0);
+                // A folder that is not there holds no test.
+                if let Some(folder) = folder.canonicalize().ok().filter(|_| !tests.is_empty()) {
+                    let set = set_for_step([&workflow, job, step]);
+                    runs.push(Run { set, folder, tests });
                 }
             }
         }
     }
-    set
+    runs
 }
 
 /// A job or a step whose `if:` is a plain false never runs.
@@ -455,49 +521,52 @@ fn filled_in(text: &str) -> (String, bool) {
 /// Scripts that start other scripts are followed this far.
 const SCRIPT_DEPTH: usize = 4;
 
-/// Whether a command of the text starts the tests of Playwright, itself or through a script of a package.
-fn starts_playwright(folder: &Path, text: &str, depth: usize) -> bool {
+/// The words behind each command of the text that starts the tests of Playwright, itself or through a script of a
+/// package.
+fn starts_playwright(folder: &Path, text: &str, depth: usize) -> Vec<Vec<String>> {
     let mut folder = folder.to_owned();
-    crate::guard::programs(text).iter().any(|words| {
+    let mut found = Vec::new();
+    for words in crate::guard::programs(text) {
         if let [first, .., to] | [first @ to] = words.as_slice()
             && first == "cd"
         {
             folder.push(to);
-            return false;
+            continue;
         }
         let first = words.first().map_or("", String::as_str);
         // These put their own words before the command that they start.
-        let is_wrapped = matches!(first, "xvfb-run" | "cross-env")
-            && (1..words.len())
-                .any(|at| command_starts(&folder, words.get(at..).unwrap_or_default(), depth));
+        let wrapped = matches!(first, "xvfb-run" | "cross-env").then(|| 1..words.len());
         let behind = words.iter().position(|word| word == "--");
-        let behind = behind.and_then(|at| words.get(at + 1..));
-        is_wrapped
-            || command_starts(&folder, words, depth)
-            || behind.is_some_and(|words| command_starts(&folder, words, depth))
-    })
+        let starts = std::iter::once(0)
+            .chain(wrapped.into_iter().flatten())
+            .chain(behind.map(|at| at + 1));
+        let tests = starts
+            .map(|at| command_starts(&folder, words.get(at..).unwrap_or_default(), depth))
+            .find(|tests| !tests.is_empty());
+        found.extend(tests.into_iter().flatten());
+    }
+    found
 }
 
-fn command_starts(folder: &Path, words: &[String], depth: usize) -> bool {
+fn command_starts(folder: &Path, words: &[String], depth: usize) -> Vec<Vec<String>> {
     let Some((first, rest)) = words.split_first() else {
-        return false;
+        return Vec::new();
     };
     let first = first.rsplit('/').next().unwrap_or(first);
     match first {
         "npx" | "bunx" => {
             let at = rest.iter().position(|word| !word.starts_with('-'));
-            is_test_run(at.and_then(|at| rest.get(at..)).unwrap_or_default())
+            let words = at.and_then(|at| rest.get(at..)).unwrap_or_default();
+            is_test_run(words).into_iter().collect()
         }
         "bun" | "npm" | "pnpm" | "yarn" => script_starts(folder, first, rest, depth),
-        _ => is_test_run(words),
+        _ => is_test_run(words).into_iter().collect(),
     }
 }
 
 /// `playwright test`, also by the file of its package.
-fn is_test_run(words: &[String]) -> bool {
-    let Some((first, rest)) = words.split_first() else {
-        return false;
-    };
+fn is_test_run(words: &[String]) -> Option<Vec<String>> {
+    let (first, rest) = words.split_first()?;
     if first == "node" {
         return is_test_run(rest);
     }
@@ -506,12 +575,13 @@ fn is_test_run(words: &[String]) -> bool {
         || first.starts_with("@playwright/test")
         || first.ends_with("playwright/cli.js")
         || first.ends_with("playwright/test/cli.js");
-    let told = rest.iter().find(|word| !word.starts_with('-'));
-    is_it && told.is_some_and(|word| word == "test")
+    let told = rest.iter().position(|word| !word.starts_with('-'))?;
+    let (told, behind) = rest.get(told..)?.split_first()?;
+    (is_it && told == "test").then(|| behind.to_vec())
 }
 
 /// A package manager starts Playwright itself, or a script of a package whose text does.
-fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -> bool {
+fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -> Vec<Vec<String>> {
     let mut folder = folder.to_owned();
     let mut package = None;
     let mut words = words.iter();
@@ -532,13 +602,14 @@ fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -
             "run" | "run-script" => is_run = true,
             "exec" | "x" | "dlx" if !is_run => {
                 let rest: Vec<String> = words.skip_while(|word| *word == "--").cloned().collect();
-                return is_test_run(&rest);
+                return is_test_run(&rest).into_iter().collect();
             }
             option if option.starts_with('-') => {}
             name => {
                 let rest: Vec<String> = words.cloned().collect();
-                let is_own = manager != "npm"
-                    && is_test_run(&[&[name.to_owned()], rest.as_slice()].concat());
+                let own = (manager != "npm")
+                    .then(|| is_test_run(&[&[name.to_owned()], rest.as_slice()].concat()))
+                    .flatten();
                 // `npm` starts a script by its bare name only for `test`, and `bun test` is a runner of its own.
                 let is_script = is_run
                     || match manager {
@@ -546,8 +617,8 @@ fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -
                         "bun" => name != "test",
                         _ => true,
                     };
-                if is_own || !is_script || depth >= SCRIPT_DEPTH {
-                    return is_own;
+                if own.is_some() || !is_script || depth >= SCRIPT_DEPTH {
+                    return own.into_iter().collect();
                 }
                 let wanted = crate::guard::Packed {
                     name: if name == "t" { "test" } else { name }.to_owned(),
@@ -557,11 +628,14 @@ fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -
                 };
                 return crate::live_data::packaged(&folder, &wanted)
                     .iter()
-                    .any(|(folder, text)| starts_playwright(Path::new(folder), text, depth + 1));
+                    .flat_map(|(folder, text)| {
+                        starts_playwright(Path::new(folder), text, depth + 1)
+                    })
+                    .collect();
             }
         }
     }
-    false
+    Vec::new()
 }
 
 /// The names that hold a value in the environment of a step: a later level replaces the value of an earlier one, and an

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "A Playwright test skips only where the run tells it and a value that its workflow sets is missing; a test that returns early with no check is a switch-off.",
+  "scope": "Added lines of Playwright test files. Hard Eng reads the workflows of GitHub and no report of Playwright. Assumed: a value counts only for a step of a workflow that runs on push or pull_request, in a working directory that is the top of the repository or a parent folder of the test file; a step that names spec files counts only for the files that it names or matches.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    {
+      "id": "honest-skip",
+      "text": "A skip passes only for a value that a Playwright step sets, and a quiet return is a switch-off.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/check.rs",
+        "test": "a_skip_needs_an_environment_that_a_workflow_sets_and_a_quiet_return_is_a_switch_off"
+      }
+    },
+    {
+      "id": "step-runs-the-test",
+      "text": "A value counts only for the tests that its step runs for a change.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/check.rs",
+        "test": "a_skip_counts_only_a_step_that_runs_this_test_file_for_a_change"
+      }
+    }
+  ]
+}

@@ -1221,7 +1221,7 @@ fn a_skip_counts_only_a_step_whose_command_starts_playwright() -> Result<(), Box
         ),
         step("xvfb-run -a bunx playwright test", "SCREEN_FAKE"),
         step("hard-eng stack -- playwright test", "STACK_FAKE"),
-        step("bun run e2e\n        working-directory: web", "SCRIPT_FAKE"),
+        step("bun run --cwd web e2e", "SCRIPT_FAKE"),
         step("cd web && npm run all", "CHAIN_FAKE"),
         step("pnpm --dir web e2e", "DIR_FAKE"),
         step(
@@ -3444,5 +3444,97 @@ fn a_conflict_marker_in_a_file_that_is_not_utf_8_blocks_when_the_change_added_it
     .to_vec();
     wanted.sort();
     assert_eq!(switched(&repo)?, wanted);
+    Ok(())
+}
+
+/// A value counts only for the tests that its step runs, in a workflow that runs for each change.
+#[test]
+fn a_skip_counts_only_a_step_that_runs_this_test_file_for_a_change() -> Result<(), Box<dyn Error>> {
+    let workflow = |on: &str, job: &str, run: &str, name: &str| {
+        format!(
+            "on: {on}\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n{job}    steps:\n      - run: {run}\n        env:\n          {name}: \"1\"\n"
+        )
+    };
+    let test = "bunx playwright test";
+    let away = "    defaults:\n      run:\n        working-directory: packages/app-two\n";
+    let near = "    defaults:\n      run:\n        working-directory: packages\n";
+    let cases = [
+        (
+            "ELSEWHERE_FAKE",
+            "push",
+            "",
+            format!("{test}\n        working-directory: packages/app-two"),
+        ),
+        ("JOB_ELSEWHERE_FAKE", "push", away, test.to_owned()),
+        ("DISPATCH_FAKE", "workflow_dispatch", "", test.to_owned()),
+        (
+            "SCHEDULE_FAKE",
+            "\n  schedule:\n    - cron: \"0 1 * * *\"\n  workflow_dispatch:",
+            "",
+            test.to_owned(),
+        ),
+        (
+            "OTHER_SPEC_FAKE",
+            "push",
+            "",
+            format!("{test} packages/app-two/e2e/only.spec.ts"),
+        ),
+        ("PLAIN_FAKE", "push", "", test.to_owned()),
+        ("PARENT_FAKE", "[pull_request]", near, test.to_owned()),
+        (
+            "OWN_FOLDER_FAKE",
+            "\n  pull_request:",
+            away,
+            format!("{test}\n        working-directory: ./packages/shared"),
+        ),
+        (
+            "LISTED_FAKE",
+            "push",
+            "",
+            format!("{test} other.spec.ts packages/shared/src/skips.spec.ts:3"),
+        ),
+        (
+            "MATCHED_FAKE",
+            "push",
+            "",
+            format!("{test} src/skips.spec --project chromium"),
+        ),
+        (
+            "GLOB_FAKE",
+            "push",
+            "",
+            format!("{test} packages/shared/src/*.spec.ts"),
+        ),
+        (
+            "OPTIONS_FAKE",
+            "push",
+            "",
+            format!("{test} --config=playwright.config.ts --grep pays.test"),
+        ),
+    ];
+    let files: Vec<(String, String)> = cases
+        .iter()
+        .map(|(name, on, job, run)| {
+            let path = format!(".github/workflows/{}.yml", name.to_lowercase());
+            (path, workflow(on, job, run, name))
+        })
+        .collect();
+    let mut files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, body)| (path.as_str(), body.as_str()))
+        .collect();
+    files.push(("packages/app-two/notes.md", "Notes.\n"));
+    let names: Vec<&str> = cases.iter().map(|(name, ..)| *name).collect();
+    let refused = refused_skips("check-skip-file", &files, &names)?;
+    assert_eq!(
+        refused,
+        [
+            "ELSEWHERE_FAKE",
+            "JOB_ELSEWHERE_FAKE",
+            "DISPATCH_FAKE",
+            "SCHEDULE_FAKE",
+            "OTHER_SPEC_FAKE",
+        ]
+    );
     Ok(())
 }
