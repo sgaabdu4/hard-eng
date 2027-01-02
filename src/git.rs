@@ -11,6 +11,10 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+mod base_manifests;
+pub use base_manifests::write_base_manifests;
+pub(crate) use base_manifests::write_base_manifests_reading;
+
 const DIFF_OPTIONS: [&str; 4] = [
     "--no-renames",
     "--relative",
@@ -1370,56 +1374,6 @@ pub(crate) fn texts_at(
         .map(|(.., path)| path)
         .zip(texts)
         .collect())
-}
-
-pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<Vec<String>, GitError> {
-    write_base_manifests_reading(root, base, into, |_| false).map(|(paths, _)| paths)
-}
-
-/// The path and the bytes of files of one commit.
-pub(crate) type Read = Vec<(String, Vec<u8>)>;
-
-/// Also reads each file of the base that `is_wanted`, in the same start of Git. `None` when one of them cannot be given, which fails nothing.
-pub(crate) fn write_base_manifests_reading(
-    root: &Path,
-    base: &str,
-    into: &Path,
-    is_wanted: impl Fn(&str) -> bool,
-) -> Result<(Vec<String>, Option<Read>), GitError> {
-    let mut paths = Vec::new();
-    let mut manifests = Vec::new();
-    let mut wanted = Vec::new();
-    for (mode, id, path) in tree_records(root, &[base, "--"])? {
-        if path.rsplit('/').next() == Some("package.json") || path == crate::project::FILE {
-            manifests.push((id.clone(), path.clone()));
-        }
-        if mode != GITLINK && is_wanted(&path) {
-            wanted.push((id, path.clone()));
-        }
-        paths.push(path);
-    }
-    let all = manifests.iter().chain(&wanted);
-    let ids: Vec<&str> = all.map(|(id, _)| id.as_str()).collect();
-    if ids.is_empty() {
-        return Ok((paths, Some(Vec::new())));
-    }
-    let args = ["cat-file", "--batch"];
-    let told = succeeded(&args, fed(root, &args, ids.join("\n") + "\n")?)?;
-    let mut rest = told.as_slice();
-    for (id, path) in &manifests {
-        let blob = next_object(&mut rest, id, "blob")
-            .ok_or_else(|| GitError(format!("git cat-file gave no blob for {id}")))?;
-        let target = into.join(path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|error| GitError(error.to_string()))?;
-        }
-        fs::write(&target, blob).map_err(|error| GitError(error.to_string()))?;
-    }
-    let read = wanted.into_iter().map(|(id, path)| {
-        let blob = next_object(&mut rest, &id, "blob")?;
-        Some((path, blob.to_owned()))
-    });
-    Ok((paths, read.collect()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

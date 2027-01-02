@@ -2361,3 +2361,35 @@ fn a_file_of_the_base_that_git_cannot_give_does_not_fail_the_check_of_the_appwri
     assert!(!said.contains("appwrite-cli-deletes"), "{said}");
     Ok(())
 }
+
+#[test]
+fn a_changed_file_without_the_appwrite_cli_takes_no_read_of_the_base() -> Fine {
+    let mut counts = Vec::new();
+    // Only the first of the two is a file that the rule reads.
+    for held in ["tools/old.sh", "tools/old.txt"] {
+        let end = held.rsplit('.').next().ok_or("no ending")?;
+        let mut repo = ready(&format!("own-git-runs-appwrite-unasked-{end}"))?;
+        // With no manifest and no lock to read, each read of the base is a start of its own.
+        git(
+            &repo.root,
+            &[
+                "rm",
+                "-r",
+                "-q",
+                "--",
+                "*package.json",
+                "bun.lock",
+                "hard-eng.json",
+            ],
+        )?;
+        put(&repo, "appwrite.config.json", r#"{"projectId": "p"}"#)?;
+        put(&repo, held, "echo one\n")?;
+        commit(&mut repo)?;
+        put(&repo, "deploy.sh", "#!/bin/sh\necho two\n")?;
+        let (count, ran) = git_runs(&repo)?;
+        assert!(ran.said.contains("passed here"), "{}", ran.said);
+        counts.push(count);
+    }
+    assert_eq!(counts.first(), counts.last(), "{counts:?}");
+    Ok(())
+}
