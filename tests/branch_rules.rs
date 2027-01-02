@@ -27,6 +27,8 @@ struct World {
     /// A path of the repository that answers with this status and body instead.
     odd: BTreeMap<String, (u16, Value)>,
     cut: bool,
+    /// The accounts that can write.
+    writers: Vec<&'static str>,
 }
 
 fn checks(names: &[&str], app: Option<u64>) -> Vec<Value> {
@@ -104,6 +106,14 @@ fn answer(world: &World, target: &str) -> Reply {
     }
     if rest.is_empty() {
         return Reply::json(&json!({"default_branch": "main"}));
+    }
+    if rest == "/collaborators" {
+        let writers: Vec<Value> = world
+            .writers
+            .iter()
+            .map(|login| json!({"login": login}))
+            .collect();
+        return Reply::json(&json!(writers));
     }
     if let Some(branch) = rest.strip_prefix("/rules/branches/") {
         let rules = world.rules.get(branch).cloned().unwrap_or_default();
@@ -193,7 +203,9 @@ impl Answer {
     }
 }
 
-const FAULTS: [&str; 7] = [
+const FAULTS: [&str; 9] = [
+    "admins-go-around",
+    "review-nobody-can-give",
     "pull-request-not-required",
     "force-push-allowed",
     "deletion-allowed",
@@ -383,6 +395,7 @@ fn apply(world: &mut World, method: &str, path: &str, body: &Value) {
     };
     match (method, part) {
         ("PATCH", "/required_status_checks") => held["required_status_checks"] = body.clone(),
+        ("POST", "/enforce_admins") => held["enforce_admins"] = json!({"enabled": true}),
         ("PATCH", "/required_pull_request_reviews") => {
             held["required_pull_request_reviews"] = body.clone();
         }
@@ -598,14 +611,76 @@ fn what_goes_around_the_rules_is_a_note() -> Tested {
         json!({"enforcement": "active", "bypass_actors": [{"actor_type": "RepositoryRole", "actor_id": 5}], "current_user_can_bypass": "always"}),
     );
     let mut held = classic(&["check", "verify"]);
-    held["enforce_admins"]["enabled"] = json!(false);
+    held["required_pull_request_reviews"]["bypass_pull_request_allowances"] =
+        json!({"users": [{"login": "someone"}]});
     world.protection.insert("develop".into(), held);
     let answer = host("rules-around", world)?.ask(&[])?;
     answer.passes();
     assert!(answer.has("note: main: "), "{}", answer.out);
     assert!(answer.has("note: develop: "), "{}", answer.out);
     assert!(answer.out.contains("RepositoryRole 5"), "{}", answer.out);
-    assert!(answer.out.contains("enforce_admins"), "{}", answer.out);
+    assert!(
+        answer.out.contains("without a pull request"),
+        "{}",
+        answer.out
+    );
+    Ok(())
+}
+
+#[test]
+fn an_administrator_who_goes_around_the_protection_is_a_fault_until_it_holds_them() -> Tested {
+    let mut world = standard();
+    let mut held = classic(&["check", "verify"]);
+    held["enforce_admins"]["enabled"] = json!(false);
+    world.protection.insert("develop".into(), held);
+    let at = host("rules-admins", world)?;
+    let answer = at.ask(&[])?;
+    answer.fails(&["admins-go-around: develop: enforce_admins is off"]);
+    for line in answer.commands() {
+        at.follow(line)?;
+    }
+    at.ask(&[])?.passes();
+    Ok(())
+}
+
+#[test]
+fn a_review_that_only_the_author_could_give_is_a_fault_and_the_repair_keeps_the_checks() -> Tested {
+    let mut held = classic(&["check", "verify"]);
+    held["required_pull_request_reviews"]["required_approving_review_count"] = json!(1);
+    let mut world = standard();
+    world.protection.insert("develop".into(), held);
+    world.writers = vec!["owner", "second"];
+    let at = host("rules-reviewers", world)?;
+    at.ask(&[])?.passes();
+
+    at.set(|world| world.writers = vec!["Owner"])?;
+    let answer = at.ask(&[])?;
+    answer.fails(&["review-nobody-can-give: develop: "]);
+    assert!(
+        !answer.has("review-nobody-can-give: main: "),
+        "{}",
+        answer.out
+    );
+    for line in answer.commands() {
+        at.follow(line)?;
+    }
+    at.ask(&[])?.passes();
+    let kept = at.world.lock().map_err(|_| "poisoned")?.protection["develop"].clone();
+    let checks = &kept["required_status_checks"]["checks"];
+    assert_eq!(
+        checks,
+        &classic(&["check", "verify"])["required_status_checks"]["checks"]
+    );
+
+    at.set(|world| {
+        let rule = &mut world.rules.entry("main".into()).or_default()[0];
+        rule["parameters"]["required_approving_review_count"] = json!(1);
+    })?;
+    let answer = at.ask(&[])?;
+    answer.fails(&[
+        "review-nobody-can-give: main: ",
+        "repair: in the settings of the repository, open ruleset 1 and set its required approvals to 0",
+    ]);
     Ok(())
 }
 

@@ -937,6 +937,8 @@ fn a_review_that_only_the_author_could_give_stops_with_the_step_for_a_person() -
     for (state, puts) in [(json!("blocked"), 0), (json!("clean"), 1)] {
         let answer = ask(&case, asked(state, 405, 1, alone.clone())?)?;
         answer.stopped("review-only-owner: ", puts);
+        let step = "set the required approvals of that branch to 0, and keep its required checks";
+        assert!(answer.err.contains(step), "{}", answer.err);
         assert!(
             answer.err.contains("Next step for a person"),
             "{}",
