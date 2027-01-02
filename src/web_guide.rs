@@ -8,6 +8,18 @@ const INDEX: &str = "index.json";
 /// The list of the guides of Supabase and Appwrite, apart so that they change no search of the web guides.
 const MAKERS: &str = "makers.json";
 const LICENCE: &str = "LICENSE";
+/// Guides kept beside the archive as plain text, so that a new one leaves the archive as it is.
+const BESIDE_MAKERS: &str = include_str!("../text/library/design/makers.json");
+const BESIDE: [(&str, &str); 2] = [
+    (
+        "unslop/direction.md",
+        include_str!("../text/library/design/unslop-direction.txt"),
+    ),
+    (
+        "unslop/LICENSE",
+        include_str!("../text/library/design/unslop-LICENSE.txt"),
+    ),
+];
 
 const STOP_WORDS: &str = "a an and are as at be by can do for from how i in into is it its my of on or \
      so that the their this to use using via when with without your";
@@ -50,10 +62,24 @@ fn open() -> Result<Archive, String> {
 }
 
 fn listed(archive: &mut Archive, index: &str) -> Result<Vec<Entry>, String> {
-    serde_json::from_str(&member(archive, index)?).map_err(broken)
+    let mut entries: Vec<Entry> = serde_json::from_str(&member(archive, index)?).map_err(broken)?;
+    if index == MAKERS {
+        entries.extend(serde_json::from_str::<Vec<Entry>>(BESIDE_MAKERS).map_err(broken)?);
+    }
+    Ok(entries)
+}
+
+fn beside(file: &str) -> Option<&'static str> {
+    BESIDE
+        .iter()
+        .find(|(name, _)| *name == file)
+        .map(|(_, text)| *text)
 }
 
 fn member(archive: &mut Archive, file: &str) -> Result<String, String> {
+    if let Some(text) = beside(file) {
+        return Ok(text.to_owned());
+    }
     let mut found = String::new();
     archive
         .by_name(file)
@@ -68,10 +94,11 @@ fn file_of(name: &str) -> String {
 }
 
 fn topic(archive: &mut Archive, entry: &Entry) -> Result<Topic, String> {
-    let bytes = archive
-        .by_name(&file_of(&entry.name))
-        .map_err(broken)?
-        .size();
+    let file = file_of(&entry.name);
+    let bytes = match beside(&file) {
+        Some(text) => text.len() as u64,
+        None => archive.by_name(&file).map_err(broken)?.size(),
+    };
     Ok(Topic {
         name: entry.name.clone(),
         about: entry.about.clone(),
@@ -118,7 +145,7 @@ pub(crate) fn by_last_word(word: &str) -> Option<String> {
 pub fn text(name: &str) -> Result<String, String> {
     let mut archive = open()?;
     let is_licence = name.rsplit('/').next() == Some(LICENCE);
-    if is_licence && archive.index_for_name(name).is_some() {
+    if is_licence && (beside(name).is_some() || archive.index_for_name(name).is_some()) {
         return member(&mut archive, name);
     }
     let mut entries = listed(&mut archive, INDEX)?;

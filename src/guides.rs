@@ -77,7 +77,7 @@ fn list() -> String {
         writeln!(out, "- {}: {}.", guide.name, guide.when).ok();
     }
     out.push_str("- web <words>: finds the guide of the web platform, before you build a part of a web page.\n");
-    out.push_str("- makers <words>: Supabase, Appwrite.\n");
+    out.push_str("- makers <words>: Supabase, Appwrite, design.\n");
     out.push_str("To set up a project:\n");
     for page in PAGES {
         writeln!(out, "- {}: {}.", page.name, page.about).ok();
@@ -110,8 +110,8 @@ const WEB: Shelf = Shelf {
 const MAKERS: Shelf = Shelf {
     word: "makers",
     kind: "maker",
-    of: "Supabase and Appwrite",
-    licence: "`hard-eng read supabase/LICENSE`, `hard-eng read appwrite/LICENSE`",
+    of: "Supabase, Appwrite and design",
+    licence: "`hard-eng read supabase/LICENSE`, `hard-eng read appwrite/LICENSE`, `hard-eng read unslop/LICENSE`",
     example: "row level security",
     topics: web_guide::maker_topics,
 };
