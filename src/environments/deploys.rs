@@ -45,12 +45,18 @@ fn is_workflow(path: &str) -> bool {
 
 /// A file that can say where the project deploys to.
 pub(super) fn is_sign(path: &str) -> bool {
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let name = path.rsplit('/').next().unwrap_or(path);
     is_workflow(path)
-        || !folders.split('/').any(|part| APART.contains(&part))
+        || !is_apart(path)
             && (HOSTS.contains(&name)
                 || APPWRITE.contains(&name)
                 || name.to_lowercase().ends_with(INSTALLER))
+}
+
+/// A file in a folder of tests, examples or code of others.
+pub(crate) fn is_apart(path: &str) -> bool {
+    let folders = path.rsplit_once('/').map_or("", |(folders, _)| folders);
+    folders.split('/').any(|part| APART.contains(&part))
 }
 
 fn texts<'y>(value: &'y Yaml, all: &mut Vec<&'y str>) {

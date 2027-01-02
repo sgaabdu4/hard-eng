@@ -250,6 +250,10 @@ const RULES: &[(&str, &str)] = &[
         "the cached browser folder is missing when the runner sets its own. Set PLAYWRIGHT_BROWSERS_PATH and cache that folder",
     ),
     (
+        "worker-runs-first",
+        "every request, each script and picture too, runs the Worker: slower, and billed past the included requests, while plain files are free. Keep code first but skip files that never need it, e.g. [\"/*\", \"!/assets/*\"], and set their headers in _headers",
+    ),
+    (
         "workflow-secret-upload",
         "a failed run uploads files that can hold a secret. Upload only named report files",
     ),
