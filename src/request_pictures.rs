@@ -3,6 +3,8 @@
 use crate::git::{self, shell_word};
 use crate::look;
 use crate::picture_marks;
+use std::cell::OnceCell;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -119,21 +121,25 @@ fn marked(pair: &Pair, folder: &Path) -> Result<Option<(usize, Pair)>, String> {
 
 /// A picture that a test compares: in a folder of the test tools, or beside a Flutter test, where `matchesGoldenFile` keeps
 /// it when the test names no folder.
-fn is_kept(root: &Path, head: &str, file: &str) -> bool {
+fn is_kept(file: &str, tested: &dyn Fn(&str) -> bool) -> bool {
     let mut folders = file.split('/').rev().skip(1);
     let in_folder = folders.any(|folder| KEPT.contains(&folder) || folder.ends_with("-snapshots"));
-    let beside_test = || {
-        let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let files = git::files_at(root, head, if folder.is_empty() { "." } else { folder });
-        files.unwrap_or_default().iter().any(|one| {
-            let name = one
-                .strip_prefix(folder)
-                .unwrap_or(one)
-                .trim_start_matches('/');
-            !name.contains('/') && name.ends_with("_test.dart")
+    let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+    file.ends_with(".png") && (in_folder || tested(folder))
+}
+
+/// The folders of `head` that hold a Flutter test.
+fn test_folders(root: &Path, head: &str) -> BTreeSet<String> {
+    git::files_at(root, head, ".")
+        .unwrap_or_default()
+        .iter()
+        .filter(|file| file.ends_with("_test.dart"))
+        .map(|file| {
+            let file = git::plain_path(file.as_bytes());
+            file.rsplit_once('/')
+                .map_or_else(String::new, |(folder, _)| folder.to_owned())
         })
-    };
-    file.ends_with(".png") && (in_folder || beside_test())
+        .collect()
 }
 
 /// The pictures of tests that the branch changes or adds, written out of Git.
@@ -146,7 +152,14 @@ fn kept(root: &Path, from: &str) -> Result<Vec<Pair>, String> {
         .map_err(|error| error.to_string())?
         .join("kept");
     let mut pairs = Vec::new();
-    for file in changed.iter().filter(|file| is_kept(root, &head, file)) {
+    // The test folders are listed once, and only when a picture outside the folders of the test tools asks.
+    let folders = OnceCell::new();
+    let tested = |folder: &str| {
+        folders
+            .get_or_init(|| test_folders(root, &head))
+            .contains(folder)
+    };
+    for file in changed.iter().filter(|file| is_kept(file, &tested)) {
         let name = git::name_of(file).unwrap_or_default();
         let write = |rev: &str| -> Result<Option<PathBuf>, String> {
             let Some(bytes) = git::file_at(root, rev, &name).map_err(told)? else {
