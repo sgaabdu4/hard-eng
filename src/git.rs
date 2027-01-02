@@ -173,6 +173,8 @@ struct Repository {
     common: PathBuf,
     /// The index of this working tree.
     index: PathBuf,
+    /// The Git folder of this working tree, which holds its own settings.
+    own: PathBuf,
 }
 
 static ACCEPTED: Mutex<BTreeMap<PathBuf, Repository>> = Mutex::new(BTreeMap::new());
@@ -254,6 +256,7 @@ fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
             "--git-common-dir",
             "--git-path",
             "index",
+            "--git-dir",
         ],
     )?;
     if !output.status.success() {
@@ -273,13 +276,16 @@ fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
     }
     let mut paths = utf8(&output.stdout)?.lines();
     let mut next = || paths.next();
-    let (Some(top), Some(common), Some(index), None) = (next(), next(), next(), next()) else {
-        return Err(GitError("Git did not return three repository paths".into()));
+    let (Some(top), Some(common), Some(index), Some(own), None) =
+        (next(), next(), next(), next(), next())
+    else {
+        return Err(GitError("Git did not return four repository paths".into()));
     };
     let repo = Repository {
         top: top.into(),
         common: common.into(),
         index: index.into(),
+        own: own.into(),
     };
     if !repo.top.is_absolute() || !repo.common.is_absolute() {
         return Err(GitError(
@@ -391,6 +397,11 @@ fn git_here(root: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
         .chain(but.iter().map(String::as_str))
         .collect();
     git(root, &args, None)
+}
+
+/// The Git folder of this working tree; in a linked one it is not the common one.
+pub(crate) fn own_dir(root: &Path) -> Result<PathBuf, GitError> {
+    Ok(accepted(&trusted_git(root)?, root)?.own)
 }
 
 pub(crate) fn common_dir(root: &Path) -> Result<PathBuf, GitError> {

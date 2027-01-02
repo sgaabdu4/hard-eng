@@ -1345,6 +1345,55 @@ fn a_branch_in_a_stack_is_pushed_only_on_the_newest_branch_below_it() -> Fine {
     Ok(())
 }
 
+/// A project with `upper` checked out on `lower`, and one commit on `lower` that `upper` lacks, pushed.
+fn lower_moved(name: &str) -> Result<Project, Box<dyn Error>> {
+    let mut project = plain(name)?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    git(&project.root, &["switch", "-q", "-c", "lower"])?;
+    project.commit("docs/lower.md", "# Lower\n")?;
+    git(&project.root, &["switch", "-q", "-c", "upper"])?;
+    project.commit("docs/upper.md", "# Upper\n")?;
+    git(&project.root, &["switch", "-q", "lower"])?;
+    project.commit("docs/lower.md", "# Lower\n\nMore.\n")?;
+    git(&project.root, &["push", "-q", "origin", "lower"])?;
+    git(&project.root, &["switch", "-q", "upper"])?;
+    Ok(project)
+}
+
+#[test]
+fn a_stack_base_in_the_settings_of_the_worktree_is_seen() -> Fine {
+    let project = lower_moved("push-stack-worktree")?;
+    let run = |args: &[&str]| git(&project.root, args);
+    run(&["config", "extensions.worktreeConfig", "true"])?;
+    let set = [
+        "config",
+        "--worktree",
+        "branch.upper.gh-merge-base",
+        "lower",
+    ];
+    run(&set)?;
+    let words = "stands on lower in a stack";
+    has(&project.push("upper")?, false, &[words]);
+    // A linked worktree keeps its own file, in its own Git folder.
+    run(&[
+        "config",
+        "--worktree",
+        "--unset",
+        "branch.upper.gh-merge-base",
+    ])?;
+    has(&project.push("upper")?, true, &["upper: pass"]);
+    run(&["switch", "-q", "main"])?;
+    run(&["worktree", "add", "-q", "../linked", "upper"])?;
+    let linked = project.root.with_file_name("linked");
+    git(&linked, &set)?;
+    let mut check = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+    check.current_dir(&linked);
+    let out = check.args(["check", "--base", "origin/main"]).output()?;
+    has(&out, false, &[words, "stopped before its run"]);
+    Ok(())
+}
+
 /// `check` judges the stack of the branch as the push does, and stops before any job when the push would be refused.
 #[test]
 fn check_stops_before_its_run_when_the_push_would_refuse_the_stack() -> Fine {

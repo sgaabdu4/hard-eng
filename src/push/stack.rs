@@ -5,19 +5,30 @@ use crate::git::{self, shell_word};
 use crate::stack_base;
 use crate::work::CheckError;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 /// Whether the settings of the clone may name the base of a request. Git reads them only then, so a push of no stack
-/// starts no more Git than before; a file that takes in others counts as one that may.
+/// starts no more Git than before; a file that takes in others counts as one that may. A clone that turns on
+/// `extensions.worktreeConfig` has one more file for each working tree.
 fn may_name_a_base(root: &Path) -> bool {
-    let text = git::common_dir(root).map(|common| fs::read(common.join("config")));
-    let Ok(Ok(text)) = text else {
+    let lower = |file: &Path| fs::read(file).map(|text| text.to_ascii_lowercase());
+    let holds = |text: &[u8], word: &[u8]| text.windows(word.len()).any(|part| part == word);
+    let names = |text: &[u8]| holds(text, b"gh-merge-base") || holds(text, b"[include");
+    let Ok(Ok(shared)) = git::common_dir(root).map(|common| lower(&common.join("config"))) else {
         return true;
     };
-    let text = text.to_ascii_lowercase();
-    [&b"gh-merge-base"[..], b"[include"]
-        .iter()
-        .any(|word| text.windows(word.len()).any(|part| part == *word))
+    if names(&shared) {
+        return true;
+    }
+    if !holds(&shared, b"worktreeconfig") {
+        return false;
+    }
+    match git::own_dir(root).map(|own| lower(&own.join("config.worktree"))) {
+        Ok(Ok(text)) => names(&text),
+        Ok(Err(error)) => error.kind() != ErrorKind::NotFound,
+        Err(_) => true,
+    }
 }
 
 /// Whether `commit` holds `older`.
