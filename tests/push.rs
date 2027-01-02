@@ -1329,6 +1329,19 @@ fn a_branch_in_a_stack_is_pushed_only_on_the_newest_branch_below_it() -> Fine {
     let main = git(&project.root, &["rev-parse", "origin/main"])?;
     let by_id = format!("{main} {main} refs/heads/elsewhere {NONE}\n");
     has(&project.push_lines(&by_id)?, true, &["elsewhere: pass"]);
+    // A branch below that was never pushed gets the push step, as a fetch of it fails.
+    run(&["switch", "-q", "-c", "fresh", "origin/main"])?;
+    project.commit("docs/fresh.md", "# Fresh\n")?;
+    run(&["switch", "-q", "-c", "top"])?;
+    project.commit("docs/top.md", "# Top\n")?;
+    run(&["config", "branch.top.gh-merge-base", "fresh"])?;
+    let step = "push fresh first, or both in one push: `git push origin fresh top`";
+    has(&project.push("top")?, false, &[step]);
+    run(&["switch", "-q", "fresh"])?;
+    project.commit("docs/fresh.md", "# Fresh\n\nMore.\n")?;
+    run(&["switch", "-q", "top"])?;
+    let step = "`git rebase fresh`, then `git push origin fresh top`";
+    has(&project.push("top")?, false, &[step]);
     Ok(())
 }
 
@@ -1369,6 +1382,17 @@ fn check_stops_before_its_run_when_the_push_would_refuse_the_stack() -> Fine {
     let out = check()?;
     has(&out, false, &["stands on lower in a stack", words]);
     assert!(!said(&out).contains("Records:"), "{}", said(&out));
+    // A branch below that was never pushed and has moved on: a fetch of it fails, so the step is a rebase here.
+    run(&["switch", "-q", "-c", "fresh", "origin/main"])?;
+    project.commit("docs/fresh.md", "# Fresh\n")?;
+    run(&["switch", "-q", "-c", "top"])?;
+    project.commit("docs/top.md", "# Top\n")?;
+    run(&["config", "branch.top.gh-merge-base", "fresh"])?;
+    run(&["switch", "-q", "fresh"])?;
+    project.commit("docs/fresh.md", "# Fresh\n\nMore.\n")?;
+    run(&["switch", "-q", "top"])?;
+    let step = "`git rebase fresh`, then `git push origin fresh top`";
+    has(&check()?, false, &["stopped before its run", step]);
     Ok(())
 }
 

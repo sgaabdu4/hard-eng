@@ -139,8 +139,27 @@ impl Push<'_> {
             None => match git::resolve(&self.full, &format!("refs/remotes/{shown}")) {
                 Ok(tip) => tip,
                 Err(_) => {
+                    // A branch of this clone that was never pushed cannot be fetched, so the step is a push.
+                    let own = git::resolve(&self.full, &format!("refs/heads/{below}")).ok();
+                    let own = own.filter(|own| {
+                        !stack_base::has_landed(&self.full, own, landed).unwrap_or(false)
+                    });
+                    let step = match own {
+                        Some(own) => {
+                            let both =
+                                format!("`git push origin {} {}`", word(&below), word(&local));
+                            let first = match holds(&self.full, commit, &own)? {
+                                true => format!("push {below} first, or both in one push: {both}"),
+                                false => {
+                                    format!("run `git rebase {}`, then {both}", word(&below))
+                                }
+                            };
+                            format!("{first}. If origin has {below} already, run")
+                        }
+                        None => "run".into(),
+                    };
                     return Ok(Some(format!(
-                        "{said}, and {shown} is not known here. Next step: run `git fetch origin {}`. When {below} has landed and is gone, run `git rebase --onto origin/<the branch it went into> <the last commit of {below}>` and `git config --unset {}`, {AGAIN}",
+                        "{said}, and {shown} is not known here. Next step: {step} `git fetch origin {}`. When {below} has landed and is gone, run `git rebase --onto origin/<the branch it went into> <the last commit of {below}>` and `git config --unset {}`, {AGAIN}",
                         word(&below),
                         word(&setting)
                     )));
