@@ -1,6 +1,6 @@
 //! What the rules need to know about the project around a changed schema file.
 
-use super::appwrite::{self, LISTS};
+use super::appwrite::LISTS;
 use super::folders::{Kind, is_config, is_in, kind};
 use super::{Dialect, Source, texts_at};
 use crate::git::{self, Change};
@@ -81,17 +81,50 @@ pub(super) fn source_now(root: &Path, path: &str, text: String) -> Source {
     source(path, text, |at| git::project_text(root, at))
 }
 
-pub(super) fn source_at(
-    root: &Path,
-    at_base: &BTreeMap<String, String>,
+pub(super) fn source_base(
     path: &str,
     text: String,
-) -> Result<Source, CheckError> {
-    let wanted = includes(path, &text)
-        .into_iter()
-        .filter_map(|(_, at)| at.ok());
-    let mut texts = texts_at(root, at_base, wanted)?;
-    Ok(source(path, text, |at| texts.get_mut(at)?.clone()))
+    parts: &BTreeMap<String, Option<String>>,
+) -> Source {
+    source(path, text, |at| parts.get(at)?.clone())
+}
+
+/// The base text of each list that a config file of `befores` takes.
+pub(super) fn parts_at(
+    root: &Path,
+    at_base: &BTreeMap<String, String>,
+    befores: &BTreeMap<String, Option<String>>,
+) -> Result<BTreeMap<String, Option<String>>, CheckError> {
+    let wanted: BTreeSet<String> = befores
+        .iter()
+        .filter(|(path, _)| kind(path) == Some(Kind::Appwrite))
+        .filter_map(|(path, text)| Some(includes(path, text.as_deref()?)))
+        .flatten()
+        .filter_map(|(_, at)| at.ok())
+        .collect();
+    texts_at(root, at_base, wanted.into_iter())
+}
+
+/// The judged config files as the base held them. A config file that the change leaves alone holds
+/// no list that the change edits, so what moves out of such a list is new.
+pub(super) fn configs_before(
+    changes: &[Change],
+    befores: &BTreeMap<String, Option<String>>,
+    parts: &BTreeMap<String, Option<String>>,
+) -> Vec<Source> {
+    let is_changed = |path: &str| changes.iter().any(|change| change.path == path);
+    let configs = befores
+        .iter()
+        .filter(|(path, _)| kind(path) == Some(Kind::Appwrite));
+    configs
+        .filter_map(|(path, text)| {
+            let is_left = !is_changed(path);
+            Some(source(path, text.clone()?, |at| {
+                let part = parts.get(at).filter(|_| !(is_left && is_changed(at)));
+                part?.clone()
+            }))
+        })
+        .collect()
 }
 
 /// The config files of the project that are there.
@@ -105,44 +138,6 @@ pub(super) fn configs_now(root: &Path) -> Result<Vec<Source>, CheckError> {
         }
     }
     Ok(found)
-}
-
-/// Whether one of the `paths` is a config file on disk that holds a secret an app can read.
-pub(super) fn may_show_secret(root: &Path, paths: &BTreeSet<String>) -> bool {
-    let mut configs = paths
-        .iter()
-        .filter(|path| kind(path) == Some(Kind::Appwrite));
-    configs.any(|path| {
-        let text = git::project_text(root, path);
-        text.is_some_and(|text| appwrite::may_show(&source_now(root, path, text)))
-    })
-}
-
-/// Whether the base form of a changed file can hold tables: it is a JSON file that is gone, or one
-/// that names an id now. Another one, such as a lock file, is not read for it.
-pub(super) fn may_hold_tables(root: &Path, path: &str) -> bool {
-    let named = || git::project_text(root, path).is_some_and(|text| text.contains("\"$id\""));
-    path.ends_with(".json") && (!root.join(path).exists() || named())
-}
-
-/// A changed file as the base held it. An included file that the change leaves alone has on disk
-/// the text that it has at the base.
-pub(super) fn source_moved(
-    root: &Path,
-    at_base: &BTreeMap<String, String>,
-    changes: &[Change],
-    texts: &BTreeMap<String, Option<String>>,
-    path: &str,
-) -> Option<Source> {
-    let text = texts.get(path)?.clone()?;
-    Some(source(path, text, |at| {
-        if changes.iter().any(|change| change.path == at) {
-            texts.get(at)?.clone()
-        } else {
-            at_base.get(at)?;
-            git::project_text(root, at)
-        }
-    }))
 }
 
 /// The config files that take a list from a changed file. An include stays in the folder of its
