@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn invalid() -> io::Error {
     io::Error::other("cannot read Linux memory or process information")
@@ -29,8 +29,9 @@ pub(super) fn machine() -> io::Result<Facts> {
     })
 }
 
-pub(super) fn hard_limit(total: u64, membership: &str, root: &Path) -> io::Result<u64> {
-    let mut hard = total;
+/// Each memory limit of this process in KiB, with its folder and whether it is of cgroup v2.
+fn limits(membership: &str, root: &Path) -> io::Result<Vec<(u64, PathBuf, bool)>> {
+    let mut limits = Vec::new();
     for line in membership.lines() {
         let mut fields = line.splitn(3, ':');
         let (Some(_), Some(controllers), Some(group)) =
@@ -38,7 +39,8 @@ pub(super) fn hard_limit(total: u64, membership: &str, root: &Path) -> io::Resul
         else {
             return Err(invalid());
         };
-        let (base, name) = if controllers.is_empty() {
+        let v2 = controllers.is_empty();
+        let (base, name) = if v2 {
             (root.to_owned(), "memory.max")
         } else if controllers.split(',').any(|c| c == "memory") {
             (root.join("memory"), "memory.limit_in_bytes")
@@ -50,7 +52,8 @@ pub(super) fn hard_limit(total: u64, membership: &str, root: &Path) -> io::Resul
         for parent in dir.ancestors().take_while(|p| p.starts_with(&base)) {
             match fs::read_to_string(parent.join(name)) {
                 Ok(value) if value.trim() != "max" => {
-                    hard = hard.min(value.trim().parse::<u64>().map_err(|_| invalid())? / 1024)
+                    let limit = value.trim().parse::<u64>().map_err(|_| invalid())? / 1024;
+                    limits.push((limit, parent.to_owned(), v2));
                 }
                 Ok(_) => (),
                 Err(e) if e.kind() == ErrorKind::NotFound => (),
@@ -58,7 +61,55 @@ pub(super) fn hard_limit(total: u64, membership: &str, root: &Path) -> io::Resul
             }
         }
     }
-    Ok(hard)
+    Ok(limits)
+}
+
+pub(super) fn hard_limit(total: u64, membership: &str, root: &Path) -> io::Result<u64> {
+    let limits = limits(membership, root)?;
+    Ok(limits.iter().fold(total, |hard, limit| hard.min(limit.0)))
+}
+
+/// The memory and the processors that nothing else takes now, or one processor where that cannot be read.
+pub(super) fn free(facts: Facts) -> Facts {
+    let read = || {
+        free_of(
+            facts,
+            &fs::read_to_string("/proc/meminfo")?,
+            &fs::read_to_string("/proc/loadavg")?,
+            &fs::read_to_string("/proc/self/cgroup")?,
+            Path::new("/sys/fs/cgroup"),
+        )
+    };
+    read().unwrap_or(Facts { cpus: 1, ..facts })
+}
+
+pub(super) fn free_of(
+    facts: Facts,
+    meminfo: &str,
+    loadavg: &str,
+    membership: &str,
+    root: &Path,
+) -> io::Result<Facts> {
+    let mut hard = facts.hard.min(kib(meminfo, "MemAvailable:")?);
+    for (limit, dir, v2) in limits(membership, root)? {
+        let (usage, inactive) = if v2 {
+            ("memory.current", "inactive_file ")
+        } else {
+            ("memory.usage_in_bytes", "total_inactive_file ")
+        };
+        let usage = fs::read_to_string(dir.join(usage))?;
+        let usage: u64 = usage.trim().parse().map_err(|_| invalid())?;
+        // The kernel gives these file pages back before it kills.
+        let cache = kib(&fs::read_to_string(dir.join("memory.stat"))?, inactive)?;
+        hard = hard.min(limit.saturating_sub(usage.saturating_sub(cache) / 1024));
+    }
+    let load = loadavg.split_whitespace().next().ok_or_else(invalid)?;
+    let (whole, part) = load.split_once('.').ok_or_else(invalid)?;
+    let busy = whole.parse::<u64>().map_err(|_| invalid())? + u64::from(part >= "50");
+    Ok(Facts {
+        hard,
+        cpus: facts.cpus.saturating_sub(busy).max(1),
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, Copy)]

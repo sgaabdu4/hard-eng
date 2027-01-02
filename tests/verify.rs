@@ -3998,3 +3998,81 @@ fn a_new_file_that_git_ignores_and_a_changed_file_imports_is_told() -> Result<()
     assert!(told.contains(line), "{told}");
     Ok(())
 }
+
+/// Gives the program these texts where it reads the load and the memory of the machine.
+const TOLD: &str = r#"#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+static const char *told(const char *path) {
+    const char *to = 0;
+    if (!strcmp(path, "/proc/loadavg")) to = getenv("TOLD_LOADAVG");
+    if (!strcmp(path, "/proc/meminfo")) to = getenv("TOLD_MEMINFO");
+    if (!strcmp(path, "/proc/self/cgroup")) to = getenv("TOLD_CGROUP");
+    return to ? to : path;
+}
+#define OPEN(name) \
+    int name(const char *path, int flags, ...) { \
+        int (*real)(const char *, int, ...) = dlsym(RTLD_NEXT, #name); \
+        va_list more; \
+        va_start(more, flags); \
+        int mode = flags & O_CREAT ? va_arg(more, int) : 0; \
+        va_end(more); \
+        return real(told(path), flags, mode); \
+    }
+OPEN(open)
+OPEN(open64)
+"#;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_first_test_run_takes_the_workers_that_the_free_machine_holds() -> Result<(), Box<dyn Error>> {
+    let folder = scratch("verify-told-machine")?;
+    let (source, shim) = (folder.join("told.c"), folder.join("told.so"));
+    fs::write(&source, TOLD)?;
+    let built = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .args([&shim, &source])
+        .arg("-ldl")
+        .status()?;
+    assert!(built.success(), "{built}");
+    let workers = |name: &str, load: &str, free: u64| -> Result<u64, Box<dyn Error>> {
+        let (loadavg, meminfo) = (folder.join("loadavg"), folder.join("meminfo"));
+        fs::write(&loadavg, format!("{load} 0.00 0.00 1/1 1\n"))?;
+        let gib = 1024 * 1024;
+        let memory = format!(
+            "MemTotal: {} kB\nMemAvailable: {} kB\n",
+            16 * gib,
+            free * gib
+        );
+        fs::write(&meminfo, memory)?;
+        // No limit of a memory group, so that only the figures above say what is free.
+        let cgroup = folder.join("cgroup");
+        fs::write(&cgroup, "0::/\n")?;
+        let repo = ready(name)?;
+        repo.append(COMMENT.0, COMMENT.1)?;
+        let env = [
+            ("HARD_ENG_STATS", "1"),
+            ("LD_PRELOAD", hard_eng::git::path_text(&shim)?),
+            ("TOLD_LOADAVG", hard_eng::git::path_text(&loadavg)?),
+            ("TOLD_MEMINFO", hard_eng::git::path_text(&meminfo)?),
+            ("TOLD_CGROUP", hard_eng::git::path_text(&cgroup)?),
+        ];
+        let out = repo.run_with_env("verify", &env)?;
+        let told = text(&out.stderr);
+        assert!(out.status.success(), "{told}");
+        let start = told
+            .lines()
+            .find(|line| line.starts_with("memory booking: ") && line.contains(", js-test "))
+            .ok_or_else(|| told.clone())?;
+        let count = start.split(" worker(s)").next().unwrap_or_default();
+        Ok(count.rsplit(' ').next().unwrap_or_default().parse()?)
+    };
+    let quiet = workers("verify-told-quiet", "0.10", 15)?;
+    assert!(quiet > 1, "a free machine of 16 GiB gave {quiet} worker");
+    assert_eq!(workers("verify-told-busy", "64.00", 15)?, 1);
+    assert_eq!(workers("verify-told-full", "0.10", 3)?, 1);
+    Ok(())
+}

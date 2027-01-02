@@ -126,8 +126,19 @@ const LARGEST_TEST_WORKER: u64 = 13 * 1024 * 1024 / 4;
 /// What a first test run leaves free, so that four small jobs can start beside its guess.
 const ROOM_BESIDE: u64 = 2 * 1024 * 1024;
 
-/// Whether this machine is new for each run, as those of GitHub are. Only there is nothing ever measured, and no other project waits for the memory of a guess.
-fn guesses(ci: Option<&std::ffi::OsStr>) -> bool {
+/// What of the machine the guess of a first test run may take.
+type Room = fn(Facts) -> Facts;
+
+/// A machine that is new for each run, as those of GitHub are, is free as a whole. Any other one is measured.
+fn room(ci: Option<&std::ffi::OsStr>) -> Room {
+    if is_new_machine(ci) {
+        |facts| facts
+    } else {
+        linux::free
+    }
+}
+
+fn is_new_machine(ci: Option<&std::ffi::OsStr>) -> bool {
     ci.is_some_and(|ci| !ci.is_empty() && ci != "false" && ci != "0")
 }
 
@@ -278,7 +289,7 @@ impl Scheduler {
         &self,
         project: &str,
         job: &str,
-        guesses: bool,
+        guess: Option<Room>,
         folder: &Path,
     ) -> Result<Booking<'_>, CheckError> {
         let owner = Process::current().map_err(io)?;
@@ -291,11 +302,15 @@ impl Scheduler {
                 .update(|table| {
                     let mut facts = (self.facts)()?;
                     let (used, holders) = table.occupied(&self.dir)?;
-                    let every = facts.cpus;
+                    let mut every = facts.cpus;
                     let history = table.costs.get(&key);
                     let (cost, most) = match history {
                         Some(record) => (record.cost, facts.cpus),
-                        None => first_run(facts, guesses, used),
+                        None => {
+                            let free = guess.map_or(facts, |room| room(facts));
+                            every = free.cpus;
+                            first_run(free, guess.is_some(), used)
+                        }
                     };
                     facts.cpus = most;
                     if ONE_PROCESS.contains(&job) {
@@ -710,7 +725,7 @@ pub fn run<T>(
     units: impl IntoIterator<Item = impl AsRef<str>>,
     start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
 ) -> Result<T, CheckError> {
-    run_with(root, job, units, false, start)
+    run_with(root, job, units, None, start)
 }
 
 /// As `run`, for the tests of `verify`, which run in as many workers as the booking gives.
@@ -720,15 +735,15 @@ pub(crate) fn run_tests<T>(
     units: impl IntoIterator<Item = impl AsRef<str>>,
     start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
 ) -> Result<T, CheckError> {
-    let guesses = guesses(std::env::var_os("CI").as_deref());
-    run_with(root, job, units, guesses, start)
+    let guess = room(std::env::var_os("CI").as_deref());
+    run_with(root, job, units, Some(guess), start)
 }
 
 fn run_with<T>(
     root: &Path,
     job: &str,
     units: impl IntoIterator<Item = impl AsRef<str>>,
-    guesses: bool,
+    guess: Option<Room>,
     start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
 ) -> Result<T, CheckError> {
     debug_assert!(
@@ -763,7 +778,7 @@ fn run_with<T>(
     let project = format!("{project}/{}", tools::sha256_hex(&identity));
     let folder = root.canonicalize().map_err(io)?;
     scheduler
-        .acquire(&project, job, guesses, &folder)?
+        .acquire(&project, job, guess, &folder)?
         .measure(start)
 }
 
