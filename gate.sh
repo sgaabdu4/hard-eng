@@ -14,6 +14,10 @@ fi
 # This file mostly waits for a browser, so it runs beside the others.
 waits=screen_browser
 keep=
+# A folder name for a run that stands aside from the others.
+aside=
+# planned, and steady with what it uses.
+. ./gate-steps.sh
 # These hold the program to a time. The parts of GitHub start a program that builds fast, so a part of its own runs these with an optimized one.
 timed='check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number
 guard::many_values_do_not_slow_the_guard
@@ -96,6 +100,7 @@ lint() {
     told_losses
     named_commands
     proved_notes
+    planned
     measured
     program_size
 }
@@ -274,7 +279,7 @@ program_code() {
     git ls-tree -r --full-tree HEAD | awk -F '\t' '
         $2 == "release/launch.sh" || $2 == "release/fetch.sh" { print; next }
         $2 ~ /^(tests|features|evals|release|\.github|\.agents|\.githooks)\// { next }
-        $2 == "gate.sh" || $2 == "proved.sh" || $2 == "clippy.toml" || $2 == ".gitignore" || $2 ~ /^[^\/]*\.md$/ { next }
+        $2 == "gate.sh" || $2 == "gate-steps.sh" || $2 == "proved.sh" || $2 == "clippy.toml" || $2 == ".gitignore" || $2 ~ /^[^\/]*\.md$/ { next }
         { print }' | if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d ' ' -f 1
 }
 
@@ -606,7 +611,8 @@ guarded() {
     scratch=${CARGO_TARGET_DIR:-$PWD/target}/tmp
     mkdir -p "$scratch"
     tests/sweep.sh "$scratch"
-    scratch=$scratch/run.$$
+    # The number of the process comes last, because tests/sweep.sh reads it there.
+    scratch=$scratch/run.${aside:-}$$
     export HARD_ENG_TEST_SCRATCH="$scratch"
     guard=$(mktemp -d)
     other=
@@ -843,7 +849,8 @@ only() {
         echo "gate: a test that gate.sh names in \`timed\`, \`alone\` or \`whole_browser\` is gone." >&2
         exit 1
     fi
-    guarded run_named "$1/all"
+    # As before, a failed step of the guard ends these parts too.
+    steady "$1" strict
 }
 
 # The test files of one part.
@@ -865,10 +872,7 @@ tests() {
     find_part "$@"
     # GitHub throws the machine of a part away, so nothing waits there up to 30 seconds for a removal.
     keep=${GITHUB_ACTIONS:-}
-    # The tests run in a shell of their own, which ends with their status; an interrupt ends this one too, with its own status.
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    (guarded run_named "$3/all") || exit
+    steady "$3"
     [ "$1" = 1 ] && [ -f release/notes.md ] && [ -f Cargo.toml ] || return 0
     version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
     grep -qxF -- "## New in $version" release/notes.md || return 0

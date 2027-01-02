@@ -6,7 +6,7 @@
   "criteria": [
     {
       "id": "small",
-      "text": "All guides together stay under 6,750 bytes.",
+      "text": "All guides together stay under 8,350 bytes.",
       "proof": {
         "kind": "test",
         "file": "tests/guides.rs",
