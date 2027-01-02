@@ -2,7 +2,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 ## New in 0.1.46
 
-- **Dart Decimate 0.0.86:** on the trial's checks and on two public Dart packages it kept every finding of 0.0.84, and on those packages it found four unused class members that 0.0.84 missed. It takes about half its CPU on the trial's checks, and about a fifth less on those packages.
+- **Dart Decimate 0.0.86:** on the trial's checks and on two public Dart packages it kept every finding of 0.0.84, and on those packages it found four class members that nothing in the package uses, which 0.0.84 missed. It takes about half its CPU on the trial's checks, and about a fifth less on those packages.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.46/text/pages/update.md).
 
