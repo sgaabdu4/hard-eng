@@ -2134,3 +2134,59 @@ fn a_deno_test_that_bun_can_load_still_counts() -> Fine {
     assert_eq!(judged(&project)?, []);
     Ok(())
 }
+
+#[test]
+fn a_promised_test_that_reverses_an_assert_beside_an_unchanged_expect_cannot_go() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let offer = |how: &str| format!("export const qualifies = (n: number) => n {how} 0;\n");
+    let case = |answer: &str| {
+        let head = "import assert from \"node:assert\";\nimport { qualifies } from \"./offer\";\n";
+        format!(
+            "{HEAD}{head}test(\"zero qualifies\", () => {{\n  expect(qualifies(0)).toBeDefined();\n  assert.strictEqual(qualifies(0), {answer});\n}});\n"
+        )
+    };
+    let row = r#"{"schema_version":1,"outcome":"Zero counts","scope":"Zero unit orders","undo":"Revert","criteria":[{"id":"empty","text":"Zero units qualify for a free sample","proof":{"kind":"test","file":"offer.test.ts","test":"zero qualifies"}}]}"#;
+    let project = Project::new(
+        "removed-promise-mixed",
+        &[
+            ("offer.ts", &offer(">=")),
+            ("offer.test.ts", &case("true")),
+            ("features/total/criteria.json", row),
+        ],
+    )?;
+    project.write("offer.ts", &offer(">"))?;
+    project.write("offer.test.ts", &case("false"))?;
+    let found = judged(&project)?;
+    assert_eq!(found.len(), 1, "{found:?}");
+    Ok(())
+}
+
+#[test]
+fn a_promised_test_that_reverses_a_soft_expect_beside_an_unchanged_expect_cannot_go() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let offer = |how: &str| format!("export const qualifies = (n: number) => n {how} 0;\n");
+    let case = |answer: &str| {
+        let head = "import { qualifies } from \"./offer\";\n";
+        format!(
+            "{HEAD}{head}test(\"zero qualifies\", () => {{\n  expect(qualifies(0)).toBeDefined();\n  expect.soft(qualifies(0)).toBe({answer});\n}});\n"
+        )
+    };
+    let row = r#"{"schema_version":1,"outcome":"Zero counts","scope":"Zero unit orders","undo":"Revert","criteria":[{"id":"empty","text":"Zero units qualify for a free sample","proof":{"kind":"test","file":"offer.test.ts","test":"zero qualifies"}}]}"#;
+    let project = Project::new(
+        "removed-promise-soft",
+        &[
+            ("offer.ts", &offer(">=")),
+            ("offer.test.ts", &case("true")),
+            ("features/total/criteria.json", row),
+        ],
+    )?;
+    project.write("offer.ts", &offer(">"))?;
+    project.write("offer.test.ts", &case("false"))?;
+    let found = judged(&project)?;
+    assert_eq!(found.len(), 1, "{found:?}");
+    Ok(())
+}
