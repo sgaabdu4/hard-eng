@@ -1012,3 +1012,54 @@ fn a_revert_to_a_recent_base_commit_is_judged_against_it_and_one_more_line_is_no
     );
     Ok(())
 }
+
+/// #2136: Bun cannot load a test of Deno, so what it imports is read from its text.
+#[test]
+fn verify_names_no_removed_deno_test_whose_relative_import_changed() -> Fine {
+    let mut repo = ready("rules-removed-deno")?;
+    let head = "import { assert } from \"@own/check\";\nimport { price } from \"./handler.ts\";\nconst it = (name: string, run: () => void) => Deno.test(name, run);\nit(\"ten\", () => assert(price(10) === 2));\n";
+    let handler = "export const price = (total: number) => total > 5 ? 2 : 0;\n";
+    let test = "packages/app-two/functions/handler_test.ts";
+    let folder = repo.root.join("packages/app-two/functions");
+    fs::create_dir(&folder)?;
+    write(
+        &folder,
+        "deno.json",
+        "{ \"imports\": { \"@own/check\": \"./check.ts\" } }\n",
+    )?;
+    write(
+        &folder,
+        "check.ts",
+        "export const assert = (holds: boolean) => {\n  if (!holds) throw new Error(\"not so\");\n};\n",
+    )?;
+    write(&folder, "handler.ts", handler)?;
+    let other = "export const other = () => 1;\n";
+    write(&folder, "other.ts", other)?;
+    write(
+        &folder,
+        "other_test.ts",
+        "import { other } from \"./other.ts\";\nDeno.test(\"other\", () => {\n  other();\n});\n",
+    )?;
+    let two = format!("{head}it(\"one\", () => assert(price(1) === 0));\n");
+    write(&repo.root, test, &two)?;
+    commit(&mut repo)?;
+    write(&repo.root, test, head)?;
+    touch(&repo, "packages/shared/src/money.test.ts")?;
+    write(&folder, "other.ts", &other.replace('1', "2"))?;
+    let out = repo.run("verify")?;
+    let lines = found(&out);
+    let start = format!("{test}:5 removed-test: one: ");
+    assert!(
+        lines.len() == 1 && lines[0].starts_with(&start),
+        "{}",
+        said(&out)
+    );
+    fs::remove_dir_all(&repo.records)?;
+    write(&folder, "handler.ts", &handler.replace("> 5", ">= 5"))?;
+    let out = repo.run("verify")?;
+    assert_eq!(found(&out), Vec::<String>::new(), "{}", said(&out));
+    let records = repo.records(&[JOB])?;
+    let record = records.get(JOB).ok_or("no test-rules record")?;
+    assert_eq!(record.result, Outcome::Success, "{}", said(&out));
+    Ok(())
+}
