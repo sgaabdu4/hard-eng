@@ -356,7 +356,8 @@ fn tool_versions(sweep: &mut Sweep) -> io::Result<()> {
     let mut done = Ok(());
     for tool in sweep.below(&["tools"])? {
         let pinned = lock.tools.get(&tool.name).map(|one| one.version.as_str());
-        for version in sweep.entries(&tool.path)? {
+        let entries = sweep.entries(&tool.path)?;
+        for version in &entries {
             let is_old = version.found.is_dir() && is_version(&version.name);
             if !is_old || pinned == Some(version.name.as_str()) {
                 continue;
@@ -374,7 +375,7 @@ fn tool_versions(sweep: &mut Sweep) -> io::Result<()> {
             });
         }
         // What install added beside a version goes when that version is gone.
-        for added in sweep.entries(&tool.path)? {
+        for added in &entries {
             let version = added.name.strip_prefix("bin-");
             let version = version.filter(|one| is_version(one));
             if added.found.is_dir() && version.is_some_and(|one| !tool.path.join(one).exists()) {
