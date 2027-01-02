@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A reader of the README sees how Hard Eng makes agents keep each rule and where it stops, and a README whose job table, tools, builds, counts of code or drawings fall out of step with the code fails the gate.",
-  "scope": "README.md text and tests/readme.rs only. The program, its hooks and its version stay as they are. Assumed: the README stays under 16,384 bytes; ## Limits names a pinned tool only when the tool misses a build; the other figures of the page, as the limits of the Git copy, stay held by hand.",
+  "scope": "README.md text and tests/readme.rs only. The program, its hooks and its version stay as they are. Assumed: the README stays under 16,384 bytes; ## Limits names a pinned tool only when the tool misses a build; each node that a class line of a drawing names has its own shape there; the other figures of the page, as the limits of the Git copy, stay held by hand.",
   "undo": "Revert the commits of this request.",
   "flow": "The way of a change stays the same because only the README and its tests change.",
   "criteria": [
