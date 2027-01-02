@@ -262,6 +262,62 @@ fn write_marks_what_changed_with_a_red_box_and_only_counts_a_small_change() -> T
     Ok(())
 }
 
+/// A picture of one colour, with a block of another.
+fn painted(page: [u8; 3], block: [u8; 3], area: [u32; 4]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let [left, top, right, bottom] = area;
+    let mut points = Vec::new();
+    for y in 0..600 {
+        for x in 0..800 {
+            let is_block = (left..right).contains(&x) && (top..bottom).contains(&y);
+            points.extend(if is_block { block } else { page });
+            points.push(255);
+        }
+    }
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 800, 600);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&points)?;
+    writer.finish()?;
+    Ok(file)
+}
+
+/// A new shade of a button or of the page is plain to see, and the noise of smoothed edges is not.
+#[test]
+fn write_shows_a_plain_new_shade_and_not_the_noise_of_smoothed_edges() -> Tested {
+    let (white, blue) = ([255; 3], [0x1a, 0x73, 0xe8]);
+    let button = [100, 100, 700, 500];
+    let root = project("request-shade", "Shade", &[])?;
+    git(&root, &["checkout", "-q", "main"])?;
+    std::fs::create_dir_all(root.join("test/goldens"))?;
+    let cases = [
+        ("button", (white, blue), (white, [0x3b, 0x82, 0xf6])),
+        ("noise", (white, blue), ([253; 3], [0x1c, 0x75, 0xe6])),
+        ("page", (white, white), ([0xdc; 3], [0xdc; 3])),
+    ];
+    for (name, (page, block), _) in cases {
+        let file = root.join(format!("test/goldens/{name}.png"));
+        std::fs::write(file, painted(page, block, button)?)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "the first shades"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(&root, &["checkout", "-q", "-b", "next"])?;
+    for (name, _, (page, block)) in cases {
+        let file = root.join(format!("test/goldens/{name}.png"));
+        std::fs::write(file, painted(page, block, button)?)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "New shades"])?;
+
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let list = "A red box marks what changed:\n\n1. test/goldens/page.png\n2. test/goldens/button.png\n\nScreens with only a small change, not shown: 1\n";
+    assert!(ran.out.ends_with(list), "{}", ran.out);
+    Ok(())
+}
+
 /// A branch whose changed pictures are all small still tells how many changed, with no Screens part to fill.
 #[test]
 fn write_counts_small_changes_when_no_screen_is_shown() -> Tested {

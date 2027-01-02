@@ -2,8 +2,9 @@
 
 /// Larger pictures are not read: four bytes a point.
 const MOST_BYTES: usize = 64_000_000;
-/// A point counts as changed when one of its colours moves by more than this, so smoothed edges do not.
-const STEP: u8 = 40;
+/// A point counts as changed when red, green, blue and opacity together move by more than this. The noise of smoothed
+/// edges is a level or two of each; a new shade of a button or of the page is far more.
+const STEP: u16 = 24;
 /// The side of the squares in which changed points are grouped.
 const CELL: usize = 16;
 /// A screen is shown when its boxes cover at least this part of the picture, in thousandths: more than a word or a shade.
@@ -93,7 +94,11 @@ pub(crate) fn changed(old: &Picture, new: &Picture) -> Changed {
                 // Two points that show nothing are the same, whatever colour they keep.
                 (Some([.., 0]), Some([.., 0])) => false,
                 (Some(one), Some(other)) => {
-                    one.iter().zip(other).any(|(a, b)| a.abs_diff(*b) > STEP)
+                    let moved = one
+                        .iter()
+                        .zip(other)
+                        .map(|(a, b)| u16::from(a.abs_diff(*b)));
+                    moved.sum::<u16>() > STEP
                 }
                 _ => true,
             };
