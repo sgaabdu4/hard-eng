@@ -265,16 +265,25 @@ fn holds_for(text: &str) -> (Vec<(u32, &str)>, bool) {
         is_named.then(|| rest.trim_matches([':', '|', ' ']).to_owned())
     };
     let is_over = |status: &str| {
-        // "Accepted; the rights are superseded in part by 6" still holds.
-        let words: Vec<&str> = status
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .collect();
+        // "Accepted; the rights are superseded in part by 6" still holds, and so does "parts superseded by 6".
+        // "As part of other work" names no part of the decision.
+        let is_end = |clause: &str| {
+            clause.starts_with("replaced") || OVER.iter().any(|word| clause.contains(word))
+        };
+        let names_a_part = |clause: &str| {
+            let words: Vec<&str> = clause
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .collect();
+            words.iter().enumerate().any(|(at, word)| {
+                let is_as_part = at > 0 && words[at - 1] == "as" && *word == "part";
+                ["part", "parts", "partly", "partially"].contains(word) && !is_as_part
+            })
+        };
         let is_in_part = status.starts_with("accepted")
-            && (words.windows(2).any(|pair| pair == ["in", "part"])
-                || words
-                    .iter()
-                    .any(|word| *word == "partially" || *word == "partly"));
+            && status
+                .split(';')
+                .any(|clause| is_end(clause) && names_a_part(clause));
         if is_in_part {
             return false;
         }

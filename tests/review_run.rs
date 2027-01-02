@@ -1188,6 +1188,8 @@ fn a_decision_superseded_as_part_of_other_work_is_not_named() -> Tested {
         "Accepted; superseded by 12 (partner API)",
         "Accepted; partly superseded by 6",
         "Accepted; superseded by 7 within partner work",
+        "Accepted; parts superseded by 6",
+        "Accepted; superseded in parts by 6",
     ];
     for (at, status) in statuses.iter().enumerate() {
         lab.commit(&format!("docs/adr/000{at}-pay.md"), &page(status))?;
@@ -1195,7 +1197,7 @@ fn a_decision_superseded_as_part_of_other_work_is_not_named() -> Tested {
     lab.git(&["branch", "-f", "main"])?;
     lab.commit("src/pay/refund.ts", "export const most = 500;\n")?;
     let brief = lab.review(&[])?;
-    let told = "says that the decision ends:\n  docs/adr/0002-pay.md (for src/pay/)\n\n";
+    let told = "says that the decision ends:\n  docs/adr/0005-pay.md (for src/pay/)\n  docs/adr/0004-pay.md (for src/pay/)\n  docs/adr/0002-pay.md (for src/pay/)\n\n";
     assert!(brief.out.contains(told), "{brief:?}");
     Ok(())
 }
