@@ -67,9 +67,19 @@ impl<'a> Ages<'a> {
         self.moved.get(file).map_or(file, String::as_str).to_owned()
     }
 
-    fn codes(&mut self, file: &str) -> Result<&[String; 2], GitError> {
-        if !self.codes.contains_key(file) {
-            let old = git::file_at(self.root, self.base, &self.from(file))?;
+    /// Reads all these files together, so that no file costs its own starts of Git.
+    fn load<'f>(&mut self, files: impl IntoIterator<Item = &'f str>) -> Result<(), GitError> {
+        let files: BTreeSet<&str> = files
+            .into_iter()
+            .filter(|file| !self.codes.contains_key(*file))
+            .collect();
+        if files.is_empty() {
+            return Ok(());
+        }
+        let from: Vec<String> = files.iter().map(|file| self.from(file)).collect();
+        let from: Vec<&str> = from.iter().map(String::as_str).collect();
+        let olds = git::texts_of(self.root, self.base, &from)?;
+        for (file, old) in files.into_iter().zip(olds) {
             let both = [old, git::read_project_file(self.root, file)];
             let both = both.map(|bytes| {
                 let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
@@ -77,6 +87,11 @@ impl<'a> Ages<'a> {
             });
             self.codes.insert(file.to_owned(), both);
         }
+        Ok(())
+    }
+
+    fn codes(&mut self, file: &str) -> Result<&[String; 2], GitError> {
+        self.load([file])?;
         Ok(&self.codes[file])
     }
 
@@ -99,6 +114,7 @@ impl<'a> Ages<'a> {
             .filter(|change| crate::tsc::is_source(&change.path) && !from.contains(&change.path))
             .map(|change| change.path.clone())
             .collect();
+        self.load(files.iter().map(String::as_str))?;
         let mut lost = 0;
         for file in files {
             let [old, new] = self.codes(&file)?;
@@ -138,6 +154,12 @@ impl<'a> Ages<'a> {
 
     /// The places of `now` that `before` does not have.
     pub(crate) fn fresh(mut self, now: &Marked, before: &Marked) -> Result<Places, CheckError> {
+        let copied = now.iter().filter(|(_, told)| {
+            told.marks
+                .iter()
+                .any(|mark| matches!(mark, Mark::Copied(_)))
+        });
+        self.load(copied.map(|(place, _)| place.0.as_str()))?;
         let mut olds = self.group(before, false);
         let mut fresh = Places::new();
         let mut moved_in: Vec<Known<'_>> = Vec::new();

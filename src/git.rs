@@ -666,6 +666,49 @@ pub(crate) fn blobs(root: &Path, ids: &[&str]) -> Result<Vec<Vec<u8>>, GitError>
         .collect()
 }
 
+/// The bytes of the file or link at each path at `rev`, and nothing where there is none, from one start of Git.
+pub(crate) fn texts_of(
+    root: &Path,
+    rev: &str,
+    paths: &[&str],
+) -> Result<Vec<Option<Vec<u8>>>, GitError> {
+    // One name takes one line of the input, so a name with a line break is read by itself.
+    let names: String = paths
+        .iter()
+        .filter(|path| !path.contains('\n'))
+        .map(|path| format!("{rev}:./{path}\n"))
+        .collect();
+    let args = ["cat-file", "--batch"];
+    let told = succeeded(&args, fed(root, &args, names)?)?;
+    let mut rest = told.as_slice();
+    paths
+        .iter()
+        .map(|path| {
+            if path.contains('\n') {
+                return file_at(root, rev, path);
+            }
+            next_named(&mut rest, &format!("{rev}:./{path}"))
+                .ok_or_else(|| GitError(format!("git cat-file gave no answer for {path}")))
+        })
+        .collect()
+}
+
+/// The next answer of `cat-file --batch` to this name: nothing for a name that is missing or is not a blob.
+fn next_named(rest: &mut &[u8], name: &str) -> Option<Option<Vec<u8>>> {
+    let missing = format!("{name} missing\n");
+    if let Some(after) = rest.strip_prefix(missing.as_bytes()) {
+        *rest = after;
+        return Some(None);
+    }
+    let end = rest.iter().position(|byte| *byte == b'\n')?;
+    let (head, body) = rest.split_at_checked(end)?;
+    let mut words = std::str::from_utf8(head).ok()?.split(' ').skip(1);
+    let (kind, size) = (words.next()?, words.next()?.parse().ok()?);
+    let (object, after) = body.strip_prefix(b"\n")?.split_at_checked(size)?;
+    *rest = after.strip_prefix(b"\n")?;
+    Some((kind == "blob").then(|| object.to_vec()))
+}
+
 pub(crate) fn next_object<'a>(rest: &mut &'a [u8], id: &str, kind: &str) -> Option<&'a [u8]> {
     let end = rest.iter().position(|byte| *byte == b'\n')?;
     let (head, body) = rest.split_at_checked(end)?;

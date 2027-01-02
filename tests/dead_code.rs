@@ -6,8 +6,8 @@ mod ws;
 use hard_eng::record::{Evidence, Outcome};
 use std::error::Error;
 use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
 use std::process::Output;
 use ws::{Repo, git, ready, text};
 
@@ -570,6 +570,86 @@ fn an_old_copy_and_an_old_complex_function_stay_old_in_a_file_of_their_own() -> 
             .any(|line| line.starts_with("packages/shared/src/steps.ts:1 fallow/high-")),
         "{lines:#?}"
     );
+    Ok(())
+}
+
+/// A `git` that writes one line for each start, first on the PATH.
+fn counted_git(folder: &Path) -> Result<(String, PathBuf), Box<dyn Error>> {
+    let (git, log) = (folder.join("git"), folder.join("log"));
+    let path = std::env::var_os("PATH").ok_or("PATH")?;
+    let real = std::env::split_paths(&path)
+        .map(|one| one.join("git"))
+        .find(|one| one.is_file())
+        .ok_or("no git on PATH")?;
+    let shown = |path: &Path| hard_eng::git::shown(path);
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        shown(&log),
+        shown(&real)
+    );
+    fs::create_dir_all(folder)?;
+    fs::write(&git, script)?;
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755))?;
+    let folders = std::iter::once(folder.to_owned()).chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(folders)?;
+    Ok((path.to_str().ok_or("PATH")?.to_owned(), log))
+}
+
+/// The texts of the base are read together, whatever the names are and however many files there are.
+#[test]
+fn old_copies_are_read_with_no_start_of_git_for_each_file() -> Fine {
+    let mut project = Project::new("dead-batch")?;
+    let names = ["copyone", "copy two", "copy-dré", "copyfour"];
+    let file = |name: &str| format!("packages/shared/src/{name}.ts");
+    let index = |more: &[&str]| -> Result<String, Box<dyn Error>> {
+        let all = names.iter().chain(more).enumerate();
+        let lines: String = all
+            .map(|(at, name)| format!("export {{ f{at} }} from \"./{name}\";\n"))
+            .collect();
+        Ok(used(&[])? + &lines)
+    };
+    for (at, name) in names.iter().enumerate() {
+        project.write(&file(name), &long(&format!("f{at}"), 8))?;
+    }
+    project.write(INDEX, &index(&[])?)?;
+    project.commit()?;
+
+    let folder = project.repo.records.with_file_name("counted-git");
+    let (path, log) = counted_git(&folder)?;
+    project.repo.append(MONEY, "\nexport const cents = 1;\n")?;
+    let env = [
+        (ws::command::SCANNERS.0, project.tools.as_str()),
+        ("PATH", path.as_str()),
+    ];
+    let told = said(&project.repo.run_with_env("check", &env)?);
+    assert!(!told.contains("code-duplication"), "{told}");
+    let starts = fs::read_to_string(log)?;
+    assert!(starts.contains(" cat-file --batch"), "{starts}");
+    let alone: Vec<&str> = starts
+        .lines()
+        .filter(|line| line.contains("src/copy"))
+        .collect();
+    assert!(alone.is_empty(), "{alone:#?}");
+
+    // A copy in a file that the base lacks is new. One that moves is old.
+    project.repo.edit(MONEY, |text| {
+        text.replace("\nexport const cents = 1;\n", "")
+    })?;
+    fs::remove_file(project.repo.root.join(file("copyfour")))?;
+    project.write(&file("moved"), &long("f3", 8))?;
+    project.write(&file("added"), &long("f5", 8))?;
+    let mut now = index(&["added"])?;
+    now = now.replace("./copyfour", "./moved");
+    project.write(INDEX, &now)?;
+    let (lines, passed) = project.judged()?;
+    assert!(!passed, "{lines:#?}");
+    let mut named: Vec<&str> = lines
+        .iter()
+        .filter_map(|line| line.split_once(":1 fallow/code-duplication"))
+        .map(|(path, _)| path)
+        .collect();
+    named.sort_unstable();
+    assert_eq!(named, [file("added")], "{lines:#?}");
     Ok(())
 }
 
