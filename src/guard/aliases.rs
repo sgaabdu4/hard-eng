@@ -363,7 +363,7 @@ pub(super) struct Beside {
     pub(super) alone: bool,
     /// A program or a redirect in the command writes a file that names Git's settings.
     pub(super) written: bool,
-    /// The files that the redirects of the command write.
+    /// The files that the redirects of the command write, and the words of each program that can write by them.
     pub(super) targets: Vec<Word>,
 }
 
@@ -372,11 +372,23 @@ impl Beside {
         let targets = super::shell::read(command).map_or_else(
             |_| vec![Word::plain(&super::shell::RUN_TIME.to_string())],
             |reading| {
-                reading
+                let mut targets: Vec<Word> = reading
                     .writes
                     .iter()
                     .filter_map(|write| write.words.get(1).cloned())
-                    .collect()
+                    .collect();
+                // A program that writes files by its arguments, as cp, tee or sed -i do, can write settings too.
+                for call in &reading.calls {
+                    let mut call = call.clone();
+                    super::unwrap(&mut call, &mut Vec::new());
+                    if let Some((first, words)) = call.words.split_first()
+                        && !super::READERS.contains(&super::program(&first.text))
+                        && super::program(&first.text) != "git"
+                    {
+                        targets.extend(words.iter().cloned());
+                    }
+                }
+                targets
             },
         );
         Self {
@@ -616,27 +628,18 @@ pub(super) fn call_folder(options: &[Argument], folder: Option<&Path>) -> Option
     Some(here)
 }
 
-/// The folder where Git starts a shell alias: the work tree that the call names, or the top of the work tree around
-/// its folder. Nothing when the command's own folder stays, and no answer when a variable names the work tree.
-pub(super) fn shell_start(options: &[Argument], folder: Option<&Path>) -> Option<Option<PathBuf>> {
-    let Some(mut here) = folder.map(Path::to_owned) else {
-        return Some(None);
-    };
-    let (mut tree, mut has_dir) = (None, false);
+/// The folder where Git starts a shell alias: the top of the work tree around its folder. Nothing when the command's
+/// own folder stays: a folder that a variable names, or another repository.
+pub(super) fn shell_start(options: &[Argument], folder: Option<&Path>) -> Option<PathBuf> {
+    let mut here = folder?.to_owned();
     for option in options {
-        let Argument::Value(name, value) = option else {
-            continue;
-        };
-        match &**name {
-            "-C" if value.is_known() => here.push(&value.text),
-            "-C" => return Some(None),
-            "--work-tree" => tree = Some(value.is_known().then(|| here.join(&value.text))?),
-            "--git-dir" => has_dir = true,
+        match option {
+            Argument::Value(name, value) if &**name == "-C" && value.is_known() => {
+                here.push(&value.text);
+            }
+            Argument::Value(name, _) if matches!(&**name, "-C" | "--git-dir") => return None,
             _ => {}
         }
-    }
-    if tree.is_some() || has_dir {
-        return Some(tree);
     }
     // A bare repository or a Git folder found first has no work tree above it that Git uses.
     let is_git_folder =
@@ -644,5 +647,5 @@ pub(super) fn shell_start(options: &[Argument], folder: Option<&Path>) -> Option
     let top = here
         .ancestors()
         .find(|above| above.join(".git").exists() || is_git_folder(above));
-    Some(top.filter(|top| !is_git_folder(top)).map(Path::to_owned))
+    top.filter(|top| !is_git_folder(top)).map(Path::to_owned)
 }

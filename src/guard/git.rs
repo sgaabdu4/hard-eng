@@ -225,6 +225,14 @@ pub(super) fn alias_texts(
             }
         }
     }
+    // With another work tree Git hands the alias a repository that the guard does not follow, so only a plain alias
+    // that the same call gives is read.
+    let names_tree = options
+        .iter()
+        .any(|option| matches!(option, Argument::Value(name, _) if &**name == "--work-tree"));
+    if names_tree && given.is_none_or(|alias| alias.trim_start().starts_with('!')) {
+        return Err(folder_refusal());
+    }
     let aliases: Vec<String> = match given {
         Some(alias) => vec![alias.to_owned()],
         None => {
@@ -276,8 +284,7 @@ pub(super) fn alias_texts(
     // Git runs a shell alias from the top of the work tree where it runs.
     let is_shell = |alias: &String| alias.trim_start().starts_with('!');
     if aliases.iter().any(is_shell)
-        && let Some(top) =
-            super::aliases::shell_start(&options, folder).ok_or_else(folder_refusal)?
+        && let Some(top) = super::aliases::shell_start(&options, folder)
     {
         shell_place = format!("cd {} && ", crate::git::shell_word(&top));
     }

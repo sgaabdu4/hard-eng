@@ -879,15 +879,18 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("env -C sub git st".to_owned(), Some(HIDDEN)),
         ("pushd sub && git st".to_owned(), Some(HIDDEN)),
         (format!("git -C {bare} sq"), Some(BASE)),
-        (format!("git --work-tree={far} wz"), Some(BASE)),
+        (format!("git --work-tree={far} wz"), Some(HIDDEN)),
         ("git submodule foreach 'git status'".to_owned(), None),
         (
             format!("git config alias.zq status && git -c r.p={far} for-each-repo --config=r.p zq"),
             Some(HIDDEN),
         ),
         ("git -c alias.zq=status -C \"$D\" zq".to_owned(), None),
+        ("git -c alias.zq=status --work-tree=. zq".to_owned(), None),
     ];
     let written = [
+        format!("cp x {far}/.git/inc.cfg && git -C {far} st"),
+        format!("echo x | tee {far}/.git/inc.cfg && git -C {far} st"),
         format!("echo x > {far}/.git/inc.cfg && git --git-dir={far}/.git st"),
         format!("echo x > {far}/.git/inc.cfg && git -C {far} st"),
         format!("HOME={other} git lg -3 > {other}/inc"),
@@ -919,6 +922,8 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     ];
     // Names that a folder Git picks as it runs, or a variable, stands before.
     let hidden = [
+        "git --work-tree=. st",
+        "git -c 'alias.zq=!git status' --work-tree=. zq",
         "git -C \"$(git rev-parse --show-toplevel)\" co develop",
         "git -C \"$D\" whatchanged --i-still-use-this",
         "git submodule foreach 'env -u GIT_DIR git whatchanged'",
