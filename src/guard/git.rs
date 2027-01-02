@@ -226,10 +226,10 @@ pub(super) fn alias_texts(
         }
     }
     // With another work tree Git hands the alias a repository that the guard does not follow.
-    let names_tree = options
+    if options
         .iter()
-        .any(|option| matches!(option, Argument::Value(name, _) if &**name == "--work-tree"));
-    if names_tree {
+        .any(|option| matches!(option, Argument::Value(name, _) if &**name == "--work-tree"))
+    {
         return Err(folder_refusal());
     }
     let aliases: Vec<String> = match given {
@@ -262,8 +262,7 @@ pub(super) fn alias_texts(
                     return Err(Refusal::Hidden("the repository of the Git alias"));
                 }
                 let git_dir = git_dir.map(|dir| dir.text.as_str());
-                // In a clone that the guard cannot know its own settings win over those of the person and the
-                // machine, and Git reads them for a name that it has given up too.
+                // In a clone the guard cannot know its settings win, also for a name that Git has given up.
                 let Some(folder) = folder.filter(|_| !unknown_folder) else {
                     return Err(folder_refusal());
                 };
@@ -297,8 +296,7 @@ pub(super) fn alias_texts(
     Ok(texts)
 }
 
-/// Why an alias is refused in a folder that the guard cannot name: one that a variable, `cd -`, `pushd`, `env -C`,
-/// submodule foreach or for-each-repo picks as the command runs.
+/// Why an alias is refused in a folder that a variable, `cd -`, `pushd`, `env -C` or Git picks as the command runs.
 fn folder_refusal() -> Refusal {
     Refusal::Named("The guard cannot read the folder where this Git alias runs, so it cannot see what the alias runs. Write the folder with `git -C <folder>`, or write the whole git command.".to_owned())
 }

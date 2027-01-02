@@ -138,8 +138,8 @@ pub(crate) fn refusal_in(
                 if first == "git" {
                     return Some(std::borrow::Cow::Borrowed(call));
                 }
-                let names_git = call.words.iter().any(|word| program(&word.text) == "git");
-                let mut call = wrapper(first).filter(|_| names_git).map(|_| call.clone())?;
+                let names_git = |_: &_| call.words.iter().any(|word| program(&word.text) == "git");
+                let mut call = wrapper(first).filter(names_git).map(|_| call.clone())?;
                 unwrap(&mut call, &mut Vec::new());
                 let is_git = call.words.first().is_some_and(|first| first.text == "git");
                 is_git.then_some(std::borrow::Cow::Owned(call))
@@ -257,9 +257,11 @@ pub(crate) fn refusal_in(
                     &mut inner,
                     (&set, &aliased, &beside, &|_| beside.others_read()),
                 );
-                // A name that the words of another program start is refused when it is an alias; another name only
-                // where the command could make it one.
-                let (one, carried_alone) = (one_tail(&carried) && !settings_moved, OnceCell::new());
+                // An alias that another program starts is refused; another name only where the command can make it one.
+                let (one, carried_alone) = (
+                    carried::one_tail(&carried) && !settings_moved,
+                    OnceCell::new(),
+                );
                 let carried_alone = |defined: bool| {
                     !defined
                         && *carried_alone
@@ -379,10 +381,8 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
 /// Why a push is refused when the command holds more shell texts than the guard reads.
 pub(crate) const UNREAD_PUSH: &str = "The guard reads 1000 inner shell texts that name Git, and a text past them can push. Next step: split the command into shorter ones.";
 
-/// Whether a text names Git or a push. Quotes and backslashes can split a name, so they are taken out first; a disk
-/// can read any capitals.
+/// Whether a text names Git or a push, in any capitals and with quotes and backslashes, which split a name, left out.
 pub(crate) fn may_push(text: &str) -> bool {
-    // The last four letters read, as one number, with quotes and backslashes left out.
     let mut last = 0_u32;
     text.bytes()
         .filter(|byte| !matches!(byte, b'"' | b'\'' | b'\\'))
@@ -393,8 +393,7 @@ pub(crate) fn may_push(text: &str) -> bool {
         })
 }
 
-/// The folder of each `git push` in the command that sends something, as far as plain words name it. Nothing when
-/// the command holds more texts than the guard reads, because one left unread can push from any folder.
+/// The folder of each sending `git push`; nothing when the command holds more texts than the guard reads.
 pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Option<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut texts = vec![(command.to_owned(), cwd.to_owned())];
@@ -503,19 +502,6 @@ fn starts_elsewhere(call: &Call) -> bool {
     )
 }
 
-/// Whether the calls that a program's words start are one git call, with the shorter guesses that its own last
-/// words make.
-fn one_tail(carried: &[Call]) -> bool {
-    let texts =
-        |call: &Call| -> Vec<String> { call.words.iter().map(|word| word.text.clone()).collect() };
-    let all: Vec<Vec<String>> = carried.iter().map(texts).collect();
-    let longest = all.iter().max_by_key(|words| words.len());
-    longest.is_some_and(|longest| {
-        longest.first().is_some_and(|first| program(first) == "git")
-            && all.iter().all(|words| longest.ends_with(words))
-    })
-}
-
 /// The commands that the text on the input of a program in another language starts.
 fn started_by(call: &Call) -> Vec<String> {
     let mut call = call.clone();
@@ -527,8 +513,7 @@ fn started_by(call: &Call) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The aliases a command sets, those already expanded, what stands beside the call, and whether its other programs
-/// only read, given whether its name is an alias.
+/// The aliases set, those expanded, what stands beside, and whether the other programs only read, given an alias.
 type Judged<'a> = (
     &'a [(String, Word)],
     &'a installed::Expanded,
@@ -593,7 +578,6 @@ fn judge(
             };
             let home = aliases::Home { path_moved, ..home };
             let folder = around.and_then(request::Surroundings::folder);
-            // A call without an alias gives no text of one.
             match uses_alias.then(|| git::alias_texts(words, folder, set, (aliased, &home))) {
                 Some(Ok(aliased)) if !others_read(!aliased.is_empty()) => {
                     return Some(Refusal::Named(ALONE.to_owned()));
@@ -877,21 +861,12 @@ fn wrapper(name: &str) -> Option<Wrapper> {
 /// Takes away each program that only starts the program after it, and gives the options of `env`.
 fn unwrap(call: &mut Call, texts: &mut Vec<String>) -> Vec<Argument> {
     let mut of_env = Vec::new();
-    // The name of the program that the wrappers start.
     let mut started = String::new();
-    while let Some((name, found)) = {
-        started.clear();
-        call.words.first().and_then(|first| {
-            let name = program(&first.text).to_owned();
-            match wrapper(&name) {
-                Some(found) => Some((name, found)),
-                None => {
-                    started = name;
-                    None
-                }
-            }
-        })
-    } {
+    while let Some(found) = call.words.first().and_then(|first| {
+        started = program(&first.text).to_owned();
+        wrapper(&started)
+    }) {
+        let name = std::mem::take(&mut started);
         let words = call.words.split_off(1);
         let (options, mut at) = options::scan(&words, found.form, true);
         let mut replaced = None;
@@ -960,8 +935,7 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) -> Vec<Argument> {
             given_at_run_time(&mut call.words, replaced.as_deref());
         }
     }
-    // Git's own programs run by their own name as `git <name>` does.
-    // A disk that reads names in any capitals finds git-push for Git-PUSH.
+    // Git's own programs run by their own name, in any capitals on some disks, as `git <name>` does.
     let dashed = started
         .get(..4)
         .is_some_and(|start| start.eq_ignore_ascii_case("git-"));

@@ -73,3 +73,15 @@ pub(super) fn tails(reading: &Reading, call: &Call) -> Result<Vec<Call>, Refusal
     }
     Ok(tails.into_iter().map(given).collect())
 }
+
+/// Whether the calls that a program's words start are one git call and shorter guesses from its own last words.
+pub(super) fn one_tail(carried: &[Call]) -> bool {
+    let texts =
+        |call: &Call| -> Vec<String> { call.words.iter().map(|word| word.text.clone()).collect() };
+    let all: Vec<Vec<String>> = carried.iter().map(texts).collect();
+    let longest = all.iter().max_by_key(|words| words.len());
+    longest.is_some_and(|longest| {
+        longest.first().is_some_and(|first| program(first) == "git")
+            && all.iter().all(|words| longest.ends_with(words))
+    })
+}

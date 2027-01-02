@@ -378,8 +378,7 @@ pub(super) struct Beside {
     pub(super) written: bool,
     /// The files that the redirects of the command write.
     pub(super) targets: Vec<Word>,
-    /// Each program beside the git calls only reads, and no shell text of its own runs. Found only for a command whose
-    /// git call uses an alias.
+    /// Each program beside the git calls only reads and no shell text runs; found only beside an alias.
     pub(super) others_read: std::cell::OnceCell<bool>,
     pub(super) command: std::rc::Rc<str>,
 }
@@ -405,8 +404,7 @@ impl Beside {
         }
     }
 
-    /// Whether the git call of the alias is the only git call of the command, beside nothing but `cd` and plain
-    /// readers.
+    /// Whether the git call of the alias is the only git call, beside nothing but `cd` and plain readers.
     pub(super) fn others_read(&self) -> bool {
         *self.others_read.get_or_init(|| {
             super::shell::read(&self.command).is_ok_and(|reading| alone(&self.command, &reading))
@@ -577,21 +575,13 @@ fn reads_only(command: &str) -> bool {
 /// settings: beside it stand only `git config`, moves of the folder, `export`, `echo`, `mktemp` and readers that start
 /// no program, with no text that runs.
 pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
-    // A read and write redirect writes a file too, a work tree moves where Git reads, and xargs adds words at run time.
-    if ["<>", "GIT_WORK_TREE", "xargs"]
-        .iter()
-        .any(|part| command.contains(part))
-    {
-        return false;
-    }
-    // The shell picks the file of a name with a pattern as it runs.
-    let patterned = |write: &Call| {
-        write
-            .words
+    // `<>` writes, a work tree moves where Git reads, xargs adds words and a pattern picks its file as it runs.
+    let patterned = |w: &Call| {
+        w.words
             .get(1)
-            .is_some_and(|target| target.source.contains(['*', '?', '[', '{']))
+            .is_some_and(|to| to.source.contains(['*', '?', '[', '{']))
     };
-    if reading.writes.iter().any(patterned) {
+    if names(command, &["<>", "GIT_WORK_TREE", "xargs"]) || reading.writes.iter().any(patterned) {
         return false;
     }
     let moved = command.contains("PATH") || command.contains("env");
@@ -627,10 +617,7 @@ pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
                     words.get(at).is_some_and(|name| name.text == "config")
                         && !words.get(at..).unwrap_or_default().iter().any(edits)
                 }
-                "export" => words.iter().all(|word| {
-                    super::is_assignment(&format!("{}=", word.text.trim_end_matches('=')))
-                        || super::is_assignment(&word.text)
-                }),
+                "export" => words.iter().all(|word| super::is_assignment(&word.text)),
                 "printf" => {
                     plain
                         && words
@@ -645,29 +632,19 @@ pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
     all && gits == 1
 }
 
-/// Whether a name that is no alias yet, which the words of `carrier` start, stays none: nothing in the command writes a
-/// file or gives Git settings, and the carrier starts that git call once, in this folder, and nothing else.
+/// Whether a name that `carrier` starts stays no alias: nothing writes a file or gives settings, the rest only reads.
 pub(super) fn launched_alone(
     command: &str,
     reading: &super::shell::Reading,
     carrier: &Call,
 ) -> bool {
-    let to_null = |write: &Call| {
-        write
-            .words
-            .get(1)
-            .is_some_and(|target| target.text == "/dev/null")
-    };
+    let to_null = |w: &Call| w.words.get(1).is_some_and(|to| to.text == "/dev/null");
     let starts = |word: &&Word| matches!(&*word.text, "-exec" | "-execdir" | "-ok" | "-okdir");
     let writes = |word: &Word| {
         matches!(&*word.text, "-execdir" | "-okdir" | "-delete")
-            || ["-fprint", "-fls"]
-                .iter()
-                .any(|flag| word.text.starts_with(flag))
+            || names_start(&word.text, &["-fprint", "-fls"])
     };
-    if ["GIT_", "HOME", "XDG_", "<>"]
-        .iter()
-        .any(|name| command.contains(name))
+    if names(command, &["GIT_", "HOME", "XDG_", "<>"])
         || !reading.writes.iter().all(to_null)
         || carrier.words.iter().filter(starts).count() > 1
         || carrier.words.iter().any(writes)
@@ -676,37 +653,34 @@ pub(super) fn launched_alone(
     }
     reading.calls.iter().all(|call| {
         let carries = std::ptr::eq(carrier, call);
-        let mut call = call.clone();
-        let mut texts = Vec::new();
+        let (mut call, mut texts) = (call.clone(), Vec::new());
         super::unwrap(&mut call, &mut texts);
         let Some((first, words)) = call.words.split_first() else {
             return texts.is_empty();
         };
-        let with = |flags: &[&str]| {
-            words
-                .iter()
-                .any(|word| flags.iter().any(|flag| word.text.starts_with(flag)))
-        };
+        let with = |flags: &[&str]| words.iter().any(|word| names_start(&word.text, flags));
         texts.is_empty()
             && match super::program(&first.text) {
                 _ if carries => true,
                 "git" => only_reads_files(words),
                 "sort" => !with(&["-o", "--output", "--compress"]),
                 "less" => !with(&["-o", "-O", "--log"]),
-                "uniq" => {
-                    words
-                        .iter()
-                        .filter(|word| !word.text.starts_with('-'))
-                        .count()
-                        < 2
-                }
                 "mkdir" | "ls" | "find" => true,
                 name => super::record::only_reads(name),
             }
     })
 }
 
-/// Whether the shell runs no program to fill in a word: plain variables and `$(mktemp -d)` alone.
+/// Whether a text holds one of the parts.
+fn names(text: &str, parts: &[&str]) -> bool {
+    parts.iter().any(|part| text.contains(part))
+}
+
+/// Whether a text starts with one of the flags.
+fn names_start(text: &str, flags: &[&str]) -> bool {
+    flags.iter().any(|flag| text.starts_with(flag))
+}
+
 fn runs_nothing(word: &Word) -> bool {
     let source = &word.source;
     let runs = ["`", "${", "$[", "$((", "<(", ">("]
@@ -772,8 +746,7 @@ const READ_ONLY: [&str; 22] = [
     "var",
 ];
 
-/// The folder that a git call with these options runs in and reads its settings from, when plain words name each `-C`
-/// and no other repository or work tree is named.
+/// The folder of a git call with these options, when plain words name each `-C` and no other repository or work tree.
 pub(super) fn call_folder(options: &[Argument], folder: Option<&Path>) -> Option<PathBuf> {
     let mut here = folder?.to_owned();
     for option in options {
@@ -790,19 +763,9 @@ pub(super) fn call_folder(options: &[Argument], folder: Option<&Path>) -> Option
     Some(here)
 }
 
-/// The folder where Git starts a shell alias: the top of the work tree around its folder. Nothing when the command's
-/// own folder stays: a folder that a variable names, or another repository.
+/// The top of the work tree where Git starts a shell alias; nothing for a folder a variable names or other clone.
 pub(super) fn shell_start(options: &[Argument], folder: Option<&Path>) -> Option<PathBuf> {
-    let mut here = folder?.to_owned();
-    for option in options {
-        match option {
-            Argument::Value(name, value) if &**name == "-C" && value.is_known() => {
-                here.push(&value.text);
-            }
-            Argument::Value(name, _) if matches!(&**name, "-C" | "--git-dir") => return None,
-            _ => {}
-        }
-    }
+    let here = call_folder(options, folder)?;
     let here = real_folder(&here).unwrap_or(here);
     // A bare repository or a Git folder found first has no work tree above it that Git uses.
     let is_git_folder =
