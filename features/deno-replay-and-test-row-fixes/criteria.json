@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A Deno test in a folder with a deno.json can prove a repaired fault, a test row can name the files it repairs, and the step for a reason asks for the command and its results.",
-  "scope": "The replay of Deno tests on the old code, the fields fixes and same_cause on test, journey and pin rows, and the words of the --reason step. A failure that is not the test's own assertion still counts as a test that did not start; fixes never prove a row. Assumed: the rights of the head's deno.json are those that verify gives.",
+  "scope": "The replay of Deno tests on the old code, the fields fixes and same_cause on test, journey and pin rows, and the words of the --reason step. A failure that is not the test's own assertion still counts as a test that did not start; fixes never prove a row. Assumed: the rights of the head's deno.json are those that verify gives. A test file below a supabase/functions folder is replayed with Deno, as verify runs it, also one that imports bun:test, which 0.1.45 replayed with Bun.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     {
@@ -15,7 +15,7 @@
     },
     {
       "id": "deno-row",
-      "text": "A regression row may name a Deno test that has a deno.json above it, and one with none is refused with the step to add one.",
+      "text": "A regression row may name a Deno test that has a deno.json above it nearer than a package.json, or that lies below a supabase/functions folder, and one with neither is refused with the step to add a deno.json.",
       "proof": {
         "kind": "test",
         "file": "tests/plan_run.rs",
