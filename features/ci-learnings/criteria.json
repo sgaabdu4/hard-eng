@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "Five lessons from slow and silent CI runs become checks, a guide and a night run.",
-  "scope": "Workflow jobs, test rules, the ci guide and the pinned workflow of a project.",
+  "scope": "Workflow jobs, test rules, the ci guide and the pinned workflow of a project. Assumed: a fake clock covers only the test or describe block that calls it (Dart: testWidgets, fakeAsync), a set-up step covers its block, and useRealTimers before the wait ends it; a wait in a helper outside that block is a finding.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
     {

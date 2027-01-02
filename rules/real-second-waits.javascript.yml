@@ -34,10 +34,31 @@ rule:
                 - pattern: Bun.sleepSync($MS)
                 - pattern: setTimeout($MS)
                 - pattern: sleep($MS)
+          # A fake clock covers the test or describe block that calls it, and a set-up step covers its block.
           - inside:
-              kind: program
               stopBy: end
-              regex: '\b(?:useFakeTimers|FakeTimers|InstalledClock)\b'
+              any: [{kind: program}, {kind: statement_block}]
+              has:
+                any: [{kind: expression_statement}, {kind: lexical_declaration}, {kind: variable_declaration}, {kind: if_statement}, {kind: try_statement}]
+                regex: '\b(?:useFakeTimers|FakeTimers|InstalledClock)\b'
+                not:
+                  all:
+                    - regex: '^(?:await\s+)?(?:it|test|describe|after|afterEach|afterAll)\b'
+                    - not: {regex: '^(?:await\s+)?(?:it|test)\.before'}
+          # Real timers that come back before the wait end the fake.
+          - not:
+              inside:
+                stopBy: end
+                follows:
+                  kind: expression_statement
+                  regex: '^(?:await\s+)?[\w.]*useRealTimers\s*\('
+                  stopBy:
+                    any: [{kind: expression_statement}, {kind: lexical_declaration}, {kind: variable_declaration}, {kind: if_statement}, {kind: try_statement}]
+                    regex: '\b(?:useFakeTimers|FakeTimers|InstalledClock)\b'
+                    not:
+                      all:
+                        - regex: '^(?:await\s+)?(?:it|test|describe|after|afterEach|afterAll)\b'
+                        - not: {regex: '^(?:await\s+)?(?:it|test)\.before'}
           - not:
               inside:
                 kind: program
@@ -66,6 +87,21 @@ bad:
       await Bun.sleep(2000);
     path: tests/sample.test.js
     lines: [3]
+  - source: |-
+      test("fakes", () => { vi.useFakeTimers(); });
+      test("waits", async () => {
+        await new Promise((r) => setTimeout(r, 5000));
+      });
+    path: tests/sample.test.js
+    lines: [3]
+  - source: |-
+      beforeEach(() => vi.useFakeTimers());
+      test("waits", async () => {
+        vi.useRealTimers();
+        await new Promise((r) => setTimeout(r, 5000));
+      });
+    path: tests/sample.test.js
+    lines: [4]
 good:
   - source: 'await waitFor(() => expect(done).toBe(true))'
     path: tests/sample.test.js
@@ -73,6 +109,13 @@ near:
   - source: 'await sleep(10)'
     path: tests/sample.test.js
   - source: 'vi.useFakeTimers(); await new Promise((r) => setTimeout(r, 5000))'
+    path: tests/sample.test.js
+  - source: |-
+      describe("block", () => {
+        beforeEach(() => { vi.useFakeTimers(); });
+        afterEach(() => { vi.useRealTimers(); });
+        test("waits", async () => { await new Promise((r) => setTimeout(r, 5000)); });
+      });
     path: tests/sample.test.js
   - source: 'while (!ready()) { await sleep(1000) }'
     path: tests/sample.test.js

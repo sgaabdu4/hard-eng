@@ -2353,6 +2353,87 @@ fn a_patched_sleep_of_one_python_test_leaves_the_wait_of_another_a_finding_of_ch
 }
 
 #[test]
+fn a_fake_clock_of_one_test_leaves_the_wait_of_another_a_finding_of_check() -> Fine {
+    let repo = ready("own-faked-waits")?;
+    let script = [
+        "import { afterEach, describe, test, vi } from \"vitest\";",
+        "afterEach(() => vi.useRealTimers());",
+        "test(\"faked\", async () => {",
+        "  vi.useFakeTimers();",
+        "  await new Promise((resolve) => setTimeout(resolve, 3000));",
+        "});",
+        "test(\"real\", async () => {",
+        "  await new Promise((resolve) => setTimeout(resolve, 3000));",
+        "});",
+        "describe(\"faked block\", () => {",
+        "  beforeEach(() => {",
+        "    vi.useFakeTimers();",
+        "  });",
+        "  afterEach(() => {",
+        "    vi.useRealTimers();",
+        "  });",
+        "  test(\"covered\", async () => {",
+        "    await new Promise((resolve) => setTimeout(resolve, 3000));",
+        "  });",
+        "  test(\"back\", async () => {",
+        "    vi.useRealTimers();",
+        "    await new Promise((resolve) => setTimeout(resolve, 3000));",
+        "  });",
+        "});",
+        "describe(\"one test of a block\", () => {",
+        "  it(\"faked\", () => {",
+        "    vi.useFakeTimers();",
+        "  });",
+        "  it(\"real\", async () => {",
+        "    await new Promise((resolve) => setTimeout(resolve, 3000));",
+        "  });",
+        "});",
+        "test(\"before and after\", async () => {",
+        "  vi.useFakeTimers();",
+        "  await new Promise((resolve) => setTimeout(resolve, 3000));",
+        "  vi.useRealTimers();",
+        "  await new Promise((resolve) => setTimeout(resolve, 3000));",
+        "});",
+    ];
+    let whole = [
+        "beforeAll(() => {",
+        "  jest.useFakeTimers();",
+        "});",
+        "test(\"a\", async () => {",
+        "  await new Promise((resolve) => setTimeout(resolve, 3000));",
+        "});",
+    ];
+    let dart = [
+        "void main() {",
+        "  testWidgets('faked', (tester) async {",
+        "    await Future.delayed(const Duration(seconds: 2));",
+        "  });",
+        "  test('zone', () {",
+        "    fakeAsync((async) {",
+        "      Future.delayed(const Duration(seconds: 2));",
+        "    });",
+        "  });",
+        "  test('real', () async {",
+        "    await Future.delayed(const Duration(seconds: 2));",
+        "  });",
+        "}",
+    ];
+    for end in ["ts", "js"] {
+        let path = format!("packages/shared/src/clock.test.{end}");
+        put(&repo, &path, script.join("\n") + "\n")?;
+        let path = format!("packages/shared/src/whole.test.{end}");
+        put(&repo, &path, whole.join("\n") + "\n")?;
+    }
+    put(&repo, "test/clock_test.dart", dart.join("\n") + "\n")?;
+    let mut wanted = vec![at("test/clock_test.dart", 11, "real-second-waits")];
+    for end in ["ts", "js"] {
+        let path = format!("packages/shared/src/clock.test.{end}");
+        wanted.extend([8, 22, 30, 37].map(|line| at(&path, line, "real-second-waits")));
+    }
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
 fn journeys_that_run_in_order_on_left_data_are_a_finding_of_check() -> Fine {
     let repo = ready("own-serial-journeys")?;
     let journeys = "import { test } from \"@playwright/test\";\n\ntest.describe.serial(\"orders\", () => {\n  test(\"adds\", async ({ page }) => {\n    await page.goto(\"/orders\");\n  });\n});\n";
