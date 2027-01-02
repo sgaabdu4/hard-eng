@@ -53,8 +53,7 @@ pub(super) fn step(
             .iter()
             .filter_map(|source| model(source, &mut Vec::new()).ok())
             .collect();
-        let all: Vec<&Model> = before.iter().chain(&others).collect();
-        rights::opened(&all, now, &lines, told);
+        rights::opened(before.as_ref(), &others, now, &lines, told);
     }
     let Some(before) = before else {
         return;

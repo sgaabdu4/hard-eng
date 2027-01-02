@@ -341,3 +341,29 @@ fn a_permission_that_cannot_be_read_is_named_and_not_judged() -> Fine {
     );
     Ok(())
 }
+
+#[test]
+fn what_another_config_file_opens_does_not_open_what_this_file_held_closed() -> Fine {
+    let closed = table("orders", &["create(\"users\")"], "");
+    let opened = [
+        "create(\"users\")",
+        "update(\"users\")",
+        "delete(\"any\")",
+        "read(\"any\")",
+    ];
+    let open = table("orders", &opened, "");
+    let dev = config("shop-dev", &[&open]);
+    let repo = shop_of(
+        "rights-sibling",
+        &config("shop", &[&closed]),
+        &[("appwrite.dev.config.json", &dev)],
+    )?;
+    assert_each(
+        &repo,
+        &[(
+            config("shop", &[&open]),
+            "appwrite.config.json:2 database-open-table",
+            "everybody can read and delete and every signed-in person can change rows",
+        )],
+    )
+}

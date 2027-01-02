@@ -182,23 +182,37 @@ fn judged(
     told.find(lines.line(&rights.at), rule, said);
 }
 
-/// The findings for what `now` opens. `held` are the files of the base: this one and each other,
-/// so a copy, a rename or a move between files is no new opening.
-pub(super) fn opened(held: &[&Model], now: &Model, lines: &Lines<'_>, told: &mut Told) {
+/// What the base held for one table or bucket: what this file's own base says, or, when that
+/// lacks it, what each other config file of the base says.
+fn held<'a>(
+    own: Option<&'a Model>,
+    others: &'a [Model],
+    of: impl Fn(&'a Model) -> Option<&'a Rights>,
+) -> Vec<&'a Rights> {
+    match own.and_then(&of) {
+        Some(rights) => vec![rights],
+        None => others.iter().filter_map(of).collect(),
+    }
+}
+
+/// The findings for what `now` opens. A copy, a rename or a move between files is no new opening,
+/// and what another file opens does not open what this file held closed.
+pub(super) fn opened(
+    own: Option<&Model>,
+    others: &[Model],
+    now: &Model,
+    lines: &Lines<'_>,
+    told: &mut Told,
+) {
     for (key, table) in &now.tables {
-        let before: Vec<&Rights> = held
-            .iter()
-            .filter_map(|model| model.tables.get(key))
-            .map(|table| &table.rights)
-            .collect();
+        let before = held(own, others, |model| {
+            model.tables.get(key).map(|table| &table.rights)
+        });
         let of = format!("{}.{}", key.0, key.1);
         judged(&table.rights, &before, false, &of, lines, told);
     }
     for (id, rights) in &now.bucket_rights {
-        let before: Vec<&Rights> = held
-            .iter()
-            .filter_map(|model| model.bucket_rights.get(id))
-            .collect();
+        let before = held(own, others, |model| model.bucket_rights.get(id));
         let of = format!("the bucket {id}");
         judged(rights, &before, true, &of, lines, told);
     }
