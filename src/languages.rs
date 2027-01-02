@@ -635,7 +635,7 @@ pub(crate) fn format(loaded: &Loaded) -> Result<Option<Result<String, String>>, 
         added: &Added::default(),
         listed: &git::tree_paths(root, "")?.into_iter().collect(),
         store: None,
-        proof: Proof::Content,
+        proof: Proof::Stats,
         old: &before::OldTexts::default(),
     };
     python::write_format(&run, &program, &files.judged).map(Some)

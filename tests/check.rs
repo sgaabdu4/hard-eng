@@ -3105,3 +3105,97 @@ fn a_conflict_marker_in_a_file_that_is_not_utf_8_blocks_when_the_change_added_it
     assert_eq!(switched(&repo)?, wanted);
     Ok(())
 }
+
+/// Each open of a file of a tool that no job reads is a reading of the whole tool. The check may owe a tool the test
+/// did not install, so its answer does not count here.
+#[cfg(target_os = "linux")]
+fn tool_readings(
+    watch: &nix::sys::inotify::Inotify,
+    check: impl FnOnce() -> Result<std::process::Output, Box<dyn Error>>,
+) -> Result<usize, Box<dyn Error>> {
+    check()?;
+    let mut readings = 0;
+    loop {
+        match watch.read_events() {
+            Ok(events) => {
+                readings += events
+                    .iter()
+                    .filter(|event| {
+                        event.name.as_deref() == Some(std::ffi::OsStr::new("README.txt"))
+                    })
+                    .count();
+            }
+            Err(nix::errno::Errno::EAGAIN) => return Ok(readings),
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_check_reads_a_proven_tool_again_only_after_a_day() -> Result<(), Box<dyn Error>> {
+    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+    let top = scratch("tool-read-once")?;
+    let (root, data) = (top.join("project"), top.join("data"));
+    // A copy of its own: a link made by another test moves the times of the same files.
+    let tool = data.join("hard-eng/tools/shellcheck");
+    ws::copy_tree(
+        &ws::command::bun_dir()?.with_file_name("shellcheck"),
+        &tool,
+        true,
+    )?;
+    fs::create_dir_all(&root)?;
+    fs::write(root.join("run.sh"), "#!/bin/sh\necho start\n")?;
+    git(&root, &["init", "-q"])?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "base"])?;
+    let base = git(&root, &["rev-parse", "HEAD"])?;
+    let check = |line: &str| -> Result<std::process::Output, Box<dyn Error>> {
+        let mut text = fs::read_to_string(root.join("run.sh"))?;
+        text.push_str(&format!("echo {line}\n"));
+        fs::write(root.join("run.sh"), text)?;
+        Ok(ws::program()?
+            .env("XDG_DATA_HOME", &data)
+            .env_remove("HARD_ENG_TEST_DIGESTS")
+            .args(["check", "--base", &base])
+            .current_dir(&root)
+            .output()?)
+    };
+    let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+    let version = ws::single_entry(&tool)?.ok_or("shellcheck is not installed")?;
+    watch.add_watch(&version, AddWatchFlags::IN_OPEN)?;
+    // The times of a file written in the last second prove nothing yet.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    assert_eq!(
+        tool_readings(&watch, || check("one"))?,
+        1,
+        "the first check reads the tool"
+    );
+    assert_eq!(
+        tool_readings(&watch, || check("two"))?,
+        0,
+        "the next check reads it again"
+    );
+    let kept = data.join("hard-eng/install-stat");
+    for entry in fs::read_dir(&kept)? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|kind| kind != "pin") {
+            continue;
+        }
+        // A digest of the body in hex, then the body.
+        let bytes = fs::read(&path)?;
+        let mut index: serde_json::Value = serde_json::from_slice(bytes.get(64..).ok_or("short")?)?;
+        let written = index["written"].as_i64().ok_or("no written time")?;
+        index["written"] = serde_json::json!(written - 2 * 24 * 60 * 60);
+        let body = serde_json::to_vec(&index)?;
+        let mut aged = hard_eng::tools::sha256_hex(&body).into_bytes();
+        aged.extend(body);
+        fs::write(&path, aged)?;
+    }
+    assert_eq!(
+        tool_readings(&watch, || check("three"))?,
+        1,
+        "a reading of two days ago still counts"
+    );
+    Ok(())
+}

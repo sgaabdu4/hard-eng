@@ -16,6 +16,8 @@ pub(crate) use settings::{Packages, Verdicts, refuses_all};
 const FILE_BATCH: usize = 256;
 const READS: usize = 20;
 const FEW: usize = 32;
+/// A kept reading of a tool counts for a day, so a damage that keeps every time shows by the next.
+const DAY: i64 = 24 * 60 * 60;
 
 /// The checkout that `Disk::start` read, and its digest.
 static FIRST: std::sync::OnceLock<(PathBuf, String)> = std::sync::OnceLock::new();
@@ -347,6 +349,7 @@ impl Disk {
         }
         if let Some(old) = Index::load(&path)
             && old.matches(&current)
+            && current.written.saturating_sub(old.written) < DAY
         {
             return Ok(old.digest);
         }

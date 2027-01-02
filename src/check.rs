@@ -461,7 +461,7 @@ fn attempt(
 
     let (top, start) = (context.root.clone(), context.tree.clone());
     let moved_since = |now: &str| git::first_change(&top, &start, now);
-    let proof = tools::Proof::of(options.tools.is_turn_end);
+    let proof = tools::Proof::Stats;
     let others = languages::started(languages::Own {
         root: context.root.clone(),
         dir: context.dir.clone(),

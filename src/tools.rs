@@ -782,20 +782,14 @@ fn hash_files(files: &[(String, PathBuf)]) -> Result<String, ToolsError> {
 /// What proves the files of an installed tool.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Proof {
+    /// Every byte is read. Install and push ask for this.
     Content,
-    /// The last reading counts while the size, the times and the inode of each file are the same.
+    /// The last reading counts while the size, the times and the inode of each file are the same, for a day, on a
+    /// disk of this machine.
     Stats,
 }
 
 impl Proof {
-    pub(crate) fn of(is_turn_end: bool) -> Proof {
-        if is_turn_end {
-            Proof::Stats
-        } else {
-            Proof::Content
-        }
-    }
-
     pub(crate) fn path(
         self,
         lock: &Lock,
@@ -803,10 +797,40 @@ impl Proof {
         platform: &str,
         data: &Path,
     ) -> Result<PathBuf, ToolsError> {
-        let store =
-            (self == Proof::Stats).then(|| crate::store::Store::new(crate::store::results(data)));
+        let store = (self == Proof::Stats && is_local_disk(data))
+            .then(|| crate::store::Store::new(crate::store::results(data)));
         verified(lock, name, platform, data, store.as_ref())
     }
+}
+
+/// A network or user space disk can show old times for new bytes, so there every byte is read.
+#[cfg(target_os = "linux")]
+fn is_local_disk(data: &Path) -> bool {
+    use nix::sys::statfs::{
+        BTRFS_SUPER_MAGIC, EXT4_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, TMPFS_MAGIC, XFS_SUPER_MAGIC,
+    };
+    let Ok(found) = nix::sys::statfs::statfs(data) else {
+        return false;
+    };
+    [
+        BTRFS_SUPER_MAGIC,
+        EXT4_SUPER_MAGIC,
+        OVERLAYFS_SUPER_MAGIC,
+        TMPFS_MAGIC,
+        XFS_SUPER_MAGIC,
+    ]
+    .contains(&found.filesystem_type())
+}
+
+#[cfg(target_os = "macos")]
+fn is_local_disk(data: &Path) -> bool {
+    nix::sys::statfs::statfs(data)
+        .is_ok_and(|found| ["apfs", "hfs"].contains(&found.filesystem_type_name()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn is_local_disk(_: &Path) -> bool {
+    false
 }
 
 pub(crate) fn verified(
