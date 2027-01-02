@@ -205,3 +205,38 @@ fn with_no_named_or_pinned_browser_the_chrome_of_the_machine_judges_white_pages(
     assert!(out.contains("the page stays white for 1."), "{out}");
     Ok(())
 }
+
+/// The load of `/hang` takes longer than the browser waits for one order.
+#[test]
+fn a_page_that_answers_too_late_ends_only_its_own_load() -> Fine {
+    let reply = |late: bool| {
+        serve_asked(move |path, heads| match path {
+            "/hang" => {
+                if late && is_paint(heads) {
+                    std::thread::sleep(Duration::from_secs(25));
+                }
+                Reply::ok(QUICK)
+            }
+            "/slow" => Reply::ok(if late { HELD } else { QUICK }),
+            "/late.js" => {
+                std::thread::sleep(Duration::from_millis(1600));
+                Reply::ok("document.title = 'Beds';")
+            }
+            _ => Reply::none(),
+        })
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+    command
+        .args(["screen", "--base", &reply(false)?, "--head", &reply(true)?])
+        .args(["--route", "/hang", "--route", "/slow", "--width", "390"])
+        .env("XDG_DATA_HOME", data("paint-hang")?)
+        .args(screen_app::browser()?);
+    let out = lines(&mut command)?;
+    assert!(
+        out.contains("/hang at 390 px: the page stays white for more than 5 s")
+            && out.contains("/slow at 390 px: the page stays white for 1.")
+            && !out.contains("not judged: how long"),
+        "{out}"
+    );
+    Ok(())
+}

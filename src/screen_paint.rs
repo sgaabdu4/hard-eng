@@ -156,6 +156,17 @@ impl Chrome {
     }
 
     fn ask(&mut self, method: &str, given: &Value) -> Result<Value, String> {
+        self.ask_within(method, given, ANSWER_TIME)?
+            .ok_or_else(|| format!("the browser did not answer {method}"))
+    }
+
+    /// The answer, or none when it did not come in `wait`. An error only when the browser cannot go on.
+    fn ask_within(
+        &mut self,
+        method: &str,
+        given: &Value,
+        wait: Duration,
+    ) -> Result<Option<Value>, String> {
         self.last += 1;
         let id = self.last;
         let mut message = json!({"id": id, "method": method, "params": given});
@@ -168,19 +179,19 @@ impl Chrome {
             .write_all(&bytes)
             .and_then(|()| self.input.flush())
             .map_err(|_| "the browser stopped".to_owned())?;
-        let until = Instant::now() + ANSWER_TIME;
+        let until = Instant::now() + wait;
         loop {
             if is_given_up() {
                 return Err("stopped".into());
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(format!("the browser did not answer {method}"));
+                return Ok(None);
             }
             match self.told.recv_timeout(left.min(POLL_TIME)) {
                 Ok(answer) if answer["id"] == id => {
                     return if answer["error"].is_null() {
-                        Ok(answer["result"].clone())
+                        Ok(Some(answer["result"].clone()))
                     } else {
                         Err(format!("the browser refused {method}"))
                     };
@@ -237,7 +248,11 @@ impl Chrome {
     /// The milliseconds from the start of the load to the first content.
     fn first(&mut self, address: &str) -> Result<Load, String> {
         self.answers.clear();
-        let gone = self.ask("Page.navigate", &json!({"url": address}))?;
+        // A page that has not answered in the wait shows nothing, and the next pages still have their loads.
+        let asked = json!({"url": address});
+        let Some(gone) = self.ask_within("Page.navigate", &asked, WAIT)? else {
+            return Ok(Load::Blank);
+        };
         if gone["errorText"]
             .as_str()
             .is_some_and(|text| !text.is_empty())
