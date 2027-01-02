@@ -1,10 +1,5 @@
-#[cfg(target_os = "linux")]
-#[expect(dead_code, reason = "only the count of Git starts is read here")]
-mod counted;
 mod schema;
 mod scratch;
-#[cfg(target_os = "linux")]
-mod support;
 mod ws;
 
 use hard_eng::record::Outcome;
@@ -436,31 +431,38 @@ fn a_check_of_a_changed_appwrite_file_starts_git_to_read_the_base_only_as_often_
 /// How often one `check` starts Git to read texts, and which objects it asks for.
 #[cfg(target_os = "linux")]
 fn base_reads(repo: &ws::Repo) -> Result<(usize, Vec<String>), Box<dyn std::error::Error>> {
-    let watch = repo.root.with_file_name("watch");
-    let counted = counted::Counted::new(watch.clone())?;
-    let asked = watch.join("asked");
+    use std::os::unix::fs::PermissionsExt;
+    let bin = repo.root.with_file_name("counted-git");
+    fs::create_dir_all(&bin)?;
+    let (wrapper, log, asked) = (bin.join("git"), bin.join("log"), bin.join("asked"));
+    let old = std::env::var("PATH")?;
+    let (log_path, asked_path) = (
+        hard_eng::git::path_text(&log)?,
+        hard_eng::git::path_text(&asked)?,
+    );
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{log_path}'\ncase \"$*\" in *'cat-file --batch') t=$(mktemp) && cat >\"$t\" && cat \"$t\" >>'{asked_path}' && exec <\"$t\" && rm \"$t\" ;; esac\nPATH='{old}' exec git \"$@\"\n"
+        ),
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    fs::write(&log, "")?;
     fs::write(&asked, "")?;
-    counted.count_git(&format!(
-        "case \"$*\" in *'cat-file --batch') t=$(mktemp) && cat >\"$t\" && cat \"$t\" >>'{}' && exec <\"$t\" && rm \"$t\" ;; esac",
-        hard_eng::git::shown(&asked)
-    ))?;
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_hard-eng"));
-    command.args(["check", "--base", &repo.base, "--records"]);
-    let records = repo.records.with_file_name("counted-records");
-    if records.exists() {
-        fs::remove_dir_all(&records)?;
+    if repo.records.exists() {
+        fs::remove_dir_all(&repo.records)?;
     }
-    command.arg(records);
-    command
-        .env("XDG_DATA_HOME", &repo.xdg)
-        .current_dir(&repo.root);
-    let cost = counted.run(command, "")?;
-    let is_read = |start: &&String| start.ends_with("cat-file --batch");
+    let path = format!("{}:{old}", hard_eng::git::path_text(&bin)?);
+    repo.run_with_env("check", &[("PATH", &path)])?;
+    let reads = fs::read_to_string(log)?
+        .lines()
+        .filter(|start| start.ends_with("cat-file --batch"))
+        .count();
     let asked = fs::read_to_string(asked)?
         .lines()
         .map(str::to_owned)
         .collect();
-    Ok((cost.git.iter().filter(is_read).count(), asked))
+    Ok((reads, asked))
 }
 
 #[test]
