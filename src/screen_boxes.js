@@ -399,8 +399,10 @@
       const own = ownTexts.get(button) ?? [];
       if (!isButton && !isBadge(button, own)) continue;
       // A choice in a list reads like a line of text: its words start at the left, where a drawn button centres them.
-      const isListed = button.matches("button") && ["left", "start"].includes(style(button).textAlign);
-      if ((isButton && isListed) || button.innerText.trim().length > 40) continue;
+      const isListed =
+        button.matches("button") && ["left", "start"].includes(style(button).textAlign);
+      if ((isButton && isListed) || button.textContent.replace(/\s+/g, " ").trim().length > 40)
+        continue;
       const outer = box(button);
       const isInside = ({ rect }) =>
         rect.top > outer.top - 1 &&
@@ -408,7 +410,9 @@
         rect.left > outer.left - 1 &&
         rect.right < outer.right + 1;
       const texts = isButton
-        ? ink.filter((item) => item.kind === "text" && holds(button, item.element) && isInside(item))
+        ? ink.filter(
+            (item) => item.kind === "text" && holds(button, item.element) && isInside(item),
+          )
         : own.filter(isInside);
       // Parts that are laid out below each other, such as a name and a price, are no broken label.
       const parts = [...new Set(texts.map((item) => item.element))].filter(
@@ -424,8 +428,7 @@
       const lines = rects.filter(
         (rect, at) => at === 0 || rect.top >= rects[at - 1].bottom - rect.height / 2,
       );
-      if (lines.length > 1)
-        add(button, isButton ? "wrappedLabel" : "wrappedBadge", lines.length);
+      if (lines.length > 1) add(button, isButton ? "wrappedLabel" : "wrappedBadge", lines.length);
     }
   };
 
