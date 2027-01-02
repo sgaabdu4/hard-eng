@@ -1,7 +1,7 @@
 () => {
   // What the project writes keeps its words: controls, links, headings, labels, bars, code, drawings and icons. The rest is where data stands, such as a name in a row.
   const KEPT =
-    "button, a, nav, pre, code, kbd, samp, math, label, legend, caption, dt, summary, h1, h2, h3, h4, h5, h6, th, option, select, textarea, header, footer, script, style, svg, [aria-hidden=true], [role=heading], [role=banner], [role=navigation], [role=contentinfo], [role=button], [role=tab], [role=link], [role=option], [role=switch], [role=checkbox], [role=radio], [role=combobox], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]";
+    "button, a, nav, pre, code, kbd, samp, math, label, legend, caption, dt, summary, h1, h2, h3, h4, h5, h6, th, option, select, textarea, header, footer, script, style, svg, [aria-hidden=true], [role=heading], [role=columnheader], [role=rowheader], [role=tooltip], [role=banner], [role=navigation], [role=contentinfo], [role=button], [role=tab], [role=link], [role=option], [role=switch], [role=checkbox], [role=radio], [role=combobox], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]";
   // A font of icons draws a word as one sign. Only the first font counts: many plain stacks end in "Segoe UI Symbol".
   const ICONS = /icons?\b|symbols?\b|awesome/i;
   if (!document.body) return () => {};
@@ -23,7 +23,9 @@
       !owner.checkVisibility({ visibilityProperty: true, opacityProperty: true })
     )
       continue;
-    if (ICONS.test(getComputedStyle(owner).fontFamily.split(",")[0])) continue;
+    // Text that keeps its own line breaks is code, such as a line of an editor drawn in spans.
+    const style = getComputedStyle(owner);
+    if (style.whiteSpace === "pre" || ICONS.test(style.fontFamily.split(",")[0])) continue;
     let long = words;
     while (long.length < 60) long += ` ${words}`;
     const [before, after] = [text.nodeValue.match(/^\s*/)[0], text.nodeValue.match(/\s*$/)[0]];

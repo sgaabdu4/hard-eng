@@ -6,7 +6,7 @@
   "criteria": [
     {
       "id": "long-name",
-      "text": "A row that cannot wrap a long name is a new finding at 390 px that the base does not have; a page too wide already is told once, and a button, a cut row, a text for screen readers, a hidden text, code, a drawing, an icon, an editor and a date are no finding, while a row in a plain font stack is.",
+      "text": "A row that cannot wrap a long name is a new finding at 390 px that the base does not have; a page too wide already is told once, and a button, a cut row, a text for screen readers, a hidden text, code, an editor line, a grid header, a drawing, an icon, an editor and a date are no finding, while a row in a plain font stack is.",
       "proof": {
         "kind": "test",
         "file": "tests/screen_browser.rs",

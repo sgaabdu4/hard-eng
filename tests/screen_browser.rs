@@ -729,7 +729,7 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
     Ok(())
 }
 
-/// Fake data holds short names. A row that cannot wrap its name stands past a phone screen only with a long name, and the base, where the row fits, does not have that fault. A page that is too wide already is told once, and no long text is told on text that is no data: a button, a cut row, a text for screen readers, a hidden text, code, a drawing, an icon, an editor, a date. A plain stack of fonts keeps the check.
+/// Fake data holds short names. A row that cannot wrap its name stands past a phone screen only with a long name, and the base, where the row fits, does not have that fault. A page that is too wide already is told once, and no long text is told on text that is no data: a button, a cut row, a text for screen readers, a hidden text, code, an editor line, a grid header, a drawing, an icon, an editor, a date. A plain stack of fonts keeps the check.
 #[test]
 fn a_row_that_cannot_take_a_long_name_is_new_at_the_width_of_a_phone() -> Fine {
     let data = TempFolder::create("screen-long")?;
@@ -769,6 +769,10 @@ fn a_row_that_cannot_take_a_long_name_is_new_at_the_width_of_a_phone() -> Fine {
             "<div contenteditable style='white-space:nowrap'>Tile cutter</div>",
         ),
         ("/code", "<pre>npm run dev</pre>"),
+        (
+            "/lines",
+            "<div style='width:200px;overflow:hidden'><div style='white-space:pre'><span>const</span> <span>tools</span></div></div><div role=grid><div role=row><span role=columnheader style='white-space:nowrap'>Owner</span> <span role=columnheader style='white-space:nowrap'>Tool</span> <span role=columnheader style='white-space:nowrap'>Place</span></div></div>",
+        ),
         (
             "/unseen",
             "<p style='white-space:nowrap'><span style='visibility:hidden'>Sam</span> <span style='opacity:0'>Sam</span> <a href='#'>Tile cutter</a></p>",
