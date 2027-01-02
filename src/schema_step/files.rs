@@ -2,7 +2,7 @@
 
 use super::appwrite::LISTS;
 use super::folders::{Kind, is_config, is_in, kind};
-use super::{Dialect, Source, texts_at};
+use super::{Dialect, Source, now, texts_at};
 use crate::git::{self, Change};
 use crate::plain::{self, Object};
 use crate::work::{CheckError, has_modules_folder, io};
@@ -89,41 +89,41 @@ pub(super) fn source_base(
     source(path, text, |at| parts.get(at)?.clone())
 }
 
-/// The base text of each list that a config file of `befores` takes.
+/// The base text of each list that a config file of `befores` takes. A config file that is there
+/// but cannot be read is not judged, so no list is read for it.
 pub(super) fn parts_at(
     root: &Path,
     at_base: &BTreeMap<String, String>,
     befores: &BTreeMap<String, Option<String>>,
 ) -> Result<BTreeMap<String, Option<String>>, CheckError> {
-    let wanted: BTreeSet<String> = befores
+    let mut wanted = BTreeSet::new();
+    let configs = befores
         .iter()
-        .filter(|(path, _)| kind(path) == Some(Kind::Appwrite))
-        .filter_map(|(path, text)| Some(includes(path, text.as_deref()?)))
-        .flatten()
-        .filter_map(|(_, at)| at.ok())
-        .collect();
+        .filter(|(path, _)| kind(path) == Some(Kind::Appwrite));
+    for (path, text) in configs {
+        if let Some(text) = text
+            && !matches!(now(root, path)?, Some(Err(_)))
+        {
+            wanted.extend(
+                includes(path, text)
+                    .into_iter()
+                    .filter_map(|(_, at)| at.ok()),
+            );
+        }
+    }
     texts_at(root, at_base, wanted.into_iter())
 }
 
-/// The judged config files as the base held them. A config file that the change leaves alone holds
-/// no list that the change edits, so what moves out of such a list is new.
+/// The judged config files as the base held them.
 pub(super) fn configs_before(
-    changes: &[Change],
     befores: &BTreeMap<String, Option<String>>,
     parts: &BTreeMap<String, Option<String>>,
 ) -> Vec<Source> {
-    let is_changed = |path: &str| changes.iter().any(|change| change.path == path);
     let configs = befores
         .iter()
         .filter(|(path, _)| kind(path) == Some(Kind::Appwrite));
     configs
-        .filter_map(|(path, text)| {
-            let is_left = !is_changed(path);
-            Some(source(path, text.clone()?, |at| {
-                let part = parts.get(at).filter(|_| !(is_left && is_changed(at)));
-                part?.clone()
-            }))
-        })
+        .filter_map(|(path, text)| Some(source_base(path, text.clone()?, parts)))
         .collect()
 }
 
