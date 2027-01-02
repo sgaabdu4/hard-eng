@@ -193,7 +193,7 @@ A release, a deletion and a change of live data still wait for a person's yes: t
 
 **How this was measured:** [`evals/`](evals/) has 24 tasks for an agent: half are correct work, half hide a fault. Each one ran three times, and code graded the answers. 69 of 72 were right (25 December 2026).
 
-**How Hard Eng holds itself:** each new feature in its release notes needs a new test that fails on the last public version and passes on the new one. A version goes into main only after a run beside the last public one on the same real cases, with no row worse. Tests hold this page to the code too: its tables, counts, platforms and drawings.
+**How Hard Eng holds itself:** each new feature in its release notes needs a new test that fails on the last public version and passes on the new one. A version goes into main only after a run beside the last public one on the same real cases, with no row worse. Tests hold this page to the code too: its job table, tools, builds, key figures and drawings.
 
 **What stands behind it:** more than 200,000 lines of Rust in the program, and 5,000 tests that hold it.
 

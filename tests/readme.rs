@@ -324,8 +324,9 @@ fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
         let name = plain(name).replace("chrome", "chrome-headless-shell");
         tools.contains_key(&name)
             || crates.iter().any(|one| {
-                one.strip_prefix(&name)
-                    .is_some_and(|rest| rest.starts_with('-'))
+                one.strip_prefix(&name).is_some_and(|rest| {
+                    rest.is_empty() || (name.contains('-') && rest.starts_with('-'))
+                })
             })
     };
     let mut cells: Vec<&str> = job_rows()
@@ -385,6 +386,17 @@ fn the_limits_name_each_build_and_each_tool_that_misses_one() -> Tested {
         .filter(|(_, words)| !limits.contains(words))
     {
         faults.push(format!("## Limits does not say {words}"));
+    }
+    for line in limits.lines() {
+        let Some((_, lacking)) = line.split_once("no build for") else {
+            continue;
+        };
+        for (_, words) in PLATFORMS
+            .iter()
+            .filter(|(_, words)| lacking.contains(words))
+        {
+            faults.push(format!("## Limits says there is no build for {words}"));
+        }
     }
     let lock: Value = serde_json::from_str(include_str!("../tools.lock.json"))?;
     let tools = lock["tools"].as_object().ok_or("no tools")?;
