@@ -4,6 +4,9 @@ use hard_eng::delicate::is_delicate;
 fn a_path_with_a_word_for_rights_payments_or_data_is_delicate() {
     for path in [
         "src/auth/index.ts",
+        "src/webauthn/register.ts",
+        "src/preauth.ts",
+        "src/deauth.ts",
         "src/lib/APIAuth.ts",
         "lib/sign_in_page.dart",
         "src/SignIn.tsx",

@@ -33,7 +33,7 @@ fn holds(words: &[String], stems: &str, whole: &str) -> bool {
             .any(|word| whole.split_whitespace().any(|one| one == word))
 }
 
-/// Whether the word starts with a form of auth. An author and an authority give no right.
+/// Whether the word holds a form of auth. An author and an authority give no right.
 fn says_auth(word: &str) -> bool {
     let is_form = |rest: &str| {
         rest.starts_with("auth")
@@ -41,9 +41,8 @@ fn says_auth(word: &str) -> bool {
                 || rest.starts_with("authoriz")
                 || rest.starts_with("authoris"))
     };
-    ["", "o", "un", "re", "next", "basic"]
-        .iter()
-        .filter_map(|before| word.strip_prefix(before))
+    word.match_indices("auth")
+        .filter_map(|(at, _)| word.get(at..))
         .any(is_form)
 }
 

@@ -190,6 +190,9 @@ fn a_line_that_names_an_author_gets_no_rights_question() -> Tested {
         "export const c = useAuth();\n",
         "export const d = oauthClient;\n",
         "export const e = unauthorized();\n",
+        "export const h = await webauthn.verify(reply);\n",
+        "export const f = preauth(user);\n",
+        "export const g = deauth(user);\n",
     ]
     .iter()
     .enumerate()
