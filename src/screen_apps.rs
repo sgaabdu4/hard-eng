@@ -286,7 +286,7 @@ impl Asked {
         if let Some(file) = owed
             .layout
             .as_ref()
-            .filter(|_| !given.is_empty() && given.iter().all(|route| named(route) == "/"))
+            .filter(|_| given.iter().all(|route| named(route) == "/"))
         {
             self.is_stuck = true;
             self.problems.push(format!(
