@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "outcome": "A plain revert whose files are those of a recent commit of the base branch is judged by the rules on lost tests and covered lines against that commit, and names the commits it undoes.",
+  "outcome": "A plain revert whose files are those of a recent commit of the base branch is judged by the rules on lost tests and covered lines against that commit, and names the commits it undoes when a rule lets a finding go for them.",
   "scope": "The rules lost-check, removed-test and changed-lines-covered, and the lines that check and verify print. Every other job still judges against the base, and the recorded base does not change.",
   "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
   "flow": [

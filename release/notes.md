@@ -3,7 +3,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.48
 
 - **Client pictures:** the board add-on takes a picture that a client proposes as a wireframe: its content goes into our own design, which is shown for a yes before it is built, and no worker is asked to match it.
-- **Plain revert:** a change whose files are those of a recent commit of the base branch is judged by the rules on lost tests and on covered lines against that commit, and the commits it undoes are named; every other job still judges it against the base, and one more line brings all rules back.
+- **Plain revert:** a change whose files are those of a recent commit of the base branch is judged by the rules on lost tests and on covered lines against that commit, and the commits it undoes are named when a rule lets a finding go for them; every other job still judges it against the base, and one more line brings all rules back.
 - **Clean parts after a picked repair:** when a part's repair comes to the branch after a commit of the branch alone, the next list asks only what no clean round read; the read parts do not come back with that commit.
 - **Pins of a release:** a pin row that its own request into the base branch holds is judged in a release by that landing, so a release into main no longer refuses it because main lacks its test; a pin added later still needs its test at the base.
 - **Plan refusals in verify:** the local `verify` prints the `proof-failed` line of a changed criteria file that the run of the host would refuse with no test run, such as a pin whose test the base lacks, once every change is committed.
