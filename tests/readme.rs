@@ -3,7 +3,7 @@ mod command;
 use hard_eng::guides::PAGES;
 use hard_eng::jobs;
 use hard_eng::project::Project;
-use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde_json::{Map, Value};
 use std::error::Error;
 
@@ -77,18 +77,86 @@ fn each_page_that_the_readme_names_is_one_of_the_program() {
     assert_eq!(named.iter().find(unknown), None);
 }
 
-/// The cells of each row whose first cell is a name in back quotes.
-fn job_rows() -> Vec<Vec<&'static str>> {
-    let rows = README.lines().filter(|line| line.starts_with("| `"));
-    rows.map(|line| line.trim_matches('|').split('|').map(str::trim).collect())
+/// A table of the README, read by a Markdown reader: the part it stands in, its head and its rows, each cell as plain
+/// text with code in back quotes.
+struct Table {
+    part: String,
+    head: Vec<String>,
+    rows: Vec<Vec<String>>,
+}
+
+fn tables() -> Vec<Table> {
+    let mut tables: Vec<Table> = Vec::new();
+    let mut part = String::new();
+    let mut heading: Option<String> = None;
+    let mut row: Option<Vec<String>> = None;
+    for event in Parser::new_ext(README, Options::ENABLE_TABLES) {
+        match event {
+            Event::Start(Tag::Heading {
+                level: HeadingLevel::H2,
+                ..
+            }) => heading = Some(String::new()),
+            Event::End(TagEnd::Heading(HeadingLevel::H2)) => {
+                part = heading.take().unwrap_or_default();
+            }
+            Event::Start(Tag::Table(_)) => tables.push(Table {
+                part: part.clone(),
+                head: Vec::new(),
+                rows: Vec::new(),
+            }),
+            Event::Start(Tag::TableHead | Tag::TableRow) => row = Some(Vec::new()),
+            Event::End(TagEnd::TableHead) => {
+                if let (Some(table), Some(cells)) = (tables.last_mut(), row.take()) {
+                    table.head = cells;
+                }
+            }
+            Event::End(TagEnd::TableRow) => {
+                if let (Some(table), Some(cells)) = (tables.last_mut(), row.take()) {
+                    table.rows.push(cells);
+                }
+            }
+            Event::Start(Tag::TableCell) => {
+                if let Some(cells) = row.as_mut() {
+                    cells.push(String::new());
+                }
+            }
+            Event::Text(_) | Event::Code(_) => {
+                let words = match &event {
+                    Event::Code(code) => format!("`{code}`"),
+                    Event::Text(text) => text.to_string(),
+                    _ => String::new(),
+                };
+                if let Some(cell) = row.as_mut().and_then(|cells| cells.last_mut()) {
+                    cell.push_str(&words);
+                } else if let Some(title) = heading.as_mut() {
+                    title.push_str(&words);
+                }
+            }
+            _ => {}
+        }
+    }
+    tables
+}
+
+/// The rows of the tables of one part whose head starts with the word.
+fn rows_of(part: &str, first: &str) -> Vec<Vec<String>> {
+    tables()
+        .into_iter()
+        .filter(|table| table.part == part && table.head.first().is_some_and(|head| head == first))
+        .flat_map(|table| table.rows)
         .collect()
+}
+
+fn job_rows() -> Vec<Vec<String>> {
+    rows_of("Checks", "Job")
 }
 
 #[test]
 fn the_table_of_the_jobs_holds_each_job_where_it_runs() {
-    let mut shown: Vec<(&str, Option<&str>)> = job_rows()
+    let rows = job_rows();
+    let mut shown: Vec<(&str, Option<&str>)> = rows
         .iter()
-        .map(|cells| (cells[0].trim_matches('`'), cells.get(1).copied()))
+        .map(|cells| (cells[0].trim_matches('`'), cells.get(1).map(String::as_str)))
         .collect();
     let mut jobs = jobs::ALL.map(|job| (job, jobs::host_job(job))).to_vec();
     shown.sort_unstable();
@@ -113,11 +181,12 @@ fn the_readme_names_each_tool_that_the_program_brings() -> Tested {
     let lock: Value = serde_json::from_str(include_str!("../tools.lock.json"))?;
     let tools = lock["tools"].as_object().ok_or("no tools")?;
     let plain = |text: &str| text.to_lowercase().replace([' ', '-'], "");
-    let rows: Vec<&str> = README
-        .lines()
-        .filter(|line| line.starts_with('|'))
+    let cells: Vec<String> = tables()
+        .into_iter()
+        .flat_map(|table| table.rows)
+        .flatten()
         .collect();
-    let readme = plain(&rows.join("\n"));
+    let readme = plain(&cells.join("\n"));
     let missing: Vec<&String> = tools
         .keys()
         .filter(|tool| !PARTS.contains(&tool.as_str()))
@@ -151,7 +220,7 @@ fn crates() -> Result<Vec<String>, Box<dyn Error>> {
     Ok(names)
 }
 
-/// The grammars that ast-grep is built with.
+/// The grammars of the syntax tree: those that ast-grep is built with, and those that the program holds itself.
 fn grammars() -> Result<usize, Box<dyn Error>> {
     let cargo = cargo()?;
     let features = cargo
@@ -160,11 +229,16 @@ fn grammars() -> Result<usize, Box<dyn Error>> {
         .and_then(|found| found.get("features"))
         .and_then(toml::Value::as_array)
         .ok_or("Cargo.toml gives ast-grep-language no features")?;
-    Ok(features
+    let mut names: Vec<String> = features
         .iter()
         .filter_map(toml::Value::as_str)
+        .map(str::to_owned)
+        .chain(crates()?)
         .filter(|name| name.starts_with("tree-sitter-"))
-        .count())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    Ok(names.len())
 }
 
 /// Each addition pays for itself with a cut elsewhere.
@@ -177,14 +251,35 @@ fn the_readme_stays_small() {
     );
 }
 
+/// The text of a part, from its heading of level two to the next, as a Markdown reader finds them.
 fn part(heading: &str, faults: &mut Vec<String>) -> &'static str {
-    let Some((_, after)) = README.split_once(&format!("\n## {heading}\n")) else {
+    // Each heading of level two: its words, where it starts and where it ends.
+    let mut headings: Vec<(String, usize, usize)> = Vec::new();
+    let mut inside = false;
+    for (event, place) in Parser::new_ext(README, Options::ENABLE_TABLES).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Heading {
+                level: HeadingLevel::H2,
+                ..
+            }) => {
+                inside = true;
+                headings.push((String::new(), place.start, place.end));
+            }
+            Event::Text(text) | Event::Code(text) if inside => {
+                if let Some((words, _, _)) = headings.last_mut() {
+                    words.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::Heading(HeadingLevel::H2)) => inside = false,
+            _ => {}
+        }
+    }
+    let Some(found) = headings.iter().position(|(words, _, _)| words == heading) else {
         faults.push(format!("no part ## {heading}"));
         return "";
     };
-    after
-        .split_once("\n## ")
-        .map_or(after, |(inside, _)| inside)
+    let end = headings.get(found + 1).map_or(README.len(), |next| next.1);
+    README.get(headings[found].2..end).unwrap_or_default()
 }
 
 /// The number that stands right before the words, as digits with commas or as a word.
@@ -232,13 +327,13 @@ fn told(words: &str, faults: &mut Vec<String>) -> Option<usize> {
         .ok()
 }
 
-/// The figures of the row at the top, each standing between two stars.
-fn top_figures() -> Vec<&'static str> {
-    let row = README
-        .lines()
-        .find(|line| line.starts_with("| **"))
-        .unwrap_or_default();
-    row.split("**").skip(1).step_by(2).collect()
+/// The figures at the top: the head of the first table.
+fn top_figures() -> Vec<String> {
+    tables()
+        .into_iter()
+        .next()
+        .map(|table| table.head)
+        .unwrap_or_default()
 }
 
 #[test]
@@ -259,10 +354,7 @@ fn the_numbers_of_the_readme_follow_the_code() -> Tested {
         ));
     }
     same("the first figure", first, jobs::ALL.len(), &mut faults);
-    let parts = part("Checks", &mut faults)
-        .lines()
-        .filter(|line| line.starts_with("| **"))
-        .count();
+    let parts = rows_of("Checks", "Part").len();
     let told_parts = told(" parts of the work", &mut faults);
     same("parts of the work", told_parts, parts, &mut faults);
     let languages = grammars()?;
@@ -384,15 +476,18 @@ fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
                 })
             })
     };
-    let mut cells: Vec<&str> = job_rows()
-        .iter()
-        .filter_map(|cells| cells.get(2).copied())
-        .collect();
-    let stacks = stacks.lines().filter(|line| line.starts_with("| **"));
-    cells.extend(stacks.flat_map(|line| line.trim_matches('|').split('|').skip(1)));
-    let unknown: Vec<&str> = cells
+    let mut cells: Vec<String> = job_rows()
         .into_iter()
-        .flat_map(names)
+        .filter_map(|cells| cells.into_iter().nth(2))
+        .collect();
+    cells.extend(
+        rows_of("Stacks and tools", "Stack")
+            .into_iter()
+            .flat_map(|cells| cells.into_iter().skip(1)),
+    );
+    let unknown: Vec<&str> = cells
+        .iter()
+        .flat_map(|cell| names(cell))
         .filter(|name| !is_own(name) && !pinned(name))
         .collect();
     faults.extend(
@@ -530,16 +625,26 @@ fn is_wide(drawing: &str) -> bool {
         .find(|line| !line.is_empty() && !line.starts_with("%%"));
     let mut words = head.unwrap_or_default().split_whitespace();
     ["flowchart", "graph"].contains(&words.next().unwrap_or_default())
-        && ["LR", "RL"].contains(&words.next().unwrap_or_default())
+        && ["LR", "RL"].contains(&words.next().unwrap_or_default().trim_end_matches(';'))
 }
 
 /// Bold words of a drawing that name no command.
 const NOT_COMMANDS: [&str; 4] = ["build", "github", "hard eng", "hard-eng"];
 
-/// The ids that a drawing draws: a whole word right before `[`, `(` or `{`, or after `subgraph`, outside quoted labels.
+/// The lines of a drawing that are no comment, with no `;` at their end.
+fn lines_of(drawing: &str) -> impl Iterator<Item = &str> {
+    drawing
+        .lines()
+        .map(|line| line.trim().trim_end_matches(';'))
+        .filter(|line| !line.starts_with("%%"))
+}
+
+/// The ids that a drawing draws: a whole word right before `[`, `(` or `{`, or after `subgraph`, outside quoted labels
+/// and comments. A node that stands only in an edge is not counted: give each node that a class line names its shape.
 fn drawn(drawing: &str) -> Vec<String> {
     let mut ids = Vec::new();
-    for piece in drawing.split('"').step_by(2) {
+    let text: Vec<&str> = lines_of(drawing).collect();
+    for piece in text.join("\n").split('"').step_by(2) {
         let mut word = String::new();
         let mut last = String::new();
         for sign in piece.chars().chain([' ']) {
@@ -573,16 +678,29 @@ fn drawing_faults(drawing: &str, commands: &[String]) -> Vec<String> {
             }
         }
     }
-    let defined: Vec<&str> = drawing
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("classDef "))
+    let defined: Vec<&str> = lines_of(drawing)
+        .filter_map(|line| line.strip_prefix("classDef "))
         .filter_map(|rest| rest.split(' ').next())
+        .flat_map(|names| names.split(','))
         .collect();
+    // Each class given with the short form `A[a]:::name`, outside quoted labels.
+    let text: Vec<&str> = lines_of(drawing).collect();
+    let text = text.join("\n");
+    let short = text
+        .split('"')
+        .step_by(2)
+        .flat_map(|piece| piece.split(":::").skip(1))
+        .map(|after| {
+            let end = after
+                .find(|sign: char| !sign.is_ascii_alphanumeric() && sign != '_' && sign != '-')
+                .unwrap_or(after.len());
+            after.get(..end).unwrap_or_default()
+        });
+    for class in short.filter(|class| !defined.contains(class)) {
+        faults.push(format!("the class {class} is not defined"));
+    }
     let drawn = drawn(drawing);
-    for line in drawing
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("class "))
-    {
+    for line in lines_of(drawing).filter_map(|line| line.strip_prefix("class ")) {
         let Some((ids, class)) = line.split_once(' ') else {
             faults.push(format!("the class line {line} names no class"));
             continue;
@@ -625,25 +743,40 @@ fn a_class_line_of_an_id_that_only_ends_another_id_is_a_fault() {
     let commands = vec!["check".to_owned()];
     let drawing = "flowchart LR\n  A[\"<b>check</b>\"] ~~~ room[\"buttons\"]\n  classDef m fill:none\n  classDef room fill:none\n  class room room\n  class A m\n";
     assert_eq!(drawing_faults(drawing, &commands), Vec::<String>::new());
-    for planted in ["  class M,om m\n", "  class m m\n"] {
+    for planted in ["  class om m\n", "  class A,m m\n"] {
         let faults = drawing_faults(&format!("{drawing}{planted}"), &commands);
-        let first = planted
+        let last = planted
             .trim()
             .trim_start_matches("class ")
             .split([',', ' '])
-            .next()
+            .nth_back(1)
             .unwrap_or_default();
         assert!(
             faults
                 .iter()
-                .any(|fault| fault.contains(&format!("names {first},"))),
+                .any(|fault| fault.contains(&format!("names {last},"))),
             "{planted}: {faults:?}"
         );
     }
-    let bare = drawing.replace(" ~~~ room[\"buttons\"]", "");
     assert!(
-        drawing_faults(&bare, &commands)
-            .iter()
-            .any(|fault| fault.contains("no room"))
+        drawing_faults(
+            &format!("{drawing}  B[\"b\"]:::m\n  N[n]:::nope\n"),
+            &commands
+        )
+        .iter()
+        .any(|fault| fault.contains("the class nope is not defined"))
     );
+    let two = drawing.replace("classDef m fill:none", "classDef m,k fill:none");
+    assert_eq!(drawing_faults(&two, &commands), Vec::<String>::new());
+    let semi = drawing.replace("flowchart LR", "graph LR;");
+    assert_eq!(drawing_faults(&semi, &commands), Vec::<String>::new());
+    let bare = drawing.replace(" ~~~ room[\"buttons\"]", "");
+    for header in ["flowchart LR", "graph LR;", "flowchart RL;"] {
+        assert!(
+            drawing_faults(&bare.replace("flowchart LR", header), &commands)
+                .iter()
+                .any(|fault| fault.contains("no room")),
+            "{header}"
+        );
+    }
 }
