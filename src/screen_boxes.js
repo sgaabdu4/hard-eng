@@ -717,10 +717,12 @@
         action.closest("[title]"),
         ...action.querySelectorAll("[title]"),
       ];
+      // A count after the name need not be in it.
+      const whole = words.replace(/ ?\(?\d+\)?$/, "");
       const isGiven = holders.some((one) =>
         ["title", "aria-label"].some((name) => {
           const given = plain(one?.getAttribute(name));
-          return given !== "" && (given.includes(words) || words.startsWith(given));
+          return given !== "" && given.includes(whole);
         }),
       );
       if (

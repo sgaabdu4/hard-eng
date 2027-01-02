@@ -773,13 +773,19 @@ fn a_name_in_the_navigation_that_is_cut_and_given_nowhere_is_new() -> Fine {
         "<a href=/m style='display:block;padding:12px 0'><b>Ada</b><span style='display:block;{cut}'>Thanks, I will send the new numbers on Monday</span></a>"
     ));
     let wraps = bar(&link("", ""));
+    let short = bar(&link("title=Reports", cut));
+    let icon = bar(&link("", cut).replace("</a>", "<i title=Reports></i></a>"));
     let list = format!(
         "<div style='margin:16px;width:120px'>{}</div>",
         link("", cut)
     );
     judge(
         "is a name in the navigation that is cut",
-        &[("/cut", &bar(&link("", cut)))],
+        &[
+            ("/cut", &bar(&link("", cut))),
+            ("/short", &short),
+            ("/icon", &icon),
+        ],
         &[
             ("/titled", &titled),
             ("/counted", &counted),
