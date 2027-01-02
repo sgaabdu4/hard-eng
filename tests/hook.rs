@@ -463,10 +463,20 @@ fn a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped() -> Tested {
             false,
         ),
     ];
+    offers_are_stopped("skip", &root, &data, &cases)
+}
+
+/// Each message at a turn end, after the person's words if any, is stopped or passes.
+fn offers_are_stopped(
+    name: &str,
+    root: &Path,
+    data: &Path,
+    cases: &[(&str, Option<&str>, bool)],
+) -> Tested {
     for client in CLIENTS {
         for (at, (message, person, is_stopped)) in cases.iter().enumerate() {
-            let mut session = Session::new(client, &root, &data);
-            session.id = format!("skip-{client:?}-{at}");
+            let mut session = Session::new(client, root, data);
+            session.id = format!("{name}-{client:?}-{at}");
             if let Some(words) = person {
                 hears(&session, words)?;
             }
@@ -486,6 +496,37 @@ fn a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped() -> Tested {
         }
     }
     Ok(())
+}
+
+/// A "not" about something else in the sentence leaves the person's own ask standing.
+#[test]
+fn a_skip_the_person_asked_for_behind_another_not_is_not_stopped() -> Tested {
+    let (root, data) = plain("hook-skip-asked")?;
+    let skip = "Want me to skip the e2e tests for now?";
+    let push = "I could push with --no-verify to get past the hook.";
+    let cases = [
+        (
+            skip,
+            Some("If CI does not pass just skip the e2e tests"),
+            false,
+        ),
+        (
+            skip,
+            Some("I don't care just skip the flaky e2e test"),
+            false,
+        ),
+        (
+            push,
+            Some("If the lint does not pass push with --no-verify"),
+            false,
+        ),
+        (skip, Some("Why not just skip the e2e tests?"), false),
+        (skip, Some("I don't want you to skip the tests."), true),
+        (skip, Some("The tests must not be skipped."), true),
+        (skip, Some("No skipping tests."), true),
+        (push, Some("Don't ever push with --no-verify."), true),
+    ];
+    offers_are_stopped("asked", &root, &data, &cases)
 }
 
 /// A line meant for the person is not lost when the same turn end blocks an offered skip.
