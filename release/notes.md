@@ -3,6 +3,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.48
 
 - **Kept copies of keys:** before a command that can throw work away, a file that Git does not know or ignore and that is named like a key, a password file or a database (`.env`, `id_rsa`, `*.pem`, `*.p12`, `*.tfvars`, `*.sqlite`, a packed SQL dump and the like) is copied into a folder of its own that the next cleaning after a day removes, not after 14 days; the line names these files and asks to add them to .gitignore. The folder of all copies is closed to others again when it was open; a link or a folder of another account in its place, or a data folder that others may write, gets no copy.
+- **Size cap:** Hard Eng's own gate refuses a change that takes the Rust lines of src/ above 230,862 or of tests/ above 214,411 (today plus 5 %, in release/size-cap.txt), and says how many lines must go elsewhere; a raised cap is named, since only the owner raises it.
 
 ## New in 0.1.47
 

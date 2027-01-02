@@ -103,6 +103,7 @@ lint() {
     planned
     measured
     program_size
+    size_cap
 }
 
 # Commands that only tests start. This list may only get shorter.
@@ -395,6 +396,33 @@ program_size() {
     base=$(git merge-base HEAD origin/main 2>/dev/null) || return 0
     git diff --numstat "$base" -- . ':!tests' ':!features' |
         awk '$1 != "-" { added += $1; removed += $2 } END { printf "gate: program lines since origin/main: +%d -%d, net %+d\n", added, removed, added - removed }' >&2
+}
+
+# The lines of the Rust files of one folder, tracked or new: Git's * also takes the files of folders below.
+lines_of() {
+    git ls-files -co --exclude-standard -z -- "$1/*.rs" | xargs -0 sh -c '
+        for file; do
+            shift
+            [ ! -f "$file" ] || set -- "$@" "$file"
+        done
+        [ "$#" = 0 ] && echo 0 || cat "$@" | wc -l' sh | tr -d ' '
+}
+
+# Hard Eng may not grow past the caps that the owner set in release/size-cap.txt: what comes in takes lines out elsewhere.
+size_cap() {
+    [ -f release/size-cap.txt ] || return 0
+    for part in src tests; do
+        cap=$(awk -v p="$part" '$1 == p { print $2 }' release/size-cap.txt)
+        [ -n "$cap" ] || { echo "gate: release/size-cap.txt has no line $part <lines>." >&2; exit 1; }
+        has=$(lines_of "$part")
+        if [ "$has" -gt "$cap" ]; then
+            echo "gate: $part has $has lines of Rust, above its cap of $cap (release/size-cap.txt). Take out $((has - cap)) lines elsewhere (an unused part, a second way to do one thing); only the owner raises the cap." >&2
+            exit 1
+        fi
+        was=$(git show origin/main:release/size-cap.txt 2>/dev/null | awk -v p="$part" '$1 == p { print $2 }') || :
+        [ -z "$was" ] || [ "$cap" -le "$was" ] || echo "gate: the cap of $part goes from $was to $cap lines: that needs the owner's yes." >&2
+        echo "gate: $part has $has of $cap lines, $((cap - has)) left." >&2
+    done
 }
 
 # The settings of a person must not change what a list holds.

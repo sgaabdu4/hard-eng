@@ -859,6 +859,63 @@ fn commit_all(root: &Path, message: &str) -> Tested {
 }
 
 #[test]
+fn the_lint_part_refuses_rust_above_the_cap_of_its_folder_and_tells_a_raised_cap() -> Tested {
+    let world = World::new("gate-size-cap", &["one::works"])?;
+    let root = ruled(&world)?;
+    // Files of folders below count too, and so does a new file that Git does not track yet.
+    fs::create_dir_all(root.join("src/a"))?;
+    fs::write(root.join("src/a/b.rs"), "fn b() {}\nfn c() {}\n")?;
+    let count = |folder: &str| -> Result<usize, Box<dyn Error>> {
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "cat $(git ls-files -co --exclude-standard -- '{folder}/*.rs') | wc -l"
+            ))
+            .current_dir(&root)
+            .output()?;
+        Ok(String::from_utf8(out.stdout)?.trim().parse()?)
+    };
+    let (src, tests) = (count("src")?, count("tests")?);
+    fs::create_dir_all(root.join("release"))?;
+    let cap = root.join("release/size-cap.txt");
+    fs::write(&cap, format!("src {src}\ntests {tests}\n"))?;
+    commit_all(&root, "a cap")?;
+    git_in(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(
+        ran.err
+            .contains(&format!("gate: src has {src} of {src} lines, 0 left.")),
+        "{}",
+        ran.err
+    );
+    fs::write(root.join("src/a/new.rs"), "fn d() {}\n")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1));
+    let over = format!(
+        "gate: src has {} lines of Rust, above its cap of {src} (release/size-cap.txt). Take out 1 lines elsewhere",
+        src + 1
+    );
+    assert!(ran.err.contains(&over), "{}", ran.err);
+    fs::remove_file(root.join("src/a/new.rs"))?;
+    let one = fs::read_to_string(root.join("tests/one.rs"))?;
+    fs::write(root.join("tests/one.rs"), format!("{one}// more\n"))?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1));
+    assert!(ran.err.contains("gate: tests has "), "{}", ran.err);
+    fs::write(root.join("tests/one.rs"), one)?;
+    fs::write(&cap, format!("src {}\ntests {tests}\n", src + 5))?;
+    commit_all(&root, "a larger cap")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    let raised = format!(
+        "gate: the cap of src goes from {src} to {} lines: that needs the owner's yes.",
+        src + 5
+    );
+    assert!(ran.err.contains(&raised), "{}", ran.err);
+    Ok(())
+}
+
+#[test]
 fn the_lint_part_refuses_a_rule_that_names_no_test_and_has_no_question() -> Tested {
     let world = World::new("gate-rules", &["one::works"])?;
     let root = ruled(&world)?;
