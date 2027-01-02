@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "Claude Code sessions in this repository start on Opus 5.5, and a helper that asks for the alias opus, sonnet or haiku gets Opus 5.5, Sonnet 5.6 or Haiku 5.5 instead of the newest model of that name.",
-  "scope": "Only .claude/settings.json of this repository and one test. The program, its hooks and the settings it writes into projects stay as they are. Assumed: a session started with its own model (a flag or a project's thread setting) keeps that model; only the default and the aliases change.",
+  "scope": "Only .claude/settings.json of this repository and one test. The program, its hooks and the settings it writes into projects stay as they are. Assumed: a session started with its own model (a flag or a project's thread setting) keeps that model; only the default and the aliases change. Also: the test helper that starts a script it just wrote (tests/counted) tries again for up to 5 seconds while the file is busy, because GitHub's gate found a push test unsteady from that race (\"Text file busy\").",
   "undo": "Revert the commits of this request. Nothing outside Git.",
   "criteria": [
     {
