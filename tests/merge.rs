@@ -937,27 +937,12 @@ fn a_review_that_only_the_author_could_give_stops_with_the_step_for_a_person() -
     for (state, puts) in [(json!("blocked"), 0), (json!("clean"), 1)] {
         let answer = ask(&case, asked(state, 405, 1, alone.clone())?)?;
         answer.stopped("review-only-owner: ", puts);
-        let step = "set the required approvals of that branch to 0, and keep its required checks";
-        assert!(answer.err.contains(step), "{}", answer.err);
-        let shows = format!("`hard-eng branch-rules --repo {REPO} --base {BRANCH}`");
-        assert!(answer.err.contains(&shows), "{}", answer.err);
         assert!(
             answer.err.contains("Next step for a person"),
             "{}",
             answer.err
         );
         assert!(!answer.err.contains("not proved"), "{}", answer.err);
-    }
-    // The default branch needs no `--base`, whatever its name is.
-    for (default, is_named) in [(BRANCH, false), ("main", true)] {
-        let mut world = asked(json!("blocked"), 405, 1, alone.clone())?;
-        let repo = json!({"full_name": REPO, "default_branch": default});
-        let base = json!({"ref": BRANCH, "sha": world.base, "repo": repo});
-        world.extra = json!({"mergeable_state": "blocked", "base": base});
-        let answer = ask(&case, world)?;
-        answer.stopped("review-only-owner: ", 0);
-        let named = answer.err.contains(&format!("--base {BRANCH}`"));
-        assert_eq!(named, is_named, "{default}: {}", answer.err);
     }
     for (count, writers) in [
         (0, alone.clone()),
@@ -979,6 +964,32 @@ fn a_review_that_only_the_author_could_give_stops_with_the_step_for_a_person() -
     let answer = ask(&case, asked(json!("clean"), 409, 1, alone)?)?;
     answer.stopped("merge-refused: ", 1);
     assert!(!answer.err.contains("review-only-owner"), "{}", answer.err);
+    Ok(())
+}
+
+#[test]
+fn a_review_nobody_can_give_tells_to_ask_for_0_approvals_and_names_the_base() -> Tested {
+    let case = case("merge-only-owner-repair")?;
+    // The default branch needs no `--base`, whatever its name is.
+    for (default, base_words) in [
+        ("main", format!(" --base {BRANCH}")),
+        (BRANCH, String::new()),
+    ] {
+        let mut world = World {
+            rules: review_rule(1),
+            writers: json!([{"login": "author"}]),
+            ..standard(&case)?
+        };
+        let repo = json!({"full_name": REPO, "default_branch": default});
+        let base = json!({"ref": BRANCH, "sha": world.base, "repo": repo});
+        world.extra = json!({"mergeable_state": "blocked", "base": base});
+        let answer = ask(&case, world)?;
+        answer.stopped("review-only-owner: ", 0);
+        let step = "set the required approvals of that branch to 0, and keep its required checks";
+        assert!(answer.err.contains(step), "{default}: {}", answer.err);
+        let shows = format!("`hard-eng branch-rules --repo {REPO}{base_words}`");
+        assert!(answer.err.contains(&shows), "{default}: {}", answer.err);
+    }
     Ok(())
 }
 
