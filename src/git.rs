@@ -11,8 +11,11 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+mod grep;
 #[cfg(test)]
 mod join_test;
+
+pub(crate) use grep::{files_now_holding, paths_matching};
 
 const DIFF_OPTIONS: [&str; 4] = [
     "--no-renames",
@@ -1262,12 +1265,6 @@ fn present(root: &Path, paths: impl Iterator<Item = String>) -> Vec<String> {
 /// The files of the project, tracked or new, that hold one of these texts.
 pub(crate) fn paths_with(root: &Path, texts: &[&str]) -> Result<Vec<String>, GitError> {
     let found = files_now_holding(root, texts, &["."])?;
-    Ok(present(root, found.into_iter()))
-}
-
-/// As `paths_with`, for extended expressions without regard to case.
-pub(crate) fn paths_matching(root: &Path, expressions: &[&str]) -> Result<Vec<String>, GitError> {
-    let found = grep_files(root, &["-E", "-i"], expressions, &["."])?;
     Ok(present(root, found.into_iter()))
 }
 
@@ -4521,41 +4518,6 @@ pub(crate) fn words_standing<'a>(
     let lines = told.split(|byte| *byte == b'\n');
     let names = lines.filter_map(|line| std::str::from_utf8(line).ok());
     Ok(names.map(str::to_owned).collect())
-}
-
-/// The files of the working tree under `root` that hold one of the words, also new ones that Git does not ignore.
-pub(crate) fn files_now_holding(
-    root: &Path,
-    words: &[&str],
-    places: &[&str],
-) -> Result<Vec<String>, GitError> {
-    grep_files(root, &["-F"], words, places)
-}
-
-fn grep_files(
-    root: &Path,
-    how: &[&str],
-    words: &[&str],
-    places: &[&str],
-) -> Result<Vec<String>, GitError> {
-    let mut args = vec![
-        "grep",
-        "-l",
-        "-z",
-        "-a",
-        "--untracked",
-        "--no-full-name",
-        "--no-color",
-    ];
-    args.extend(how);
-    args.extend(words.iter().flat_map(|word| ["-e", word]));
-    args.push("--");
-    args.extend(places);
-    let output = git_output(root, &args, None)?;
-    if output.status.code() == Some(1) && output.stdout.is_empty() {
-        return Ok(Vec::new());
-    }
-    split_nul(&succeeded(&args, output)?)
 }
 
 /// The name that `plain_path` wrote as `text`.
