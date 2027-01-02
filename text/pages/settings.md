@@ -2,6 +2,8 @@
 
 `hard-eng.json` in the top folder. It is optional, but it needs `schema_version` when it is there.
 
+After a push of an Appwrite config file to staging or production, `hard-eng drift` with a key that can only read says if the live tables are the ones of the file.
+
 A wrong entry is named with what it takes. This example holds every setting but `dart`:
 
 ```json
@@ -28,7 +30,6 @@ A wrong entry is named with what it takes. This example holds every setting but 
 
 - `deploy_units`: `hard-eng units` and `hard-eng impact` need it.
 - `environments`: each has its settings that are not secret in `environments/<name>.json`.
-- Appwrite: after a push of the config file to staging or production, `hard-eng drift` with a key that can only read says if the live tables are the ones of the file.
 - `prepare`: runs on the hosted machine after the packages are installed. `prepare_variables` are repository variables of the host that it gets, never secrets.
 - `verify_minutes`: the time limit of the hosted job `verify`, 30 to 360 minutes; 30 without it. Install writes it into the workflow.
 - `packages`: folders with their own `package.json` and `bun.lock`, in a project with no `workspaces` and with a `package.json` at its root. A folder is named in letters, digits, spaces and `- _ . @ +`, because the name goes into the hosted jobs as it is. Each is judged and tested by itself, with its own `tsconfig.json`, `bunfig.toml` and installed packages; the root `tsconfig.json` should exclude them. `hard-eng install` writes an install of each into the hosted jobs, so run it again after you change the list.
