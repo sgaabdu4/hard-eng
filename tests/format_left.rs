@@ -266,6 +266,11 @@ fn a_mark_for_every_file_leaves_no_file_out_and_a_mark_on_a_folder_or_a_name_doe
         (top, "*.ts linguist-generated", own, true),
         (top, "**/*.ts linguist-vendored", own, true),
         (top, "[!h]*.ts linguist-generated", own, true),
+        (top, "[!a]*.ts linguist-generated", own, true),
+        (top, "[!o]*.ts linguist-vendored", own, true),
+        (top, "[[:lower:]]*.ts linguist-generated", own, true),
+        (top, "**/[!a]*.t? linguist-generated", own, true),
+        (top, "[!a]*s linguist-generated", own, true),
         (
             top,
             "packages/app-one/lib/generated/** linguist-generated",
@@ -273,6 +278,14 @@ fn a_mark_for_every_file_leaves_no_file_out_and_a_mark_on_a_folder_or_a_name_doe
             false,
         ),
         (top, "*.g.ts linguist-generated", suffixed, false),
+        (top, "**/generated/** linguist-generated", made, false),
+        (
+            top,
+            "packages/app-one/src/*.ts linguist-generated",
+            own,
+            false,
+        ),
+        (top, "long.ts linguist-generated", own, false),
         (inside, "* linguist-generated", made, false),
     ];
     let mut wrong = Vec::new();
@@ -310,9 +323,14 @@ fn a_mark_for_every_file_is_known_however_git_is_told_it() -> Fine {
     let folder = "packages/app-one/src/.gitattributes";
     // A mark on a folder makes Git be asked in the row of the file outside the tree.
     let some = "docs/** linguist-generated\n";
-    let rows: [(&[(&str, &str)], bool); 5] = [
+    let rows: [(&[(&str, &str)], bool); 7] = [
         (&[(top, "[attr]made linguist-generated\n*.ts made\n")], true),
         (&[(top, "\"*.ts\" linguist-generated\n")], true),
+        (&[(top, "\"[!a]*.ts\" linguist-generated\n")], true),
+        (
+            &[(top, "[attr]made linguist-generated\n[!a]*.ts made\n")],
+            true,
+        ),
         (&[(top, some), (info, "*.ts linguist-generated\n")], true),
         (
             &[(

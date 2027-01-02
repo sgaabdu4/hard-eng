@@ -123,6 +123,7 @@ mod look_back_store;
 mod lost_checks;
 mod machine_programs;
 mod made_images;
+mod mark_patterns;
 pub mod merge;
 mod missing;
 mod model_calls;

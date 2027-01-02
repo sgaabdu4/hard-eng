@@ -1,5 +1,6 @@
 use crate::by_tool::ByTool;
 use crate::git::{self, GitError};
+use crate::mark_patterns::Patterns;
 use crate::plain::first_of;
 use crate::{jobs, own_rules, tool_output};
 use std::collections::BTreeSet;
@@ -85,7 +86,7 @@ const FIRSTS: [char; 4] = ['a', 'm', 'z', '0'];
 
 /// The files that a mark names by their folder or name. Git says which files have a mark. A mark that each
 /// made-up file of the same ending has too, those beside the file and those at the top of the repository, is one
-/// for every file, and it leaves no file out.
+/// for every file, and it leaves no file out. So is a mark whose lines in the project have only broad patterns.
 fn marked(root: &Path, base: &str, files: &[String]) -> Result<BTreeSet<String>, GitError> {
     let has_mark = |text: &[u8]| {
         MARKS
@@ -124,11 +125,14 @@ fn marked(root: &Path, base: &str, files: &[String]) -> Result<BTreeSet<String>,
     asked.extend(files.iter().cloned());
     let given = git::attributes(root, &Vec::from_iter(asked), &MARKS)?;
     let has = |path: &String, mark: &str| given.contains(&(path.clone(), mark.to_owned()));
+    let mut patterns = Patterns::of(root, up.len() / "../".len(), &MARKS);
     let is_narrow = |file: &&String| {
         let probes = probes(file);
-        MARKS
-            .iter()
-            .any(|mark| has(file, mark) && !probes.iter().all(|probe| has(probe, mark)))
+        MARKS.iter().any(|mark| {
+            has(file, mark)
+                && !probes.iter().all(|probe| has(probe, mark))
+                && patterns.allow(file, mark)
+        })
     };
     Ok(files.iter().filter(is_narrow).cloned().collect())
 }
