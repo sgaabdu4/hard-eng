@@ -1394,6 +1394,25 @@ fn a_stack_base_in_the_settings_of_the_worktree_is_seen() -> Fine {
     Ok(())
 }
 
+#[test]
+fn the_last_value_of_a_stack_base_counts() -> Fine {
+    let project = lower_moved("push-stack-values")?;
+    let add = |base: &str| {
+        let key = "branch.upper.gh-merge-base";
+        git(&project.root, &["config", "--add", key, base])
+    };
+    add("lower")?;
+    add("main")?;
+    has(&project.push("upper")?, true, &["upper: pass"]);
+    add("lower")?;
+    has(
+        &project.push("upper")?,
+        false,
+        &["stands on lower in a stack"],
+    );
+    Ok(())
+}
+
 /// `check` judges the stack of the branch as the push does, and stops before any job when the push would be refused.
 #[test]
 fn check_stops_before_its_run_when_the_push_would_refuse_the_stack() -> Fine {

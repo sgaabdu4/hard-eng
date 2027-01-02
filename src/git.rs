@@ -2944,7 +2944,8 @@ pub(crate) fn request_bases(root: &Path) -> Result<Vec<(String, String)>, GitErr
             .strip_suffix(".gh-merge-base")?;
         Some((name.to_owned(), base.trim().to_owned()))
     });
-    Ok(found.collect())
+    // As Git and `gh` do, the last value of a name counts.
+    Ok(found.collect::<BTreeMap<_, _>>().into_iter().collect())
 }
 
 /// The address of each remote.
