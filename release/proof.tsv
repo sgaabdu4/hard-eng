@@ -23,3 +23,4 @@ Separate packages	separate_packages::each_job_runs_in_a_listed_folder_with_its_o
 Red runs catch faults	planted_run::a_fault_that_makes_the_run_end_red_with_every_test_passing_is_killed
 Own skills at a move	old_version::a_skill_whose_guide_the_project_changed_stays_whole
 Dart Decimate 0.0.86	tools::the_program_asks_for_dart_decimate_0_0_86
+Design with character	design_guide::the_direction_guide_of_unslop_is_read_before_a_first_page
