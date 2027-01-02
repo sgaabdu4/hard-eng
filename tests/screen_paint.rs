@@ -111,7 +111,9 @@ fn a_new_page_that_stays_white_past_the_wait_is_new() -> Fine {
 
 /// The white pass loads a page with no cache, so such a request is one of its own.
 fn is_paint(heads: &str) -> bool {
-    heads.to_ascii_lowercase().contains("cache-control: no-cache")
+    heads
+        .to_ascii_lowercase()
+        .contains("cache-control: no-cache")
 }
 
 /// A data folder with the screen tool and no pinned browser.
