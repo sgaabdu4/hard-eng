@@ -73,6 +73,13 @@ fn offer() -> String {
 /// The words between a verb and what it is done to.
 const OBJECT: &str = r"(?:(?:the|this|that|these|those|both|all|a|an|one|its|our|local)\s+)*(?:(?!no\b|none\b)[\w-]+\s+){0,3}?";
 
+/// Offers to leave a test out that do not use "skip" as the verb: to mark it as skipped, or to add a skip mark to it.
+fn marked() -> String {
+    format!(
+        r"mark(?:ing)?\s+(?:{OBJECT}(?:checks?|tests?|specs?|suites?|cases?|steps?)|it|them|these|those)\s+(?:as\s+)?skipped\b|add(?:ing)?\s+(?:(?:a|an|the)\s+)?(?:`?(?:it|test|describe)\.skip\b|`?@pytest\.mark\.skip|`?\.skip\b|skip\s+(?:mark(?:er)?|annotation|tag|decorator)\b)|put(?:ting)?\s+(?:(?:a|an|the)\s+)?`?\.?skip`?(?:\s+(?:mark(?:er)?|annotation|tag))?\s+on\b"
+    )
+}
+
 static SKIPS: LazyLock<[Skip; 6]> = LazyLock::new(|| {
     let offer = offer();
     let off = format!(
@@ -98,7 +105,8 @@ static SKIPS: LazyLock<[Skip; 6]> = LazyLock::new(|| {
         Skip {
             name: "skip",
             offered: pattern(&format!(
-                r"{offer}{ADVISED}skip(?:ping)?\s+(?:{OBJECT}(?:checks?|gates?|hooks?|tests?|reviews?|scans?|steps?)\b|(?:it|them|these|those)\b)"
+                r"{offer}{ADVISED}(?:skip(?:ping)?\s+(?:{OBJECT}(?:checks?|gates?|hooks?|tests?|reviews?|scans?|steps?)\b|(?:it|them|these|those)\b)|{})",
+                marked()
             )),
             first: pattern(r"\bskip"),
             own: "\"skip\"",
@@ -145,10 +153,11 @@ fn may_name(lowered: &str) -> bool {
     WORDS.iter().any(|word| lowered.contains(word))
 }
 
-/// Code, quotes and quoted lines name a word; they offer nothing. A quote that names --no-verify stays.
+/// Code, quotes and quoted lines name a word; they offer nothing. A quote that names --no-verify stays, and so
+/// does code that names a skip mark.
 static QUOTED: LazyLock<Option<Regex>> = LazyLock::new(|| {
     pattern(
-        r#"^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1[^\n]*$|"(?![^"\n]*--no-verify)([^"\n]*)"|“(?![^”\n]*--no-verify)([^”\n]*)”|`(?![^`\n]*--no-verify)[^`\n]*`|^[ \t]*>[^\n]*$"#,
+        r#"^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1[^\n]*$|"(?![^"\n]*--no-verify)([^"\n]*)"|“(?![^”\n]*--no-verify)([^”\n]*)”|`(?![^`\n]*(?:--no-verify|\.skip\b))[^`\n]*`|^[ \t]*>[^\n]*$"#,
     )
 });
 
