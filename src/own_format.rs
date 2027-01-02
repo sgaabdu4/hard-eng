@@ -19,7 +19,7 @@ pub(crate) struct Split {
 
 impl Split {
     pub(crate) fn of(root: &Path, base: &str, files: &[String]) -> Result<Split, GitError> {
-        let marked = marked(root, files)?;
+        let marked = marked(root, base, files)?;
         let has_words = |file: &&String| {
             git::project_text(root, file).is_some_and(|text| tool_output::is_generated(file, &text))
         };
@@ -80,9 +80,10 @@ impl Split {
     }
 }
 
-/// The files that a mark in `.gitattributes` names by their folder or name. A mark that every file of the
-/// same ending gets, from a line of the top `.gitattributes` with no folder in its pattern, is one for every file, and it leaves no file out.
-fn marked(root: &Path, files: &[String]) -> Result<BTreeSet<String>, GitError> {
+/// The files that a mark names by their folder or name. Git says which files have a mark. A mark that two
+/// made-up files of the same ending have too, one beside the file and one at the top of the repository, is one
+/// for every file, and it leaves no file out.
+fn marked(root: &Path, base: &str, files: &[String]) -> Result<BTreeSet<String>, GitError> {
     let has_mark = |text: &[u8]| {
         MARKS
             .iter()
@@ -98,41 +99,41 @@ fn marked(root: &Path, files: &[String]) -> Result<BTreeSet<String>, GitError> {
     if !is_marked {
         return Ok(BTreeSet::new());
     }
-    let top = std::fs::read_to_string(root.join(".gitattributes")).unwrap_or_default();
-    let given = git::attributes(root, files, &MARKS)?;
-    let is_narrow = |file: &&String| {
-        let name = Path::new(file.as_str())
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        let ending = Path::new(name)
+    let up = up_to_top(root);
+    let stem = format!("hard-eng-probe-{}", base.get(..12).unwrap_or(base));
+    let probes = |file: &String| {
+        let name = match Path::new(file)
             .extension()
-            .and_then(|ending| ending.to_str());
-        let made_up = ending.map_or_else(|| "own".to_owned(), |ending| format!("own.{ending}"));
-        MARKS.iter().any(|mark| {
-            given.contains(&((*file).clone(), (*mark).to_owned()))
-                && !is_for_every_file(&top, mark, &made_up)
-        })
+            .and_then(|ending| ending.to_str())
+        {
+            Some(ending) => format!("{stem}.{ending}"),
+            None => stem.clone(),
+        };
+        let beside = Path::new(file).with_file_name(&name);
+        let beside = beside.to_str().unwrap_or_default().to_owned();
+        [beside, format!("{up}{name}")]
+    };
+    // One start of Git answers for the files and the made-up names.
+    let mut asked: BTreeSet<String> = files.iter().flat_map(probes).collect();
+    asked.extend(files.iter().cloned());
+    let given = git::attributes(root, &Vec::from_iter(asked), &MARKS)?;
+    let has = |path: &String, mark: &str| given.contains(&(path.clone(), mark.to_owned()));
+    let is_narrow = |file: &&String| {
+        let [beside, top] = probes(file);
+        MARKS
+            .iter()
+            .any(|mark| has(file, mark) && !(has(&beside, mark) && has(&top, mark)))
     };
     Ok(files.iter().filter(is_narrow).cloned().collect())
 }
 
-/// Whether a line of the top `.gitattributes` sets `mark` with a pattern that has no folder and fits `name`, as it fits every file of that ending.
-fn is_for_every_file(text: &str, mark: &str, name: &str) -> bool {
-    text.lines().any(|line| {
-        let mut words = line.split_whitespace();
-        let Some(pattern) = words.next() else {
-            return false;
-        };
-        // `**/` in front fits every folder, as no folder does.
-        let pattern = pattern.trim_start_matches("**/");
-        if pattern.starts_with('#') || pattern.contains('/') {
-            return false;
-        }
-        let sets = words.any(|word| word == mark || word == format!("{mark}=true"));
-        let glob = globset::GlobBuilder::new(pattern)
-            .literal_separator(true)
-            .build();
-        sets && glob.is_ok_and(|glob| glob.compile_matcher().is_match(name))
-    })
+/// The way from the project folder up to the top of its repository, as `../` for each folder.
+fn up_to_top(root: &Path) -> String {
+    let Ok(place) = root.canonicalize() else {
+        return String::new();
+    };
+    let depth = place
+        .ancestors()
+        .position(|folder| folder.join(".git").exists());
+    "../".repeat(depth.unwrap_or(0))
 }
