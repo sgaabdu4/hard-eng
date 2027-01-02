@@ -221,6 +221,7 @@ UNSLOP_SECTION = {
     for heading in UNSLOP_SECTIONS
 }
 UNSLOP_LAST = "- [ ] Template check"
+BLANK_LINES = re.compile(r"\n{3,}")
 UNSLOP_ABOUT = (
     "Before a project's first page or a redesign: "
     "five lines that give its design its own character (unslop)"
@@ -481,7 +482,7 @@ def unslop_guide(commit: str, repository: str) -> tuple[str, bytes]:
             for line in section[0].split("\n")
             if "references/" not in line and "story video" not in line.lower()
         )
-        kept = re.sub(r"\n{3,}", "\n\n", kept).strip()
+        kept = BLANK_LINES.sub("\n\n", kept).strip()
         if not kept.removeprefix(heading).strip():
             refuse(f"unslop: the section {heading!r} is empty; read the new SKILL.md")
         parts.append(kept)

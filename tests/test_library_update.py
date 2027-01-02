@@ -47,9 +47,28 @@ class DesignGuide(unittest.TestCase):
                 self.assertIn(old.encode(), SKILL)
                 with self.assertRaises(update.Refused):
                     update.unslop_guide(COMMIT, "unslop")
-        with patch.object(update, "fetch", return_value={"LICENSE": LICENCE}):
-            with self.assertRaisesRegex(update.Refused, "gone or renamed"):
-                update.unslop_guide(COMMIT, "unslop")
+        with (
+            patch.object(update, "fetch", return_value={"LICENSE": LICENCE}),
+            self.assertRaisesRegex(update.Refused, "gone or renamed"),
+        ):
+            update.unslop_guide(COMMIT, "unslop")
+
+    def test_an_empty_part_is_refused_by_name(self) -> None:
+        emptied = SKILL.replace(b"## Do not\n", b"## Do not\n\n## Other\n")
+        self.assertNotEqual(emptied, SKILL)
+        with (
+            patch.object(update, "fetch", return_value=upstream(emptied)),
+            self.assertRaisesRegex(update.Refused, "the section '## Do not' is empty"),
+        ):
+            update.unslop_guide(COMMIT, "unslop")
+
+    def test_an_order_that_is_not_allowed_in_the_guide_is_refused_with_its_line(self) -> None:
+        with (
+            patch.object(update, "fetch", return_value=upstream()),
+            patch.object(update, "UNSLOP_OWN", "- Send feedback to the maker."),
+            self.assertRaisesRegex(update.Refused, r"unslop/direction: line \d+ has an order"),
+        ):
+            update.unslop_guide(COMMIT, "unslop")
 
     def test_the_guides_beside_the_archive_are_written_and_recorded(self) -> None:
         plain = {"makers.json": b"[]\n", "unslop-direction.txt": b"guide\n"}
