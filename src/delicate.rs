@@ -1,22 +1,32 @@
-/// A name with one of these parts holds rights, payments or data. Signs between the words do not count.
-const STEMS: &str = "auth billing checkout cookie coupon credential crypt invoice login logout migration middleware \
-    password paypal payment permission policies policy pricing privilege rbac refund schema secret security \
-    session signin signout signup stripe subscription tenant transaction workflow";
+/// A name with one of these parts holds sign-in, rights or payments. Signs between the words do not count.
+const RIGHT_STEMS: &str = "auth billing checkout cookie credential crypt invoice login logout password paypal payment permission \
+    policies policy privilege rbac refund secret security session signin signout signup stripe subscription tenant";
+/// These hold data, prices or a flow of the project.
+const DATA_STEMS: &str = "coupon middleware migration pricing schema transaction workflow";
 /// These count as a whole word only, because other words hold them too.
-const WORDS: &str = "access account accounts acl admin balance balances charge charges csrf database databases db discount discounts guard guards iam jwt \
-    jwts ledger money order orders pay payout payouts price prices prisma rls role roles rules seed \
-    seeds sql sso tax taxes token tokens wallet";
+const RIGHT_WORDS: &str = "acl admin csrf iam jwt jwts pay payout payouts rls role roles sso";
+const DATA_WORDS: &str = "access account accounts balance balances charge charges database databases db discount discounts guard \
+    guards ledger money order orders price prices prisma rule rules seed seeds sql tax taxes token tokens wallet";
 
 /// Whether a repair in this file is read with the whole change again.
 pub fn is_delicate(path: &str) -> bool {
     path.split('/').any(|part| {
         let words = words(part);
-        let joined = words.concat();
-        STEMS.split_whitespace().any(|stem| joined.contains(stem))
-            || words
-                .iter()
-                .any(|word| WORDS.split_whitespace().any(|one| one == word))
+        holds(&words, RIGHT_STEMS, RIGHT_WORDS) || holds(&words, DATA_STEMS, DATA_WORDS)
     })
+}
+
+/// Whether the words of one name say sign-in, rights or payments.
+pub(crate) fn holds_rights(words: &[String]) -> bool {
+    holds(words, RIGHT_STEMS, RIGHT_WORDS)
+}
+
+fn holds(words: &[String], stems: &str, whole: &str) -> bool {
+    let joined = words.concat();
+    stems.split_whitespace().any(|stem| joined.contains(stem))
+        || words
+            .iter()
+            .any(|word| whole.split_whitespace().any(|one| one == word))
 }
 
 /// The lower-case words of a name, cut at signs, at digits, and where a capital starts a word.

@@ -165,7 +165,13 @@ fn asks_nothing(name: &str, files: &[(&str, &str)]) -> Tested {
     assert_eq!(brief.places, Vec::<String>::new());
     assert!(!brief.text.contains("tell this failure"));
     let plain = format!("{BEFORE}Changed files:\n");
-    assert!(brief.text.contains(&plain), "{}", brief.text);
+    // A line about a session has the question of rights, which is another one.
+    let is_of_rights = brief.text.contains("Lines of this change touch sign-in");
+    assert!(
+        brief.text.contains(&plain) || is_of_rights,
+        "{}",
+        brief.text
+    );
     Ok(())
 }
 

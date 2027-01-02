@@ -1,7 +1,7 @@
 //! The questions of the review brief about rights, payments, uploads, personal data and messages that go out.
 
 use crate::added_places::{asked, is_test};
-use crate::delicate::words;
+use crate::delicate::{holds_rights, words};
 use crate::git::{self, ChangedText, GitError};
 use crate::rules;
 use crate::work::has_modules_folder;
@@ -19,8 +19,8 @@ const RIGHTS: &str = "Lines of this change touch sign-in, rights, payments, uplo
 const SENDS: &str = "This change touches code that sends messages, or code that starts alone. Follow each start that no person makes, such as a timer, a queue or a retry, to each message that it sends. When the job fails half way and starts again, which stored record keeps a person from getting the message again, and what limits the count? A limit in memory is none. Can a test or a staging run reach a real person? Report a place only when the answer is a defect:";
 
 const ENDS: &str = "ts tsx js jsx mjs cjs mts cts py dart swift kt go php rb rs java cs sql rules prisma vue svelte";
-const RIGHT_WORDS: &str = "authenticate authorize checkout cookie csrf impersonate invoice jwt login logout multipart oauth otp passcode passport password payment \
-    payments payout permission permissions privilege rbac refund role stripe tenant upload uploads";
+/// Words of uploads and personal data that `delicate` does not hold.
+const MORE_WORDS: &str = "impersonate multipart otp passcode passport upload uploads";
 const RIGHT_PAIRS: [&str; 26] = [
     "access token",
     "allow create",
@@ -190,10 +190,10 @@ fn touches_rights(line: &str) -> bool {
     let line = line.replace("role=\"", " ").replace("getByRole", "");
     let words = words(&line);
     let is_pair = |two: &[String]| RIGHT_PAIRS.contains(&two.join(" ").as_str());
-    words
-        .iter()
-        .any(|word| RIGHT_WORDS.split_whitespace().any(|one| one == word))
-        || words.windows(2).any(is_pair)
+    let is_right = |word: &String| {
+        holds_rights(std::slice::from_ref(word)) || MORE_WORDS.split(' ').any(|one| one == word)
+    };
+    words.iter().any(is_right) || words.windows(2).any(is_pair)
 }
 
 fn sends_a_message(line: &str) -> bool {
