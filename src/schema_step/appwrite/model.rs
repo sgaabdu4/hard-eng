@@ -7,7 +7,7 @@ use jsonc_parser::ast;
 use jsonc_parser::common::Ranged;
 use jsonc_parser::{CollectOptions, ParseOptions, parse_to_ast};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The names and numbers that lead to one entry of the file.
 pub(super) type At = Vec<(&'static str, usize)>;
@@ -99,8 +99,13 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
         project: text_of(&file, "projectId").map(str::to_owned),
         ..Model::default()
     };
+    // A database that is `enabled: false` is closed to all but the server, with its tables.
+    let mut closed = BTreeSet::new();
     for name in DATABASES {
-        for (at, id, _) in entries(&file, name, "$id", unread) {
+        for (at, id, entry) in entries(&file, name, "$id", unread) {
+            if is_disabled(entry) {
+                closed.insert(id);
+            }
             model.databases.insert(id.to_owned(), vec![(name, at)]);
         }
         if file.contains_key(name) {
@@ -125,7 +130,9 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
                     rights: Rights::default(),
                     has_unread: false,
                 });
-            table.rights.add(opens);
+            if !closed.contains(database) {
+                table.rights.add(opens);
+            }
             let unread_before = unread.len();
             for (column, key, value) in entries(entry, inner, "key", unread) {
                 let held = Column {
@@ -160,6 +167,10 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
         model.lists.insert("buckets", vec![("buckets", usize::MAX)]);
     }
     Ok(model)
+}
+
+pub(super) fn is_disabled(entry: &Object) -> bool {
+    entry.get("enabled").and_then(Value::as_bool) == Some(false)
 }
 
 pub(super) fn text_of<'a>(of: &'a Object, name: &str) -> Option<&'a str> {

@@ -1,9 +1,8 @@
 //! Which tables and buckets a change opens to everybody or to every signed-in person.
 
 use super::super::{OPEN_BUCKET, OPEN_TABLE, Told};
-use super::model::{At, Lines, Model};
+use super::model::{At, Lines, Model, is_disabled};
 use crate::plain::Object;
-use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,7 +108,7 @@ pub(super) fn rights(entry: &Object, mut at: At, of: &str, unread: &mut Vec<Stri
             }
         }
     }
-    if entry.get("enabled").and_then(Value::as_bool) == Some(false) {
+    if is_disabled(entry) {
         rights.open.clear();
     }
     rights

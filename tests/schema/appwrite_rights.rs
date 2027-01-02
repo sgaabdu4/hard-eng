@@ -367,3 +367,25 @@ fn what_another_config_file_opens_does_not_open_what_this_file_held_closed() -> 
         )],
     )
 }
+
+#[test]
+fn a_disabled_database_closes_its_tables_and_turning_it_on_is_found() -> Fine {
+    let shop = |enabled: bool| {
+        let open = table("orders", &["update(\"any\")"], "");
+        format!(
+            "{{ \"projectId\": \"shop\", \"tables\": [\n{open}\n], \"tablesDB\": [{{ \"$id\": \"main\", \"enabled\": {enabled} }}] }}\n"
+        )
+    };
+    let repo = shop_of("rights-database", &shop(false), &[])?;
+    assert_passes(&repo, &[shop(false) + "\n"])?;
+    assert_each(
+        &repo,
+        &[(
+            shop(true),
+            "appwrite.config.json:2 database-open-table",
+            "everybody can change rows",
+        )],
+    )?;
+    let repo = shop_of("rights-database-off", &shop(true), &[])?;
+    assert_passes(&repo, &[shop(false)])
+}

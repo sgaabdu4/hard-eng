@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A change to an Appwrite config file that newly lets every signed-in person change rows or files or read stored ones, or everybody add them, stops with the table or bucket, the permission and the fix.",
-  "scope": "The $permissions and enabled of tables, collections and buckets in Appwrite config files, judged against what this file held at the base, and against the other Appwrite config files of the base only for a table or bucket that this file did not hold. Functions, rowSecurity, fileSecurity, team, user and label roles, and open rights the base already holds, are left alone. Assumed: a role is open when it is any, guests, users or users/ with a status. Assumed: another base config file is read without the lists it takes from other files.",
+  "scope": "The $permissions and enabled of tables, collections and buckets, and the enabled of databases, in Appwrite config files, judged against what this file held at the base, and against the other Appwrite config files of the base only for a table or bucket that this file did not hold. Functions, rowSecurity, fileSecurity, team, user and label roles, and open rights the base already holds, are left alone. Assumed: a role is open when it is any, guests, users or users/ with a status. Assumed: another base config file is read without the lists it takes from other files.",
   "undo": "Revert the commits of this request; nothing outside Git changes.",
   "flow": [
     "flowchart LR\n  A[config<br/>change] --> B[removed and<br/>changed data<br/>is judged] --> C[pass or stop]",
@@ -96,6 +96,15 @@
         "kind": "test",
         "file": "tests/schema/appwrite_rights.rs",
         "test": "what_another_config_file_opens_does_not_open_what_this_file_held_closed"
+      }
+    },
+    {
+      "id": "disabled-database",
+      "text": "The tables of a disabled database count as closed, so turning it on with an open table is found, and disabling passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/appwrite_rights.rs",
+        "test": "a_disabled_database_closes_its_tables_and_turning_it_on_is_found"
       }
     }
   ]
