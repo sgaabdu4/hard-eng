@@ -18,6 +18,14 @@ static TOLD: LazyLock<Option<Regex>> = LazyLock::new(|| {
     )
 });
 
+/// Words of the person that name a skip without asking for it: a skip word at most three words after a negation, and a
+/// count of skipped tests in pasted output.
+static NOT_ASKED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    pattern(
+        r#"(?<![\w'’-])(?:never|don['’]t|do not|no|not|without)\s+(?:[\w'’-]+\s+){0,3}?[`"']?(?:skip[\w-]*|--no-verify|overrid\w*|waiv\w*|n/a(?![\w]))|\d+\s+skipped\b"#,
+    )
+});
+
 /// A name, what offers it, what of the person's words names it first, and how the answer names those words.
 struct Skip {
     name: &'static str,
@@ -127,12 +135,16 @@ pub(super) fn heard(session: &str, words: &str) {
     if !may_name(&lowered) {
         return;
     }
+    let asked = match NOT_ASKED.as_ref() {
+        Some(pattern) => pattern.replace_all(&lowered, " "),
+        None => lowered.as_str().into(),
+    };
     let slot = Slot::said(session);
     let mut named = said(&slot);
     let before = named.len();
     for skip in SKIPS.iter() {
         let is_new = !named.iter().any(|name| name == skip.name);
-        if is_new && hits(skip.first.as_ref(), &lowered) {
+        if is_new && hits(skip.first.as_ref(), &asked) {
             named.push(skip.name.to_owned());
         }
     }
