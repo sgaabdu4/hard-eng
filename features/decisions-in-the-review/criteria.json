@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A review names the accepted decisions of the project for the changed files.",
-  "scope": "The brief of a review. A project with no decision for the files gets no more text. Assumed: a decision that is accepted and superseded only in part still holds, also for the docs check. Assumed: a decision is only proposed when its status section or a status line above the first section says proposed or draft and no line of them says accepted, approved, adopted or implemented.",
+  "scope": "The brief of a review. A project with no decision for the files gets no more text. Assumed: a decision that is accepted and superseded only in part still holds, also for the docs check. Assumed: a decision is only proposed when its status section or a status line above the first section says proposed or draft and no line of them starts with accepted, approved, adopted or implemented, behind a list mark or a date.",
   "undo": "Revert the commit.",
   "criteria": [
     {

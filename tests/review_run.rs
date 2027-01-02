@@ -1219,10 +1219,20 @@ fn a_decision_is_only_proposed_when_no_line_of_its_status_accepts_it() -> Tested
     lab.commit("docs/adr/0004-states.md", &body)?;
     let none = format!("# Invoices\n\n## Decision\n\n{states}\nApplies to: `src/pay/`\n");
     lab.commit("docs/adr/0005-no-status.md", &none)?;
+    let dated = page("2026-01-20: Accepted\n\n2026-01-05: Proposed\n");
+    lab.commit("docs/adr/0000-dated.md", &dated)?;
+    // Only the first word of a line is its status.
+    lab.commit(
+        "docs/adr/0006-not-yet.md",
+        &page("Proposed (not yet accepted)\n"),
+    )?;
+    let later =
+        "# Invoices\n\nStatus: Proposed, to be implemented in Q3\n\nApplies to: `src/pay/`\n";
+    lab.commit("docs/adr/0007-later.md", later)?;
     lab.git(&["branch", "-f", "main"])?;
     lab.commit("src/pay/refund.ts", "export const most = 500;\n")?;
     let brief = lab.review(&[])?;
-    let told = "says that the decision ends:\n  docs/adr/0005-no-status.md (for src/pay/)\n  docs/adr/0004-states.md (for src/pay/)\n  docs/adr/0002-newest-first.md (for src/pay/)\n  docs/adr/0001-newest-last.md (for src/pay/)\n\n";
+    let told = "says that the decision ends:\n  docs/adr/0005-no-status.md (for src/pay/)\n  docs/adr/0004-states.md (for src/pay/)\n  docs/adr/0002-newest-first.md (for src/pay/)\n  docs/adr/0001-newest-last.md (for src/pay/)\n  docs/adr/0000-dated.md (for src/pay/)\n\n";
     assert!(brief.out.contains(told), "{brief:?}");
     Ok(())
 }
