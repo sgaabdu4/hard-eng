@@ -323,10 +323,11 @@ fn holds_for(text: &str) -> (Vec<(u32, &str)>, bool) {
         in_status |= status.as_deref() == Some("");
         let counts = is_own || in_status && counts_section;
         let told = status.or_else(|| in_status.then(|| bare(line)));
+        let told = told.filter(|_| counts);
         if is_followed(line) || told.as_deref().is_some_and(is_over) {
             return (Vec::new(), false);
         }
-        if let Some(told) = told.filter(|_| counts) {
+        if let Some(told) = told {
             // The status is the first word of its line, behind a list mark or a date. "Not yet accepted" accepts nothing.
             let first = told
                 .split(|c: char| !c.is_ascii_alphabetic())

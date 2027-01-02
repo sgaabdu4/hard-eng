@@ -1244,6 +1244,28 @@ fn a_decision_is_only_proposed_when_no_line_of_its_status_accepts_it() -> Tested
     Ok(())
 }
 
+/// The names of the decisions in `pages` that a change in src/pay/ is told of.
+fn decisions_named(name: &str, pages: &[(&str, &str)]) -> Result<Vec<String>, Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    for (page, text) in pages {
+        lab.commit(&format!("docs/adr/{page}.md"), text)?;
+    }
+    lab.git(&["branch", "-f", "main"])?;
+    lab.commit("src/pay/refund.ts", "export const most = 500;\n")?;
+    let brief = lab.review(&[])?;
+    let named = pages.iter().map(|(page, _)| *page);
+    let named = named.filter(|page| brief.out.contains(&format!("docs/adr/{page}.md (for")));
+    Ok(named.map(str::to_owned).collect())
+}
+
+#[test]
+fn a_state_listed_in_the_body_does_not_end_a_decision() -> Tested {
+    let page = "# Pay\n\n## Status\n\nAccepted\n\n## Decision\n\n- Status: asked/rejected/paid\n\nApplies to: `src/pay/`\n";
+    let named = decisions_named("review-decision-states", &[("0001-states", page)])?;
+    assert_eq!(named, ["0001-states"]);
+    Ok(())
+}
+
 #[test]
 fn a_plan_that_is_older_than_the_change_is_not_told_as_its_goal() -> Tested {
     let lab = Lab::new("review-old-goal")?;
