@@ -93,18 +93,6 @@ impl<'r> Effects<'r> {
                     let words = (!is_searched && !reading.is_function("cd")).then_some(rest);
                     moves.push(Move { at, words, until });
                 }
-                // `pushd` with one folder moves as `cd` does; a number turns its list of folders.
-                Some((first, rest))
-                    if first.text == "pushd"
-                        && !reading.is_function("pushd")
-                        && rest.first().is_some_and(|word| !word.text.starts_with('+')) =>
-                {
-                    moves.push(Move {
-                        at,
-                        words: Some(rest),
-                        until,
-                    });
-                }
                 Some((first, _)) if ["pushd", "popd"].contains(&&*first.text) => {
                     moves.push(Move {
                         at,
@@ -273,16 +261,6 @@ impl Before {
     }
 
     /// Notes that this command starts in another folder.
-    /// Notes that this command starts in the folder that `env -C` names, when plain words name it.
-    pub(super) fn entered_by(&self, word: &Word, cwd: Option<&Path>) -> Before {
-        let here = cwd.and_then(|cwd| self.folder.path(cwd));
-        let to = entered(std::slice::from_ref(word), here, self.sets_cdpath);
-        Before {
-            folder: to.map_or(Folder::Unknown, Folder::Literal),
-            ..self.clone()
-        }
-    }
-
     pub(super) fn moved(&self) -> Before {
         Before {
             folder: Folder::Unknown,

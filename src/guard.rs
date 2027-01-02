@@ -224,13 +224,8 @@ pub(crate) fn refusal_in(
                     }
                 }
                 let mut here = before.at(&effects, call.at, cwd);
-                let mut elsewhere = std::iter::once(&made)
-                    .chain(&carried)
-                    .filter_map(env_folder);
-                match (elsewhere.next(), elsewhere.next()) {
-                    (Some(Some(folder)), None) => here = here.entered_by(&folder, cwd),
-                    (Some(_), _) => here = here.moved(),
-                    (None, _) => {}
+                if std::iter::once(&made).chain(&carried).any(starts_elsewhere) {
+                    here = here.moved();
                 }
                 here.stands = store.inner(&store.folder_of(&reading, &made));
                 let around = cwd.map(|cwd| request::Surroundings { cwd, before: &here });
@@ -458,17 +453,6 @@ fn program(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-/// The folder where `env -C` starts the program, when it names one folder, and nothing when it names none.
-fn env_folder(call: &Call) -> Option<Option<Word>> {
-    let of_env = unwrap(&mut call.clone(), &mut Vec::new());
-    let mut named = of_env.into_iter().filter_map(|option| match option {
-        Argument::Value(flag, folder) if matches!(&*flag, "-C" | "--chdir") => Some(folder),
-        _ => None,
-    });
-    let first = named.next()?;
-    Some(named.next().is_none().then_some(first))
-}
-
 /// Whether `env -C` starts the program in another folder.
 fn starts_elsewhere(call: &Call) -> bool {
     let of_env = unwrap(&mut call.clone(), &mut Vec::new());
@@ -548,7 +532,9 @@ fn judge(
                 Ok(aliased) => texts.extend(aliased),
                 Err(refusal) => return Some(refusal),
             }
-            if git::alias_used_in(words, path_moved).is_some() && beside.writes_read(folder, &home)
+            let git_folder = git::moved_folder(words, folder);
+            if git::alias_used_in(words, path_moved).is_some()
+                && beside.writes_read((folder, git_folder.as_deref()), &home)
             {
                 return Some(Refusal::Named(WRITES_READ.to_owned()));
             }

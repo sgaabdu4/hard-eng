@@ -388,11 +388,16 @@ impl Beside {
 
     /// Whether a redirect of the command can write a file that the aliases of `folder` come from, or one in a folder
     /// of settings that the git call moves.
-    pub(super) fn writes_read(&self, folder: Option<&Path>, home: &Home) -> bool {
-        let Some(folder) = folder else {
+    /// `git_folder` is where the git call runs, after its `-C`.
+    pub(super) fn writes_read(
+        &self,
+        (folder, git_folder): (Option<&Path>, Option<&Path>),
+        home: &Home,
+    ) -> bool {
+        let (Some(folder), Some(git_folder)) = (folder, git_folder) else {
             return !self.targets.is_empty();
         };
-        let read: Vec<PathBuf> = files_of(folder, &home.lookup)
+        let read: Vec<PathBuf> = files_of(git_folder, &home.lookup)
             .iter()
             .map(|file| real(Path::new(file)))
             .collect();
@@ -403,14 +408,16 @@ impl Beside {
             .map(|(_, moved)| real(&folder.join(moved)))
             .collect();
         self.targets.iter().any(|target| {
-            if !target.is_known() {
-                // Only the known end of the name is compared, with a file of the same name that was read.
-                let end = target.text.rsplit('/').next().unwrap_or_default();
-                return read.iter().any(|file| {
-                    file.file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| could_be(end, name))
-                });
+            // Only the known end of the name is compared, with a file of the same name that was read.
+            let end = target.text.rsplit('/').next().unwrap_or_default();
+            let same_end = read.iter().any(|file| {
+                file.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| could_be(end, name))
+            });
+            // A relative name can be written from another folder than the one git runs in.
+            if !target.is_known() || same_end && !target.text.starts_with('/') {
+                return same_end;
             }
             let path = real(&folder.join(&target.text));
             read.contains(&path) || moved.iter().any(|moved| path.starts_with(moved))

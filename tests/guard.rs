@@ -792,6 +792,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     let bare = root.with_file_name("guard-alias-bare");
     git(&root, &["init", "-q", "--bare", &shown(&bare)])?;
     git(&bare, &["config", "alias.bp", "push -f origin main"])?;
+    git(&bare, &["config", "alias.sq", "!git bp"])?;
     let bare = shown(&bare);
     git(&root, &["config", "alias.a.b", "push -f origin main"])?;
     // A clone that the command names by its folder, whose alias names another alias of it.
@@ -807,12 +808,10 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     }
     // Git runs a shell alias from the top of the work tree, also from a folder below it.
     fs::create_dir_all(far.join("docs"))?;
-    fs::create_dir_all(root.join("sub"))?;
     git(&far, &["init", "-q", "inner"])?;
-    git(
-        &far.join("inner"),
-        &["config", "alias.fz", "push -f origin main"],
-    )?;
+    let inner = far.join("inner");
+    git(&inner, &["config", "alias.fz", "push -f origin main"])?;
+    git(&far, &["config", "include.path", "inc.cfg"])?;
     let far = shown(&far);
     let other = shown(&other);
     let root_text = shown(&root);
@@ -876,8 +875,9 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("cd \"$D\" && git status".to_owned(), None),
         (format!("git -C {far}/docs sz"), Some(BASE)),
         (format!("cd {far}/docs && git sz"), Some(BASE)),
-        ("env -C sub git st".to_owned(), None),
-        ("pushd sub && git st".to_owned(), None),
+        ("env -C sub git st".to_owned(), Some(HIDDEN)),
+        ("pushd sub && git st".to_owned(), Some(HIDDEN)),
+        (format!("git -C {bare} sq"), Some(BASE)),
         ("git submodule foreach 'git status'".to_owned(), None),
         (
             format!("git config alias.zq status && git -c r.p={far} for-each-repo --config=r.p zq"),
@@ -886,6 +886,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("git -c alias.zq=status -C \"$D\" zq".to_owned(), None),
     ];
     let written = [
+        format!("echo x > {far}/.git/inc.cfg && git -C {far} st"),
         format!("HOME={other} git lg -3 > {other}/inc"),
         format!("echo x > {other}/inc; HOME={other} git lg -3"),
         "F=.git/config; printf x >> \"$F\" && git st".to_owned(),
