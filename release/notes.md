@@ -4,6 +4,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 - **Re-run of failed jobs:** when a re-run of only the failed jobs leaves other jobs at their older attempt, `decide` names the way out: re-run all jobs of the run.
 - **Same cause:** the repair step of a review asks to repair each other place of the change with the same cause too, as the build guide says, and nothing else.
+- **Archive members:** a changed zip, tar or gzip file no longer stops on a member that it held before with the same name and bytes, and a member's path counts like a file path for the rules that judge paths.
 
 ## New in 0.1.47
 

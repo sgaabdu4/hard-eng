@@ -15,11 +15,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Cursor, Read};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use zip::ZipArchive;
+use zip::{CompressionMethod, ZipArchive};
 
 const FOUND_EXIT: i32 = 200;
 /// The scanner whose rules `WINDOWS` names.
@@ -145,6 +146,8 @@ pub struct File {
     pub is_name: bool,
     /// For a commit the text of the same file in the base. A secret there is sent already.
     pub sent: Arc<str>,
+    /// The path of a packed member as if it were a file, for the rules that judge a path.
+    pub judged_as: Option<String>,
 }
 
 impl File {
@@ -522,13 +525,14 @@ fn places(
         let line = lines.get(&(place.uri(), region.start_line))?;
         address::is_example_address(line, region.start_column, region.end_column)
     };
-    let is_id = |place: &Place, path: &str| {
+    let is_id = |place: &Place, path: &str, judged: &str| {
         let region = &place.physical_location.region;
         let line = lines.get(&(place.uri(), region.start_line))?;
         let start = address::offset(line, region.start_column)?;
         let end = address::offset(line, region.end_column)?;
         let is_one_line = region.start_line == region.end_line;
-        Some(is_one_line && named_value::is_no_secret(line, (start, end), path, is_test_code(path)))
+        let is_test = is_test_code(judged);
+        Some(is_one_line && named_value::is_no_secret(line, (start, end), path, is_test))
     };
     let mut read: BTreeMap<&str, Option<String>> = BTreeMap::new();
     let is_app_key = |place: &Place, path: &str| {
@@ -559,14 +563,13 @@ fn places(
                 before.insert(at);
                 continue;
             }
+            let judged = file.judged_as.as_deref().unwrap_or(&file.path);
             let is_made_up = match finding.rule_id.as_str() {
                 ADDRESS => opens_nothing(place) == Some(true),
                 MONGO => is_example_address(place) == Some(true),
-                PASSWORD => is_example(&file.path),
-                first_scan::GENERIC => is_id(place, &file.path) == Some(true),
-                FIREBASE => {
-                    has_firebase_name(&file.path) || is_app_key(place, &file.path) == Some(true)
-                }
+                PASSWORD => is_example(judged),
+                first_scan::GENERIC => is_id(place, &file.path, judged) == Some(true),
+                FIREBASE => has_firebase_name(judged) || is_app_key(place, judged) == Some(true),
                 _ => false,
             };
             // The scanner does not name the second part of such a secret, and that one can be new.
@@ -906,6 +909,8 @@ fn copy_changes(
     let mut shared = UNPACKED_BYTES;
     let held = tree.map(|tree| git::Held::of(root, tree)).transpose();
     let held = held.map_err(|error| error.0)?;
+    let known_now = |path| added.known.get(path).cloned().into_iter().collect();
+    let mut hashed: BTreeMap<Arc<[u8]>, BTreeSet<(String, String)>> = BTreeMap::new();
     let now = |(path, lines): (_, Option<BTreeSet<u32>>)| {
         let content = fs::read(root.join(path))
             .map_err(|error| format!("the changed file {path} cannot be read: {error}"))?;
@@ -924,9 +929,16 @@ fn copy_changes(
         let object = object.map(|(of, bytes)| {
             let all = (1..).zip(bytes.split(|byte| *byte == b'\n'));
             let lines = all.map(|(line, _)| line).collect();
-            (path, of, bytes, Some(lines), Arc::default())
+            (
+                path,
+                of,
+                bytes,
+                Some(lines),
+                Arc::default(),
+                known_now(path),
+            )
         });
-        let own = (path, None, content, lines, Arc::default());
+        let own = (path, None, content, lines, Arc::default(), known_now(path));
         Ok::<_, String>(std::iter::once(own).chain(object))
     };
     // One file at a time, because all of them together can be large.
@@ -942,10 +954,18 @@ fn copy_changes(
             one.content.clone(),
             one.lines.clone(),
             one.sent.clone(),
+            one.known.clone(),
         ))
     });
     for one in now.chain(earlier) {
-        let (path, commit, content, mut lines, sent): (_, Option<&str>, _, _, Arc<str>) = one?;
+        let (path, commit, content, mut lines, sent, known): (
+            _,
+            Option<&str>,
+            _,
+            _,
+            Arc<str>,
+            Vec<_>,
+        ) = one?;
         // A file that ten commits write counts one time for each of them, and not ten times for all.
         let mut for_commit = UNPACKED_BYTES;
         let budget = if commit.is_some() {
@@ -961,22 +981,64 @@ fn copy_changes(
         if packed {
             lines = None;
         }
-        let members = members.unwrap_or_default();
+        let (holes, mut members) = members.unwrap_or_default();
+        if !known.is_empty() {
+            for archive in &known {
+                hashed
+                    .entry(archive.clone())
+                    .or_insert_with(|| named_members(archive));
+            }
+            let mut names: BTreeMap<String, usize> = BTreeMap::new();
+            for name in members.iter().filter_map(|member| member.name.clone()) {
+                *names.entry(name).or_default() += 1;
+            }
+            // The same bytes hold the same members, so all below a known one are known too.
+            let mut below = 0;
+            members.retain(|member| {
+                if below > 0 {
+                    below -= 1;
+                    return false;
+                }
+                let Some(name) = member
+                    .name
+                    .as_ref()
+                    .filter(|name| names.get(*name) == Some(&1))
+                else {
+                    return true;
+                };
+                let one = (name.clone(), sha256_hex(&member.content));
+                let has = |archive| hashed.get(archive).is_some_and(|all| all.contains(&one));
+                let is_known = known.iter().any(has);
+                if is_known {
+                    below = member.below;
+                }
+                !is_known
+            });
+        }
         if is_key_store(Path::new(path)) || members.iter().any(|member| member.is_key_store) {
             here.insert((path.to_owned(), None, KEY_STORE.to_owned()));
         }
-        let members = members.into_iter().map(|member| member.content);
         let named = !packed && !has_packed_name(path);
-        let part = |added: Option<BTreeSet<u32>>, sent: Arc<str>| File {
-            path: path.to_owned(),
-            size: 0,
-            named: false,
-            added,
-            commit: commit.map(str::to_owned),
-            is_name: false,
-            sent,
+        let part =
+            |judged_as: &Option<String>, added: Option<BTreeSet<u32>>, sent: Arc<str>| File {
+                path: path.to_owned(),
+                size: 0,
+                named: false,
+                added,
+                commit: commit.map(str::to_owned),
+                is_name: false,
+                sent,
+                judged_as: judged_as.clone(),
+            };
+        let own_bytes = Member {
+            holes,
+            ..Member::unnamed(content)
         };
-        for bytes in std::iter::once(content).chain(members) {
+        for member in std::iter::once(own_bytes).chain(members) {
+            let name = member.name.as_deref();
+            let judged_as = name.and_then(|name| judged_path(path, name));
+            let mut bytes = member.content;
+            blank(&mut bytes, &member.holes);
             let text = unicode(bytes).map_err(|why| unread(why.to_owned()))?;
             here.extend(address_passwords(path, &text, lines.as_ref(), &sent));
             // Such a text is no secret, so it is not worth a new history.
@@ -985,7 +1047,7 @@ fn copy_changes(
             }
             let file = File {
                 named,
-                ..part(lines.clone(), sent.clone())
+                ..part(&judged_as, lines.clone(), sent.clone())
             };
             let name = file.copy_name();
             if named {
@@ -1004,19 +1066,19 @@ fn copy_changes(
                     let old = beside_its_name(&old).unwrap_or(old);
                     write(folder, &format!("m/{}", files.len()), &read_as_is(&old))?;
                 }
-                let file = part(lines.clone(), sent.clone());
+                let file = part(&judged_as, lines.clone(), sent.clone());
                 numbered(folder, &mut files, file, &read_as_is(&again))?;
             }
             if let Some(text) = without_zeros(&text) {
                 here.extend(address_passwords(path, &text, None, &sent));
-                let file = part(None, sent.clone());
+                let file = part(&judged_as, None, sent.clone());
                 numbered(folder, &mut files, file, &read_as_is(&text))?;
             }
         }
         if can_hold_a_key(path) {
             let file = File {
                 is_name: true,
-                ..part(None, Arc::default())
+                ..part(&None, None, Arc::default())
             };
             let copy = read_as_is(name_lines(path).as_bytes());
             numbered(folder, &mut files, file, &copy)?;
@@ -1147,6 +1209,14 @@ fn write(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
 struct Member {
     is_key_store: bool,
     content: Vec<u8>,
+    /// The name of the entry, behind the name of each entry that holds it.
+    name: Option<String>,
+    /// Where the content stands as it is in the bytes that hold this member.
+    at: Option<usize>,
+    /// The places in the content that hold its own members.
+    holes: Vec<Range<usize>>,
+    /// The number of members below this one. They follow it in the list.
+    below: usize,
 }
 
 impl Member {
@@ -1154,14 +1224,20 @@ impl Member {
         Member {
             is_key_store: false,
             content,
+            name: None,
+            at: None,
+            holes: Vec::new(),
+            below: 0,
         }
     }
 }
 
 type Members = Vec<Member>;
+/// The places in a packed file that hold its members, and the members at each depth.
+type Packed = (Vec<Range<usize>>, Members);
 
 // Each member of a zip, gzip or tar file, at each depth. `None` for a file that is not packed.
-fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Option<Members>, &'static str> {
+fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Option<Packed>, &'static str> {
     if CLOSED.iter().any(|start| bytes.starts_with(start)) {
         return Err("is packed in a form that the program cannot open");
     }
@@ -1182,13 +1258,61 @@ fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Option<Members>,
         found
     };
     let depth = depth.checked_sub(1).ok_or("is packed too many times")?;
+    let mut holes = Vec::new();
     let mut all = Vec::new();
-    for one in inner {
-        let deeper = members(&one.content, depth, budget)?;
+    for mut one in inner {
+        let (within, mut deeper) = members(&one.content, depth, budget)?.unwrap_or_default();
+        // A reader can give a false place, and the bytes there are then read nowhere else.
+        let place = one.at.map(|at| at..at.saturating_add(one.content.len()));
+        holes.extend(place.filter(|place| bytes.get(place.clone()) == Some(&one.content[..])));
+        one.holes = within;
+        one.below = deeper.len();
+        if let Some(outer) = &one.name {
+            for member in &mut deeper {
+                member.name = member.name.take().map(|name| format!("{outer}/{name}"));
+            }
+        }
         all.push(one);
-        all.extend(deeper.unwrap_or_default());
+        all.append(&mut deeper);
     }
-    Ok(Some(all))
+    Ok(Some((holes, all)))
+}
+
+/// The name and the hash of each member of a packed file. One that cannot be opened has none.
+fn named_members(bytes: &[u8]) -> BTreeSet<(String, String)> {
+    let mut budget = UNPACKED_BYTES;
+    let Ok(Some((_, members))) = members(bytes, PACKED_DEPTH, &mut budget) else {
+        return BTreeSet::new();
+    };
+    members
+        .into_iter()
+        .filter_map(|member| Some((member.name?, sha256_hex(&member.content))))
+        .collect()
+}
+
+/// The path of a member as if it were a file, only for a plain relative name.
+fn judged_path(archive: &str, name: &str) -> Option<String> {
+    let is_part = |part: &str| !["", ".", ".."].contains(&part);
+    let is_plain = !name.contains('\\') && name.split('/').all(is_part);
+    is_plain.then(|| format!("{archive}/{name}"))
+}
+
+/// Takes the text out of these places and keeps the number of each line.
+fn blank(bytes: &mut [u8], holes: &[Range<usize>]) {
+    for hole in holes {
+        let hole = bytes.get_mut(hole.clone()).into_iter().flatten();
+        for byte in hole.filter(|byte| **byte != b'\n') {
+            *byte = b' ';
+        }
+    }
+}
+
+/// Whether the bytes start or end as a gzip, zip or tar file does.
+pub(crate) fn looks_packed(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x1f\x8b")
+        || bytes.starts_with(b"PK\x03\x04")
+        || bytes.get(257..262) == Some(b"ustar")
+        || ends_as_zip(bytes)
 }
 
 fn tar_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'static str> {
@@ -1204,10 +1328,17 @@ fn tar_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'stat
             Err(_) => return Err(BROKEN),
         };
         let is_key_store = entry.path().is_ok_and(|path| is_key_store(&path));
+        let name = entry
+            .path()
+            .ok()
+            .and_then(|path| path.to_str().map(str::to_owned));
+        let at = usize::try_from(entry.raw_file_position()).ok();
         let content = unpacked(entry, budget)?;
         entries.push(Member {
             is_key_store,
-            content,
+            name,
+            at,
+            ..Member::unnamed(content)
         });
     }
     Ok((!entries.is_empty()).then_some(entries))
@@ -1238,10 +1369,15 @@ fn zip_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'stat
     }
     for place in 0..zip.len() {
         let entry = zip.by_index(place).map_err(|_| BROKEN)?;
-        let name = entry.name().map_err(|_| BROKEN)?;
+        let name = entry.name().map_err(|_| BROKEN)?.into_owned();
+        let is_stored = entry.compression() == CompressionMethod::Stored;
+        let at = entry.data_start().filter(|_| is_stored);
+        let at = at.and_then(|at| usize::try_from(at).ok());
         entries.push(Member {
-            is_key_store: is_key_store(Path::new(name.as_ref())),
-            content: unpacked(entry, budget)?,
+            is_key_store: is_key_store(Path::new(&name)),
+            name: Some(name),
+            at,
+            ..Member::unnamed(unpacked(entry, budget)?)
         });
     }
     Ok(Some(entries))

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "outcome": "A changed archive stops only on the members that the change or a commit brought, and the rules that judge a path judge a member as a file.",
+  "scope": "Only the secrets check of a working tree, a staged file and an earlier commit. Each member with a new name or new bytes is read whole. Assumed: the push check keeps reading each member of a pushed archive, so it can still stop on an unchanged one. Assumed: a member that changed counts all its lines, also those that it held before.",
+  "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart TD\n  change[Changed<br/>archive] --> all[Read each<br/>member]\n  all --> found[Finding at<br/>the archive]",
+    "flowchart TD\n  change[Changed<br/>archive] --> same{Same name<br/>and bytes<br/>as before?}\n  same -- yes --> skip[Not read<br/>again]\n  same -- no --> read[Read the<br/>member by<br/>its path]\n  read --> found[Finding at<br/>the archive]"
+  ],
+  "criteria": [
+    {
+      "id": "unchanged",
+      "text": "A zip, stored zip, tar or tgz that gets one new member passes while an old member holds a secret, and stops when a line of that old member is new.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/supply.rs",
+        "test": "a_member_of_an_archive_that_did_not_change_is_no_finding_again"
+      }
+    },
+    {
+      "id": "path",
+      "text": "A made-up password in a member under a skills folder passes, and in another member or in a name with .. it stops.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/supply.rs",
+        "test": "a_member_path_is_judged_as_the_path_of_a_file"
+      }
+    },
+    {
+      "id": "commits",
+      "text": "An earlier commit of an archive is named only for members that the base, the working tree and its parents do not hold.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/supply.rs",
+        "test": "an_earlier_commit_of_an_archive_answers_only_for_the_members_that_it_brought"
+      }
+    }
+  ]
+}

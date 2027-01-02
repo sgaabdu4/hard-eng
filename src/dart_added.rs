@@ -543,6 +543,7 @@ pub(crate) fn narrowed(
         added: Added {
             lines: kept,
             unknown: added.unknown.clone(),
+            known: added.known.clone(),
         },
         quiet,
     })
