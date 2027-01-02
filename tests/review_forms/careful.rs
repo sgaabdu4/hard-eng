@@ -88,6 +88,27 @@ fn personal_data_is_asked_about() -> Tested {
 }
 
 #[test]
+fn a_role_given_in_code_is_asked_about_and_one_of_a_tag_is_not() -> Tested {
+    let lab = Lab::new("careful-roles", &[])?;
+    for (path, text) in [
+        (
+            "src/team.py",
+            "User.objects.create(name=n, role=\"editor\")\n",
+        ),
+        (
+            "src/box.tsx",
+            "export const a = (\n  <div\n    role=\"note\"\n  />\n);\n",
+        ),
+        ("src/tag.ts", "export const a = '<p role=\"note\">';\n"),
+    ] {
+        lab.commit(&[(path, text)])?;
+    }
+    let text = lab.brief()?.text;
+    assert_eq!(places_of(&text, RIGHTS), ["src/team.py:1"], "{text}");
+    Ok(())
+}
+
+#[test]
 fn a_test_a_document_and_an_old_line_are_not_asked_about() -> Tested {
     let lab = Lab::new(
         "careful-free",

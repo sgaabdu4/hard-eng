@@ -89,7 +89,7 @@ pub(crate) fn questions(top: &Path, from: &str, to: &str) -> Result<String, GitE
         if !is_moved
             && text
                 .lines()
-                .any(|line| is_code(&path, line) && touches_rights(line))
+                .any(|line| is_code(&path, line) && touches_rights(&path, line))
         {
             rights.push(format!("  {path} (removed file)\n"));
         }
@@ -108,7 +108,9 @@ pub(crate) fn questions(top: &Path, from: &str, to: &str) -> Result<String, GitE
             sends.extend(first.map(|(number, _)| place(*number)));
             continue;
         }
-        let first = added.iter().find(|(_, line)| touches_rights(line));
+        let first = added
+            .iter()
+            .find(|(_, line)| touches_rights(&file.path, line));
         match first {
             Some((number, _)) => rights.push(place(*number)),
             None if loses_rights(&file) => {
@@ -180,11 +182,26 @@ fn is_code(path: &str, line: &str) -> bool {
 fn loses_rights(file: &ChangedText) -> bool {
     let left: BTreeSet<&str> = file.text.lines().map(str::trim).collect();
     let mut before = file.before().lines().map(str::trim);
-    before.any(|line| is_code(&file.path, line) && !left.contains(line) && touches_rights(line))
+    before.any(|line| {
+        is_code(&file.path, line) && !left.contains(line) && touches_rights(&file.path, line)
+    })
 }
 
-fn touches_rights(line: &str) -> bool {
-    let line = line.replace("role=\"", " ").replace("getByRole", "");
+/// A `role` of a markup tag says what a part of the screen is, and gives nobody a right.
+fn without_markup_roles(path: &str, line: &str) -> String {
+    let is_markup = [".tsx", ".jsx", ".vue", ".svelte", ".html"]
+        .iter()
+        .any(|end| path.ends_with(end));
+    let (code, tags) = match line.split_once('<') {
+        _ if is_markup => ("", line.to_owned()),
+        Some((code, tags)) => (code, format!("<{tags}")),
+        None => (line, String::new()),
+    };
+    format!("{code}{}", tags.replace("role=\"", " "))
+}
+
+fn touches_rights(path: &str, line: &str) -> bool {
+    let line = without_markup_roles(path, line).replace("getByRole", "");
     let words = words(&line);
     let is_pair = |two: &[String]| RIGHT_PAIRS.contains(&two.join(" ").as_str());
     let is_right = |word: &String| {
