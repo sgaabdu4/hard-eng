@@ -190,6 +190,10 @@ const RULES: &[(&str, &str)] = &[
         "the clients of this project get other servers. Write the entry in each list, or keep it switched off there",
     ),
     (
+        "settings-alias-live",
+        "type checks and tests that follow this path load the live settings. Point it at environments/local.json; the build picks the site itself",
+    ),
+    (
         "shellcheckrc-guard",
         "this setting switches a shell check off. Remove it and repair what the check reports",
     ),

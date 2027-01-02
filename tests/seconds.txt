@@ -74,6 +74,7 @@
 6 python_whole
 5 apps_deploy
 5 worker_first
+5 settings_alias
 5 foreign_files
 5 planted_run
 5 routes

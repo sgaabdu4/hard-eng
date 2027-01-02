@@ -215,6 +215,7 @@ mod service;
 mod service_call;
 mod service_record;
 mod service_run;
+mod settings_alias;
 mod settled_review;
 mod setup;
 mod short_folder;

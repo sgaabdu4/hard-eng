@@ -310,6 +310,8 @@ mod self_start;
 mod separate_packages;
 #[path = "../service.rs"]
 mod service;
+#[path = "../settings_alias.rs"]
+mod settings_alias;
 #[path = "../settled.rs"]
 mod settled;
 #[path = "../setup.rs"]
