@@ -6,6 +6,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **The failed row:** a criteria file that does not hold names the row that failed, not a row that passed.
 - **Reviews nobody can give:** branch-rules refuses a required review where the one account that can write could only approve itself, and a classic protection that administrators go around, and prints the repair, and merge points to it.
 - **bunx beside bun:** tools install writes bunx beside bun, so a CI step that calls bunx works. It closes a tools/bun that others can write, and refuses one of another account but root. A step of prepare now stops when bun cannot be named.
+- **CI proves for itself:** a run of the host reads no stored proof, so a file that a test leaves on a kept runner proves nothing.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.48/text/pages/update.md).
 

@@ -180,7 +180,7 @@ pub(crate) fn judge(
     head: &str,
     not_run: &mut Vec<String>,
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
-    judge_in(root, None, None, (base, start, head), not_run)
+    judge_in(root, None, None, (base, start, head), not_run, true)
 }
 
 /// Runs the regression rows of a request on the host, whose merge button asks only its own runs. The runs of a
@@ -200,6 +200,7 @@ pub(crate) fn judge_on_host(
         Some(bun),
         (base, &start, &head),
         &mut Vec::new(),
+        false,
     )?;
     let holds = judged.iter().all(|(_, fault)| fault.is_none());
     let has_service = |file: &str| -> Result<bool, CheckError> {
@@ -252,12 +253,14 @@ pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckEr
 
 /// `place`: a folder of the project whose files are the ones of `head`. Without one a checkout is made.
 /// `bun`: runs the rows whose run is not stored. Without it no test starts.
+/// `reads_store`: a stored pass counts. A run of the host reads none.
 fn judge_in(
     root: &Path,
     place: Option<&Path>,
     bun: Option<&Tool>,
     (base, start, head): (&str, &str, &str),
     not_run: &mut Vec<String>,
+    reads_store: bool,
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
     let changed = regression_run::changed(root, start, head)?;
     let mut judged = Vec::new();
@@ -283,7 +286,11 @@ fn judge_in(
         {
             continue;
         }
-        let stored = Proof::of(root, base, head, &file)?.stored(root);
+        let stored = if reads_store {
+            Proof::of(root, base, head, &file)?.stored(root)
+        } else {
+            None
+        };
         let is_stored = stored.is_some();
         not_run.extend(unrun(&file, &stored.unwrap_or_default()));
         let has_service = std::str::from_utf8(&body).is_ok_and(service::has_rows);
@@ -444,6 +451,7 @@ pub(crate) fn owed_at_push(
         None,
         (base, &start, head),
         &mut Vec::new(),
+        true,
     )? {
         let next = format!("Next step: run `{}`.", words(base, &file));
         let line = match fault {

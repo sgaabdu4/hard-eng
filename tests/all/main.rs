@@ -126,6 +126,8 @@ mod guides;
 mod hidden_errors;
 #[path = "../hook.rs"]
 mod hook;
+#[path = "../host_ignores_stored_proof.rs"]
+mod host_ignores_stored_proof;
 #[path = "../index.rs"]
 mod index;
 #[path = "../install.rs"]
