@@ -1385,6 +1385,13 @@ fn a_branch_below_rebased_onto_a_newer_default_branch_still_holds_this_one() -> 
     let old = "the base branch holds every change of origin/lower";
     let unset = "git config --unset branch.upper.gh-merge-base";
     has(&project.push("upper")?, false, &[old, unset]);
+    // A later commit of the default branch edits the same lines: the branch below has still landed.
+    run(&["switch", "-q", "main"])?;
+    project.commit("docs/shared.md", "a\nB\nc\nd\nE2\nf\ng\n")?;
+    run(&["push", "-q", "origin", "main"])?;
+    run(&["switch", "-q", "upper"])?;
+    run(&["rebase", "-q", "origin/main"])?;
+    has(&project.push("upper")?, false, &[old, unset]);
     run(&["config", "--unset", "branch.upper.gh-merge-base"])?;
     has(&project.push("upper")?, true, &["upper: pass"]);
     Ok(())
