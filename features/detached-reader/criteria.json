@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "outcome": "A reader in a detached checkout of the branch tip can hand in its review, and the points of a look reply refused as old are not lost.",
-  "scope": "review in a detached HEAD that is the tip of exactly one local branch; the brief line for a reader in another clone; the refusal of a look reply for an older brief. Two branches or none at HEAD, a rebase, and look in a detached HEAD are refused as before.",
+  "scope": "review in a detached HEAD that is the tip of exactly one local branch, when this repository printed the brief of that branch for this commit or a round of that branch read this commit; the brief line for a reader in another clone; the refusal of a look reply for an older brief. Two branches or none at HEAD, a detached HEAD with no such brief or round, a rebase, and look in a detached HEAD are refused.",
   "undo": "Revert the commits of this request.",
   "criteria": [
-    { "id": "detached-tip", "text": "A reader in a detached checkout of the tip of exactly one branch hands in to it; two branches are refused; the brief tells a reader in another clone to give its reply file to the writer.",
+    { "id": "detached-tip", "text": "A reader in a detached checkout of the tip of exactly one branch, whose brief this repository printed for that commit, hands in to it; two branches are refused; the brief tells a reader in another clone to give its reply file to the writer.",
       "proof": { "kind": "test", "file": "tests/review_run.rs", "test": "a_reader_in_a_detached_checkout_of_the_tip_hands_in_to_that_branch" } },
     { "id": "old-look-points", "text": "A look reply refused for the mark of an older brief prints its points.",
       "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_reply_refused_for_the_mark_of_an_older_brief_prints_its_points" } }

@@ -303,7 +303,7 @@ fn verify_counts_apart_the_rows_that_only_name_a_test_and_names_a_test_of_many_r
 }
 
 #[test]
-fn a_test_of_deno_proves_a_row_and_no_regression() -> Tested {
+fn a_test_of_deno_proves_a_row() -> Tested {
     let project = Project::new("plan-deno-test")?;
     let file = "functions/total.test.ts";
     let code = "Deno.test(\"adds a price\", () => {});\nDeno.test({\n  name: \"adds two\",\n  fn() {},\n});\n";

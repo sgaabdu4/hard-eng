@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "After a rebase or a join of the base, the review's counts by line still tell repair lines apart from lines of the first change, and must-fix points on old lines of an edited file are told to check new callers.",
-  "scope": "The words of the review after round 1 (told_origins) and the line classes in src/review_lines.rs. The step, the blocking points and the files that left the change stay the same. Assumed: Git's merge-tree replays round 1's change; where it cannot, every changed line counts as a repair, as before. Cost, counting every start of Git, one read of a blob included: each reading of the round lines after a rebase starts Git 4 more times than with no rebase, plus one read for each blob of each changed file with added lines; on the fixture of 3 changed files, one reading of two rounds starts Git 24 times in place of 14, of three rounds 27 in place of 17. Of the 4, 3 replay round 1 (open Git's object store 2, join the trees 1) and 1 lists the lines again from the replayed tree. One command replays round 1 one time, and reads the lines of the same read heads one time; a reply that stores its round reads them once more with its own head. The empty tree is Git's known id, with no start. A review with no rebase starts Git as before or less.",
+  "scope": "The words of the review after round 1 (told_origins) and the line classes in src/review_lines.rs. The step, the blocking points and the files that left the change stay the same. Assumed: Git's merge-tree replays round 1's change; where it cannot, every changed line counts as a repair, as before. Cost, counting every start of Git, one read of a blob included: each reading of the round lines after a rebase starts Git 4 more times than 0.1.45 did for the same rebased heads, which it did not replay, plus the second read of the two blobs of each changed file with added lines; on the fixture of 3 changed files, one reading of two rounds starts Git 24 times in place of 14, of three rounds 27 in place of 17. Of the 4, 3 replay round 1 (open Git's object store 2, join the trees 1) and 1 lists the lines again from the replayed tree. One command replays round 1 once for each newest merge base it reads against, and reads the lines of the same read heads one time: a brief replays once; a reply that stores its round reads the lines once more with its own head, and replays once more only when HEAD was rebased again since the last read head. The empty tree is Git's known id, with no start. A review with no rebase starts Git as before or less.",
   "undo": "Revert the commit of this request.",
   "criteria": [
     {
@@ -60,7 +60,7 @@
     },
     {
       "id": "replay-once",
-      "text": "A brief or a reply of a rebased review replays round 1's change one time, however often it reads the round lines.",
+      "text": "A brief, and a reply whose HEAD has the merge base of the last read head, replay round 1's change one time, however often they read the round lines.",
       "proof": {
         "kind": "test",
         "file": "tests/review_run.rs",
