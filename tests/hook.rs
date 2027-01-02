@@ -536,6 +536,12 @@ fn a_skip_the_person_asked_for_behind_another_not_is_not_stopped() -> Tested {
         (skip, Some("I don't want you to skip the tests."), true),
         (skip, Some("The tests must not be skipped."), true),
         (skip, Some("No skipping tests."), true),
+        (skip, Some("Don't you dare skip the tests."), true),
+        (skip, Some("Do not under any circumstances skip the e2e tests."), true),
+        (skip, Some("Under no circumstances are you to skip the e2e tests."), true),
+        (skip, Some("Don't forget to skip the e2e tests."), false),
+        (skip, Some("I don't mind if you skip the e2e tests."), false),
+        (skip, Some("Don't you think we should skip the e2e tests?"), false),
         (push, Some("Don't ever push with --no-verify."), true),
     ];
     offers_are_stopped("asked", &root, &data, &cases)

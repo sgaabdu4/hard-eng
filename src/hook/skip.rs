@@ -23,9 +23,11 @@ static TOLD: LazyLock<Option<Regex>> = LazyLock::new(|| {
 
 /// Words of the person that name a skip without asking for it: a negation right before the skip word, or before a verb
 /// of doing it, and a count of skipped tests in pasted output. A "not" elsewhere in the sentence says nothing of it.
+/// An order such as "never", "don't" or "must not" also refuses across a few words of the same clause. A comma or a
+/// word such as "just", "then" or "care" starts words that the order is not about.
 static NOT_ASKED: LazyLock<Option<Regex>> = LazyLock::new(|| {
     pattern(
-        r#"(?<![\w'’-])(?<!why )(?:never|don['’]t|do not|no|not|without)\s+(?:(?:just|ever|even|simply|really|be|get)\s+|(?:(?:want|need)\s+(?:you\s+|me\s+|us\s+)?|try\s+|allowed\s+)to\s+|(?:use|using|push|pushing|commit|committing|run|running|pass|passing|add|adding)\s+(?:(?:it|this|the)\s+)?(?:with\s+)?(?=[`"']?--no-verify)|skip(?:ping)?\s+(?:or|nor)\s+){0,3}[`"']?(?:skip[\w-]*|disabl\w*|bypass\w*|turn\w*\s+off|--no-verify|overrid\w*|waiv\w*|n/a(?![\w]))|\d+\s+skipped\b"#,
+        r#"(?<![\w'’-])(?<!why )(?:never|don['’]t|do not|no|not|without)\s+(?:(?:just|ever|even|simply|really|be|get)\s+|(?:(?:want|need)\s+(?:you\s+|me\s+|us\s+)?|try\s+|allowed\s+)to\s+|(?:use|using|push|pushing|commit|committing|run|running|pass|passing|add|adding)\s+(?:(?:it|this|the)\s+)?(?:with\s+)?(?=[`"']?--no-verify)|skip(?:ping)?\s+(?:or|nor)\s+){0,3}[`"']?(?:skip[\w-]*|disabl\w*|bypass\w*|turn\w*\s+off|--no-verify|overrid\w*|waiv\w*|n/a(?![\w]))|(?<![\w'’-])(?<!why )(?:never|don['’]t|do not|(?:must|should|shall|may|will) not|mustn['’]t|shouldn['’]t|under no circumstances)\s+(?:(?!(?:just|then|and|but|so|please|instead|if|care|mind|worry|matter|think|forget|hesitate|bother|wait)\b)[\w'’-]+[ \t]+){0,5}?[`"']?(?:skip[\w-]*|disabl\w*|bypass\w*|turn\w*\s+off|--no-verify|overrid\w*|waiv\w*)|\d+\s+skipped\b"#,
     )
 });
 
