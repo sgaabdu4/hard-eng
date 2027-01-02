@@ -3730,6 +3730,35 @@ fn a_quiet_return_before_the_first_check_is_a_switch_off() -> Result<(), Box<dyn
         "  });",
         "  if (!process.env.LOCAL_FAKE) return;",
         "});",
+        "test(\"in a try\", async ({ page }) => {",
+        "  try {",
+        "    if (!process.env.LOCAL_FAKE) return;",
+        "    expect(1).toBe(1);",
+        "  } finally {",
+        "    await page.close();",
+        "  }",
+        "});",
+        "test(\"in a block\", async () => {",
+        "  {",
+        "    if (!process.env.LOCAL_FAKE) return;",
+        "  }",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"in an outer if\", async () => {",
+        "  if (process.env.CI) {",
+        "    if (!process.env.LOCAL_FAKE) return;",
+        "  } else {",
+        "    if (!process.env.OTHER_FAKE) return;",
+        "  }",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"after a check in a try\", async () => {",
+        "  try {",
+        "    expect(1).toBe(1);",
+        "    if (!process.env.LOCAL_FAKE) return;",
+        "  } finally {",
+        "  }",
+        "});",
     ];
     let spec = repo.root.join("packages/shared/src/late.spec.ts");
     fs::write(spec, forms.join("\n") + "\n")?;
@@ -3741,7 +3770,8 @@ fn a_quiet_return_before_the_first_check_is_a_switch_off() -> Result<(), Box<dyn
         .filter_map(|line| line.split_once(" switch-off: "))
         .filter_map(|(place, _)| place.strip_prefix("packages/shared/src/"))
         .collect();
-    assert_eq!(found, ["late.spec.ts:4", "late.spec.ts:11"], "{errors}");
+    let expected = [4, 11, 28, 36, 42, 44].map(|line| format!("late.spec.ts:{line}"));
+    assert_eq!(found, expected, "{errors}");
     Ok(())
 }
 

@@ -818,27 +818,52 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
     {
         let body = field(function, "body")
             .filter(|body| opens_a_test(code, function) && body.kind() == "statement_block");
-        for statement in body.map(children).unwrap_or_default() {
-            // An `else` changes nothing: where the condition holds, the test still ends in the first branch.
-            let guard = Some(statement).filter(|node| node.kind() == "if_statement");
-            // The guard ends the test with a return, with or without a value, and checks nothing on its way.
-            let quiet = guard
-                .and_then(|guard| field(guard, "consequence"))
-                .filter(|then| !checks(*then))
-                .and_then(|then| match then.kind() {
-                    "statement_block" => children(then).last().copied(),
-                    _ => Some(then),
-                })
-                .filter(|last| last.kind() == "return_statement");
-            if let Some(quiet) = quiet {
-                rows.insert(quiet.start_position().row);
-            }
-            if checks(statement) {
-                break;
-            }
-        }
+        guard_rows(body.map(children).unwrap_or_default(), &checks, &mut rows);
     }
     on_rows(lines, &rows)
+}
+
+/// The rows of the returns that end a test with no check, among the statements that run before its first check, also in a
+/// try block, a block of its own or a branch of an outer `if`.
+fn guard_rows(
+    statements: Vec<Node<'_>>,
+    checks: &dyn Fn(Node<'_>) -> bool,
+    rows: &mut BTreeSet<usize>,
+) {
+    for statement in statements {
+        match statement.kind() {
+            "statement_block" => guard_rows(children(statement), checks, rows),
+            "try_statement" => {
+                let body = field(statement, "body").map(children);
+                guard_rows(body.unwrap_or_default(), checks, rows);
+            }
+            "if_statement" => {
+                // An `else` changes nothing: where the condition holds, the test still ends in the first branch.
+                // The guard ends the test with a return, with or without a value, and checks nothing on its way.
+                let quiet = field(statement, "consequence")
+                    .filter(|then| !checks(*then))
+                    .and_then(|then| match then.kind() {
+                        "statement_block" => children(then).last().copied(),
+                        _ => Some(then),
+                    })
+                    .filter(|last| last.kind() == "return_statement");
+                if let Some(quiet) = quiet {
+                    rows.insert(quiet.start_position().row);
+                }
+                let then = field(statement, "consequence").into_iter();
+                let other = field(statement, "alternative").map(children);
+                guard_rows(
+                    then.chain(other.unwrap_or_default()).collect(),
+                    checks,
+                    rows,
+                );
+            }
+            _ => {}
+        }
+        if checks(statement) {
+            break;
+        }
+    }
 }
 
 fn on_rows<'l>(lines: Vec<&'l AddedLine>, rows: &BTreeSet<usize>) -> Vec<&'l AddedLine> {
