@@ -366,8 +366,10 @@ pub(super) struct Beside {
     pub(super) written: bool,
     /// The files that the redirects of the command write.
     pub(super) targets: Vec<Word>,
-    /// Each program beside the git calls only reads, and no shell text of its own runs.
-    pub(super) others_read: bool,
+    /// Each program beside the git calls only reads, and no shell text of its own runs. Found only for a command whose
+    /// git call uses an alias, with whether a call of the alias comes again.
+    pub(super) others_read: std::cell::OnceCell<(bool, bool)>,
+    pub(super) command: std::rc::Rc<str>,
 }
 
 impl Beside {
@@ -386,8 +388,23 @@ impl Beside {
             alone: command.contains("HOME=") && reads_only(command),
             written: writes_settings(command),
             targets,
-            others_read: others_read(command),
+            others_read: std::cell::OnceCell::new(),
+            command: command.into(),
         }
+    }
+
+    /// Whether each other program of the command only reads, and each other git call only reads.
+    pub(super) fn others_read(&self) -> bool {
+        self.others_read
+            .get_or_init(|| others_read(&self.command))
+            .0
+    }
+
+    /// Whether the command calls its alias more than once, so that a first call can change what a later one runs.
+    pub(super) fn alias_again(&self) -> bool {
+        self.others_read
+            .get_or_init(|| others_read(&self.command))
+            .1
     }
 
     /// Whether a redirect of the command can write a file that the aliases of `folder` come from, or one in a folder
@@ -550,52 +567,110 @@ fn reads_only(command: &str) -> bool {
 }
 
 /// Whether each program of the command other than git only reads, so that none can change a file before Git reads
-/// its settings. A shell, `eval` or a program the guard does not know may write.
-fn others_read(command: &str) -> bool {
-    if command.contains("GIT_WORK_TREE") {
-        return false;
+/// its settings. A shell, `eval`, a text that a program runs, a program the guard does not know, or a second alias may
+/// write.
+fn others_read(command: &str) -> (bool, bool) {
+    // These name a program that a reader or Git starts.
+    if ["GIT_WORK_TREE", "LESSOPEN", "LESSCLOSE", "PAGER"]
+        .iter()
+        .any(|name| command.contains(name))
+    {
+        return (false, false);
     }
     let Ok(reading) = super::shell::read(command) else {
-        return false;
+        return (false, false);
     };
-    reading.calls.iter().all(|call| {
+    // A program of Git's own name may not run where the command gives Git another PATH.
+    let moved = command.contains("PATH") || command.contains("env");
+    let mut alias = (None, 0);
+    let read = reading.calls.iter().all(|call| {
         let mut call = call.clone();
-        super::unwrap(&mut call, &mut Vec::new());
+        let mut texts = Vec::new();
+        super::unwrap(&mut call, &mut texts);
         let Some((first, words)) = call.words.split_first() else {
-            return true;
+            return texts.is_empty();
         };
         let writes_with = |flags: &[&str]| {
             words
                 .iter()
                 .any(|word| flags.iter().any(|flag| word.text.starts_with(flag)))
         };
-        match super::program(&first.text) {
-            "git" => git_reads(words),
-            "less" => !writes_with(&["-o", "-O", "--log"]),
-            "sort" => !writes_with(&["-o", "--output"]),
-            "mktemp" => true,
-            name => super::record::only_reads(name),
-        }
-    })
+        texts.is_empty()
+            && match super::program(&first.text) {
+                "git" => git_reads(words, (moved, &mut alias)),
+                "less" => !writes_with(&["-o", "-O", "--log"]),
+                "sort" => !writes_with(&["-o", "--output"]),
+                "rg" => !writes_with(&["--pre"]),
+                "tree" => !writes_with(&["-o"]),
+                "bat" => !writes_with(&["--pager", "--paging"]),
+                "mktemp" => true,
+                "uniq" => {
+                    words
+                        .iter()
+                        .filter(|word| !word.text.starts_with('-'))
+                        .count()
+                        < 2
+                }
+                name => super::record::only_reads(name),
+            }
+    });
+    (read, alias.1 > 1)
 }
 
 /// Whether a git call beside an alias changes no file that Git reads before the alias, as far as other rules do not
-/// judge it: a read, an alias or a program beside Git that the guard follows, or `git config`.
-fn git_reads(words: &[Word]) -> bool {
-    // Their commands are judged as texts of their own, and a write of settings by its own rules.
-    const FOLLOWED: [&str; 5] = [
-        "config",
+/// judge it: a read, a read of settings or a set alias, a program beside Git that the guard follows, or a call of the
+/// one alias of the command.
+fn git_reads(words: &[Word], (moved, alias): (bool, &mut (Option<String>, usize))) -> bool {
+    // Their commands are judged as texts of their own.
+    const FOLLOWED: [&str; 4] = [
         "submodule",
         "for-each-repo",
         "whatchanged",
         "pack-redundant",
     ];
-    let (_, at) = scan(words, super::git::GLOBAL, true);
-    let named = words.get(at).filter(|name| name.is_known());
-    only_reads_files(words)
-        || named.is_some_and(|name| {
-            FOLLOWED.contains(&&*name.text) || !super::git_names::BUILT_IN.contains(&&*name.text)
-        })
+    let (options, at) = scan(words, super::git::GLOBAL, true);
+    if options.iter().any(
+        |option| matches!(option, Argument::Flag(name) if matches!(&**name, "-p" | "--paginate")),
+    ) {
+        return false;
+    }
+    let Some(name) = words.get(at).filter(|name| name.is_known()) else {
+        return false;
+    };
+    if only_reads_files(words) || FOLLOWED.contains(&&*name.text) {
+        return true;
+    }
+    if name.text == "config" {
+        return config_judged(words, words.get(at + 1..).unwrap_or_default());
+    }
+    super::git::alias_used_in(words, moved).is_some() && {
+        alias.1 += 1;
+        alias.0.get_or_insert_with(|| name.text.clone()) == &name.text
+    }
+}
+
+/// Whether a `git config` call changes no file that aliases come from but the one where it sets a known alias, which
+/// the guard reads where it runs.
+fn config_judged(words: &[Word], rest: &[Word]) -> bool {
+    let (options, _) = scan(rest, super::git::CONFIG, true);
+    let in_other_file = options.iter().any(|option| {
+        matches!(option, Argument::Flag(name) | Argument::Value(name, _)
+            if matches!(&**name, "-f" | "--file" | "--blob" | "-e" | "--edit"))
+    });
+    let edits = rest.iter().any(|word| word.text == "edit");
+    !in_other_file && !edits && !super::git::adds_settings(words)
+}
+
+/// Whether each program that an alias runs is a git call that writes no settings file.
+pub(super) fn runs_only_reads(text: &str) -> bool {
+    super::shell::read(text).is_ok_and(|reading| {
+        reading.writes.is_empty()
+            && reading.calls.iter().all(|call| {
+                call.words.split_first().is_some_and(|(first, words)| {
+                    super::program(&first.text) == "git" && only_reads_files(words)
+                })
+            })
+    })
 }
 
 /// Whether a git command can write no settings file: a command of Git itself that writes none, with no setting given.

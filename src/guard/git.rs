@@ -852,7 +852,7 @@ pub(super) fn destination(
 }
 
 /// The options of `git config`.
-const CONFIG: Form = Form {
+pub(super) const CONFIG: Form = Form {
     values: "ft",
     attached: "",
     long: &["file", "blob", "type", "default", "comment", "value", "url"],

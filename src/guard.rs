@@ -114,7 +114,7 @@ pub(crate) fn refusal_in(
     // A call that the words of another program may start is a guess, so its alias is not refused for the programs
     // beside it.
     let beside_carried = aliases::Beside {
-        others_read: true,
+        others_read: (true, false).into(),
         ..beside.clone()
     };
     let mut moved_before = false;
@@ -535,12 +535,19 @@ fn judge(
                     _ => return Some(git::alias_refusal()),
                 }
             };
-            if uses_alias && !beside.others_read {
+            if uses_alias && !beside.others_read() {
                 return Some(Refusal::Named(ALONE.to_owned()));
             }
             let home = aliases::Home { path_moved, ..home };
             let folder = around.and_then(request::Surroundings::folder);
             match git::alias_texts(words, folder, set, (aliased, &home)) {
+                // An alias called again can have changed the settings for its next call.
+                Ok(aliased)
+                    if beside.alias_again()
+                        && !aliased.iter().all(|text| aliases::runs_only_reads(text)) =>
+                {
+                    return Some(Refusal::Named(ALONE.to_owned()));
+                }
                 Ok(aliased) => texts.extend(aliased),
                 Err(refusal) => return Some(refusal),
             }

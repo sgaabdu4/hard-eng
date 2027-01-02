@@ -765,6 +765,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("x2", "out"),
         ("x3", "!git out"),
         ("wz", "!git -C inner fz"),
+        ("cw", "config alias.cw 'push -f origin main'"),
     ] {
         git(&root, &["config", &format!("alias.{name}"), value])?;
     }
@@ -901,15 +902,14 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         "PATH=/usr/bin:/bin git -C \"$D\" push origin feature".to_owned(),
         "export PATH=/usr/bin:$PATH; git -C \"$D\" push origin feature".to_owned(),
     ];
-    let alone = [
-        format!("sh -c 'cp x {far}/.git/inc.cfg; true' && git -C {far} st"),
-        format!("git checkout x -- {far}/.git/inc.cfg && git -C {far} st"),
-        "mkdir below2 && git -C below2 st".to_owned(),
-        "npx prettier --write src/config.ts && git st".to_owned(),
-        "npx vitest run src/app.config.test.ts; git st".to_owned(),
-        format!("cp x {far}/.git/inc.cfg && git -C {far} st"),
-        format!("echo x | tee {far}/.git/inc.cfg && git -C {far} st"),
-    ];
+    let alone = format!(
+        "sh -c 'cp x {far}/.git/inc.cfg; true' && git -C {far} st\ngit checkout x -- {far}/.git/inc.cfg && git -C {far} st\n\
+        mkdir below2 && git -C below2 st\nnpx prettier --write src/config.ts && git st\nnpx vitest run src/a.test.ts; git st\n\
+        cp x {far}/.git/inc.cfg && git -C {far} st\necho x | tee {far}/.git/inc.cfg && git -C {far} st\ngit wz && git st\n\
+        git hook run x && git st\nGIT_EDITOR=true git config edit; git st\ngit push origin x && git st\n\
+        env -S 'true x' && git st\nflock l -c 'true' && git st\nrg --pre ./x.sh a f.txt && git st\n\
+        LESSOPEN='|./x.sh %s' less f.txt; git st\ngit -p log && git st\ngit cw && git cw"
+    );
     // Writes beside an alias that Git can read its aliases from.
     let placed = [
         format!("HOME={other} git lg -3 && git config alias.zz x"),
@@ -971,7 +971,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     rows.extend(hidden.map(|command| (command, Some(HIDDEN))));
     rows.extend(placed.iter().map(|command| (command.as_str(), Some(PLACE))));
     rows.extend(passed.iter().map(|command| (command.as_str(), None)));
-    rows.extend(alone.iter().map(|command| (command.as_str(), Some(ALONE))));
+    rows.extend(alone.lines().map(|command| (command, Some(ALONE))));
     rows.extend(
         written
             .iter()
