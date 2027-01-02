@@ -1,19 +1,22 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.47
+## New in 0.1.48
 
-- **GitLab login token:** `decide` and `merge` on GitLab send the token as a Bearer token, so the login token of glab works as well as a personal, project or group token.
-- **Plan verify count:** `plan --moment verify` says how many rows a run backs and how many only name a test or a rule, and names a test that stands for several rows.
-- **Look reply:** a look reply refused for the mark of an older brief prints its points, so they go into the next reply.
-- **Detached reader:** a reader in a detached checkout of the tip of only one branch reads and hands in to that branch, where this repository printed that branch's brief for the commit or its last round read the commit; a reader in another clone hands its reply as a file to the writer.
-- **Rebased reviews:** after a rebase or a join of the base, round 1's change is replayed on the new base, so the review still tells repair lines from lines of the first change; where Git cannot replay it, it says the origin is unknown.
-- **Same fault again:** a review finding that is the fault of a repaired must-fix point again names that point with `again_of`; the files of both then stop a further patch, and the change of approach names which points of which rounds share each file. A history that uses `again_of` needs this version on every machine that runs `decide`.
-- **Paths of round one:** the first review round also asks about late answers, data changed underneath and old callers, and a clean first reply names in "checked" a changed line where it looked, or it is not recorded.
-- **Deno replay:** a Deno test with a deno.json above it, or below a supabase/functions folder, runs on the old code with the rights the head gives it, so it can prove a repaired fault; only its own assertion failing counts, any other error is a test that did not start.
-- **Fixes on test rows:** a test, journey or pin row may keep `fixes` and `same_cause`, checked as on a regression row; they never prove the row.
-- **Reason of a case:** the step for `--reason` asks for the command that showed the fault and what it gave before and after the repair.
+- **Older Git:** on Git older than 2.45, parts read as clean still count after a rebase that joins them with changes of the base.
+- **Clean parts after a rebase:** an open round of another branch that Git cannot join holds back only the parts it could share, so the clean parts of your review are kept.
+- **Asked for:** the first review round asks whether a request, an answer or the plan's outcome names each new thing that a person can see or choose.
+- **Reversed promise:** a changed test that an unchanged criterion names runs in its old form against the new code, and cannot go when it fails there.
+- **Database count:** the count on the code before the change also reads each changed script as it was then, also one that asks nothing.
+- **Mockup check:** the note on a mockup asks for a screen check of the capture before the person sees it.
+- **Held back by an intro:** a first heading or main button that an intro holds back for more than 3 seconds is a finding.
+- **Colours outside DESIGN.md:** a typed colour that DESIGN.md does not name is a finding in sheets, icons, manifests and the theme colour, and so is a copy of a changed colour. Black, white, drawings of three colours or more and texts for people are left alone.
+- **Board replies:** a reply of the board add-on clears only what the last check had read, so a comment that came in between stays a request.
+- **Board pictures:** a picture or a description edit made by hand from the shared account is listed.
+- **Board refusals:** a refused board request says whether the token, the key or the right to the board is the cause.
+- **Proof after a tidy-up:** a regression test that failed in its own form keeps its proof after a later change of its title, a helper or the fixed file.
+- **Run all jobs again:** when a record is of an older attempt, the decision says to run all jobs of the run again.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.47/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.48/text/pages/update.md).
 
 ## What it does
 
@@ -52,7 +55,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.47-linux-x64.gz` and `hard-eng-0.1.47-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.48-linux-x64.gz` and `hard-eng-0.1.48-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
