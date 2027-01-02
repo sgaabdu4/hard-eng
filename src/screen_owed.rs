@@ -24,8 +24,21 @@ use tree_sitter::Node;
 
 type Paths = BTreeSet<String>;
 
-/// The words of a router that show the page inside a layout.
-const WRAPS: [&str; 3] = ["<Outlet", "<RouterView", "<router-view"];
+/// The words of a router that show the page inside a layout, each with the packages of the routers that have it.
+/// With no package named, every app has them.
+const WRAPS: [(&str, &str); 7] = [
+    (
+        "",
+        "<Outlet <RouterView <router-view <router-outlet <NuxtPage <NuxtLayout <nuxt-page <nuxt-layout {{outlet",
+    ),
+    ("nuxt", "<Nuxt <NuxtChild <nuxt-child"),
+    ("expo-router", "<Slot <Stack <Tabs <Drawer"),
+    ("@builder.io/qwik-city", "<RouterOutlet <Slot"),
+    ("vitepress vuepress", "<Content"),
+    ("preact-router svelte-spa-router svelte-routing", "<Router"),
+    // A layout of Nuxt shows the page where it has its slot.
+    ("nuxt", "<slot"),
+];
 const SHEETS: &str = "scss sass less styl";
 const SCRIPTS: &str = "ts tsx js jsx mts cts mjs cjs";
 /// Packages whose pages the program does not read: their routes are in code or in a form of their own.
@@ -302,6 +315,26 @@ fn unread(name: &str) -> String {
 /// The folder of the app and each one around it, up to the top.
 fn folders_up(app: &str) -> impl Iterator<Item = &str> {
     Path::new(app).ancestors().filter_map(Path::to_str)
+}
+
+/// Whether the file shows other pages inside it, for a router of one of the `named` packages.
+fn wraps(root: &Path, path: &str, named: &[String]) -> bool {
+    let text = git::project_text(root, path).unwrap_or_default();
+    let in_layouts = path.split('/').any(|part| part == "layouts");
+    WRAPS.iter().any(|(packages, words)| {
+        let is_used = packages.is_empty()
+            || packages
+                .split(' ')
+                .any(|package| named.iter().any(|one| one == package));
+        is_used
+            && words.split(' ').any(|word| {
+                (word != "<slot" || in_layouts)
+                    && text.split(word).skip(1).any(|rest| {
+                        let next = rest.chars().next();
+                        next.is_some_and(|next| next.is_whitespace() || "/>}".contains(next))
+                    })
+            })
+    })
 }
 
 fn own_manifest(app: &str, files: &Paths) -> Option<String> {
@@ -1633,22 +1666,19 @@ pub(crate) fn owed_between(
     let mut loose: Paths = changed.iter().filter(can_show).cloned().collect();
     let mut tied = Paths::new();
     let mut serving = Paths::new();
-    let wraps = |path: &&String| {
-        let text = git::project_text(&root, path).unwrap_or_default();
-        WRAPS.iter().any(|word| {
-            text.split(word).skip(1).any(|rest| {
-                let next = rest.chars().next();
-                next.is_some_and(|next| next.is_whitespace() || next == '/' || next == '>')
-            })
-        })
-    };
     let layouts: Paths = match &unnamed {
-        Some(_) => changed
-            .iter()
-            .filter(can_show)
-            .filter(wraps)
-            .cloned()
-            .collect(),
+        Some(_) => {
+            let named = own_manifest(app, &files)
+                .and_then(|path| json(git::read_project_file(&root, &path)))
+                .map(|manifest| dependencies(&manifest))
+                .unwrap_or_default();
+            changed
+                .iter()
+                .filter(can_show)
+                .filter(|path| wraps(&root, path, &named))
+                .cloned()
+                .collect()
+        }
         None => Paths::new(),
     };
     let mut layout = None;
