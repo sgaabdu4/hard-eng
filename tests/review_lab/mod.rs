@@ -37,6 +37,7 @@ impl Said {
         self.out.lines().next().unwrap_or_default()
     }
 
+    #[track_caller]
     pub(crate) fn is(&self, code: i32, word: &str) {
         assert_eq!(self.code, Some(code), "{self:?}");
         assert_eq!(self.first(), format!("hard-eng review: {word}"), "{self:?}");
@@ -52,6 +53,7 @@ impl Said {
         assert!(self.first().starts_with(&start), "{self:?}");
     }
 
+    #[track_caller]
     pub(crate) fn refuses(&self, part: &str) {
         assert_eq!(self.code, Some(1), "{self:?}");
         assert_eq!(self.out, "", "{self:?}");
