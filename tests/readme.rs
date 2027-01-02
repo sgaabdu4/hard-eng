@@ -124,6 +124,11 @@ fn tables_of(markdown: &str) -> Vec<Table> {
                     cells.push(String::new());
                 }
             }
+            Event::InlineHtml(_) | Event::SoftBreak | Event::HardBreak => {
+                if let Some(cell) = row.as_mut().and_then(|cells| cells.last_mut()) {
+                    cell.push_str(", ");
+                }
+            }
             Event::Text(_) | Event::Code(_) => {
                 let words = match &event {
                     Event::Code(code) => format!("`{code}`"),
@@ -142,28 +147,31 @@ fn tables_of(markdown: &str) -> Vec<Table> {
     tables
 }
 
-/// The rows of the tables of one part whose head starts with the word; a part with no such table fails, so that no
+/// The rows of the tables of one part whose head starts with the word; a part with no such table is a fault, so that no
 /// table is left unread.
-fn rows_of(part: &str, first: &str) -> Vec<Vec<String>> {
+fn rows_of(part: &str, first: &str, faults: &mut Vec<String>) -> Vec<Vec<String>> {
     let rows: Vec<Vec<String>> = tables()
         .into_iter()
         .filter(|table| table.part == part && table.head.first().is_some_and(|head| head == first))
         .flat_map(|table| table.rows)
         .collect();
-    assert!(
-        !rows.is_empty(),
-        "## {part} has no table whose head starts with {first}"
-    );
+    if rows.is_empty() {
+        faults.push(format!(
+            "## {part} has no table whose head starts with {first}"
+        ));
+    }
     rows
 }
 
-fn job_rows() -> Vec<Vec<String>> {
-    rows_of("Checks", "Job")
+fn job_rows(faults: &mut Vec<String>) -> Vec<Vec<String>> {
+    rows_of("Checks", "Job", faults)
 }
 
 #[test]
 fn the_table_of_the_jobs_holds_each_job_where_it_runs() {
-    let rows = job_rows();
+    let mut faults = Vec::new();
+    let rows = job_rows(&mut faults);
+    assert!(faults.is_empty(), "{faults:#?}");
     let mut shown: Vec<(&str, Option<&str>)> = rows
         .iter()
         .map(|cells| (cells[0].trim_matches('`'), cells.get(1).map(String::as_str)))
@@ -364,7 +372,7 @@ fn the_numbers_of_the_readme_follow_the_code() -> Tested {
         ));
     }
     same("the first figure", first, jobs::ALL.len(), &mut faults);
-    let parts = rows_of("Checks", "Part").len();
+    let parts = rows_of("Checks", "Part", &mut faults).len();
     let told_parts = told(" parts of the work", &mut faults);
     same("parts of the work", told_parts, parts, &mut faults);
     let languages = grammars()?;
@@ -487,12 +495,12 @@ fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
                 })
             })
     };
-    let mut cells: Vec<String> = job_rows()
+    let mut cells: Vec<String> = job_rows(&mut faults)
         .into_iter()
         .filter_map(|cells| cells.into_iter().nth(2))
         .collect();
     cells.extend(
-        rows_of("Stacks and tools", "Stack")
+        rows_of("Stacks and tools", "Stack", &mut faults)
             .into_iter()
             .flat_map(|cells| cells.into_iter().skip(1)),
     );
@@ -611,7 +619,7 @@ fn drawings() -> Vec<String> {
     for event in Parser::new(README) {
         match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(kind))) => {
-                inside = &*kind == "mermaid";
+                inside = kind.split_whitespace().next() == Some("mermaid");
                 if inside {
                     drawings.push(String::new());
                 }
