@@ -160,6 +160,31 @@ pub(super) struct Call {
     pub limit: Option<Word>,
 }
 
+/// What a command does to a name of the environment.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Change {
+    /// `unset`: no value, and no export.
+    Unset,
+    /// `export -n`.
+    Unexport,
+    Empty,
+    Set,
+    Export,
+}
+
+/// Whether an assignment only gives a name its own value, as `X="$X"`.
+pub(super) fn is_itself(source: &str) -> bool {
+    source.split_once('=').is_some_and(|(name, value)| {
+        value
+            .trim_matches('"')
+            .strip_prefix('$')
+            .is_some_and(|read| {
+                let inner = read.strip_prefix('{').and_then(|one| one.strip_suffix('}'));
+                inner.unwrap_or(read) == name
+            })
+    })
+}
+
 #[derive(Debug)]
 pub(super) struct Loop {
     pub range: Range<usize>,
@@ -205,8 +230,8 @@ pub(super) struct Reading {
     pub writes: Vec<Call>,
     /// Assignments that stay for later commands.
     pub kept: Vec<Word>,
-    /// Each name that the shell unsets, empties or no longer exports for the commands that follow, with the place.
-    pub emptied: Vec<(usize, String)>,
+    /// What the shell does to a name for the commands that follow, with the place.
+    pub changed: Vec<(usize, String, Change)>,
     pub unset_unknown: bool,
     /// Words in the parts that the grammar cannot read.
     pub unread: Vec<String>,
@@ -744,8 +769,12 @@ impl Reader<'_> {
                 }
                 if front.is_none() {
                     let assignment = self.assignment(node);
-                    if let Some(name) = assignment.text.strip_suffix('=') {
-                        self.empty(node, name);
+                    if let Some((name, value)) = assignment.text.split_once('=') {
+                        if value.is_empty() {
+                            self.change(node, name, Change::Empty);
+                        } else if !is_itself(&assignment.source) {
+                            self.change(node, name, Change::Set);
+                        }
                     }
                     self.reading.kept.push(assignment);
                 }
@@ -770,11 +799,27 @@ impl Reader<'_> {
                     self.reading.locals.extend(names);
                 }
                 let is_export = parts.iter().any(|(_, word)| word.text == "export");
-                if is_export && parts.iter().any(|(_, word)| word.text == "-n") {
-                    for (_, word) in &parts {
-                        if !word.text.starts_with('-') && word.text != "export" {
-                            self.empty(node, start(&word.text));
-                        }
+                let exports = is_export || parts.iter().any(|(_, word)| word.text == "-x");
+                let stops = is_export && parts.iter().any(|(_, word)| word.text == "-n");
+                let named = |(_, word): &&(bool, Word)| {
+                    !word.text.starts_with('-') && word.text != "export"
+                };
+                for (is_word, word) in parts.iter().filter(named).filter(|_| exports) {
+                    let name = start(&word.text);
+                    let change = if stops {
+                        Change::Unexport
+                    } else {
+                        Change::Export
+                    };
+                    self.change(node, name, change);
+                    // A name in quotes, as `"X=1"`, is no assignment of its own to the grammar.
+                    if let Some((name, value)) = word.text.split_once('=').filter(|_| *is_word) {
+                        let change = if value.is_empty() {
+                            Change::Empty
+                        } else {
+                            Change::Set
+                        };
+                        self.change(node, name, change);
                     }
                 }
                 for (is_word, word) in parts {
@@ -799,7 +844,7 @@ impl Reader<'_> {
                     let usual = (word.text == "IFS").then(|| vec![Word::plain(SPACE)]);
                     self.reading.unset_unknown |= !word.is_known() || word.text.contains('{');
                     if word.is_known() {
-                        self.empty(node, &word.text);
+                        self.change(node, &word.text, Change::Unset);
                         self.assign_named(word.text, Some(node), usual);
                     }
                 }
@@ -820,9 +865,9 @@ impl Reader<'_> {
         }
     }
 
-    fn empty(&mut self, node: Node<'_>, name: &str) {
+    fn change(&mut self, node: Node<'_>, name: &str, change: Change) {
         let at = node.start_byte();
-        self.reading.emptied.push((at, name.to_owned()));
+        self.reading.changed.push((at, name.to_owned(), change));
     }
 
     /// Notes the values that a variable gets at a place; none when the text does not give them.

@@ -35,7 +35,7 @@ pub(crate) use request::plain;
 pub(crate) use settings::settings;
 pub(crate) use shell::RUN_TIME;
 pub(crate) use shell::is_pair;
-use shell::{Call, Word};
+use shell::{Call, Change, Word};
 use staging::{Staging, Starter};
 pub(crate) use started::{Started, started};
 use std::cell::OnceCell;
@@ -309,6 +309,61 @@ pub(crate) struct Ran {
     pub gone: BTreeSet<String>,
     /// Whether the command gets an empty environment, as after `env -i`.
     pub is_cleared: bool,
+    /// The names that the text gives a value, which an empty environment then holds.
+    pub given: BTreeSet<String>,
+}
+
+impl Ran {
+    /// An assignment in front of the command, or one that `env` takes.
+    fn assigns(&mut self, word: &Word) {
+        if word.text == "-" {
+            self.is_cleared = true;
+            self.given.clear();
+            return;
+        }
+        let Some((name, value)) = word.text.split_once('=') else {
+            return;
+        };
+        if value.is_empty() {
+            self.gone.insert(name.to_owned());
+            return;
+        }
+        // `X="$X"` passes on what is there.
+        if !shell::is_itself(&word.source) {
+            self.gone.remove(name);
+        }
+        self.given.insert(name.to_owned());
+    }
+
+    /// What the earlier commands of the shell do to its environment, in their order.
+    fn follow<'c>(&mut self, changes: impl Iterator<Item = &'c (usize, String, Change)>) {
+        let mut unexported = self.gone.clone();
+        let mut empty = std::mem::take(&mut self.gone);
+        for (_, name, change) in changes {
+            match change {
+                Change::Unset => {
+                    unexported.insert(name.clone());
+                    empty.insert(name.clone());
+                }
+                Change::Unexport => {
+                    unexported.insert(name.clone());
+                }
+                Change::Empty => {
+                    empty.insert(name.clone());
+                }
+                Change::Set => {
+                    empty.remove(name);
+                    if !unexported.contains(name) {
+                        self.given.insert(name.clone());
+                    }
+                }
+                Change::Export => {
+                    unexported.remove(name);
+                }
+            }
+        }
+        self.gone = &unexported | &empty;
+    }
 }
 
 /// Each program that a shell text starts, also inside a text that it gives to a shell.
@@ -333,8 +388,7 @@ pub(crate) fn commands_run(command: &str) -> Vec<Ran> {
                 from < call.at && own.all(|part| part.contains(&call.at))
             };
             let mut here = before.clone();
-            let emptied = reading.emptied.iter().filter(|(at, _)| reaches(*at));
-            here.gone.extend(emptied.map(|(_, name)| name.clone()));
+            here.follow(reading.changed.iter().filter(|(at, ..)| reaches(*at)));
             let folders = moved.iter().filter(|(at, _)| reaches(*at));
             here.moves.extend(folders.map(|(_, folder)| folder.clone()));
             let words = |words: &[Word]| -> Vec<String> {
@@ -343,12 +397,19 @@ pub(crate) fn commands_run(command: &str) -> Vec<Ran> {
             let mut all = vec![words(&call.words)];
             let length = call.words.len();
             let mut inner = Vec::new();
-            for option in unwrap(&mut call, &mut inner) {
+            let in_front = call.assignments.len();
+            let options = unwrap(&mut call, &mut inner);
+            // Those in front of the command come before `env` clears or drops, and those of `env` after.
+            let (front, of_env) = call.assignments.split_at(in_front);
+            front.iter().for_each(|word| here.assigns(word));
+            for option in options {
                 match option {
                     Argument::Flag(flag) if flag == "-i" || flag == "--ignore-environment" => {
                         here.is_cleared = true;
+                        here.given.clear();
                     }
                     Argument::Value(flag, value) if flag == "-u" || flag == "--unset" => {
+                        here.given.remove(&value.text);
                         here.gone.insert(value.text);
                     }
                     Argument::Value(flag, value) if flag == "-C" || flag == "--chdir" => {
@@ -357,11 +418,7 @@ pub(crate) fn commands_run(command: &str) -> Vec<Ran> {
                     _ => {}
                 }
             }
-            for assignment in &call.assignments {
-                here.is_cleared |= assignment.text == "-";
-                let name = assignment.text.strip_suffix('=');
-                here.gone.extend(name.map(str::to_owned));
-            }
+            of_env.iter().for_each(|word| here.assigns(word));
             if call.words.len() < length {
                 all.push(words(&call.words));
             }

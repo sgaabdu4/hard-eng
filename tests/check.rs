@@ -1448,6 +1448,75 @@ fn a_folder_named_by_the_workspace_is_one_of_the_repository() -> Result<(), Box<
     Ok(())
 }
 
+/// The commands of a step are followed in order: a value that is set again before Playwright starts is there.
+#[test]
+fn a_value_that_the_command_sets_again_allows_a_skip() -> Result<(), Box<dyn Error>> {
+    let cases = [
+        // Refused: the value is not in the environment of Playwright.
+        (
+            "PLAIN_FAKE",
+            "unset PLAIN_FAKE; PLAIN_FAKE=1; bunx playwright test",
+        ),
+        (
+            "BARE_FAKE",
+            "unset BARE_FAKE; export BARE_FAKE; bunx playwright test",
+        ),
+        (
+            "SELF_FAKE",
+            "unset SELF_FAKE; env -i SELF_FAKE=\"$SELF_FAKE\" bunx playwright test",
+        ),
+        (
+            "AGAIN_GONE_FAKE",
+            "export AGAIN_GONE_FAKE=1; unset AGAIN_GONE_FAKE; bunx playwright test",
+        ),
+        ("NOT_GIVEN_FAKE", "env -i OTHER=1 bunx playwright test"),
+        ("OUTER_FAKE", "OUTER_FAKE=1 env -i bunx playwright test"),
+        // Passes: a later command gives it back.
+        (
+            "EXPORT_FAKE",
+            "unset EXPORT_FAKE; export EXPORT_FAKE=1; bunx playwright test",
+        ),
+        (
+            "QUOTED_FAKE",
+            "unset QUOTED_FAKE; export \"QUOTED_FAKE=1\"; bunx playwright test",
+        ),
+        (
+            "PREFIX_FAKE",
+            "unset PREFIX_FAKE; PREFIX_FAKE=1 bunx playwright test",
+        ),
+        (
+            "FILLED_FAKE",
+            "FILLED_FAKE=; FILLED_FAKE=1; bunx playwright test",
+        ),
+        (
+            "KEPT_FAKE",
+            "env -i PATH=\"$PATH\" KEPT_FAKE=\"$KEPT_FAKE\" bunx playwright test",
+        ),
+        ("GIVEN_FAKE", "env -i GIVEN_FAKE=1 bunx playwright test"),
+        (
+            "INNER_FAKE",
+            "env -i INNER_FAKE=\"${INNER_FAKE}\" bash -c \"bunx playwright test\"",
+        ),
+        (
+            "SCRIPT_FAKE",
+            "unset SCRIPT_FAKE; cd packages && npm run again",
+        ),
+    ];
+    let workflow = steps_of(&cases);
+    let package = "{\"name\":\"web\",\"scripts\":{\"again\":\"SCRIPT_FAKE=1 playwright test\"}}\n";
+    let names: Vec<&str> = cases.iter().map(|(name, _)| *name).collect();
+    let refused = refused_skips(
+        "check-skip-set-again",
+        &[
+            (".github/workflows/e2e.yml", &workflow),
+            ("packages/package.json", package),
+        ],
+        &names,
+    )?;
+    assert_eq!(refused, names.get(..6).unwrap_or_default());
+    Ok(())
+}
+
 /// A workflow that a push or pull request workflow calls runs for each change, also through another called one.
 #[test]
 fn a_skip_counts_a_step_of_a_workflow_that_a_change_calls() -> Result<(), Box<dyn Error>> {

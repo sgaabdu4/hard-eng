@@ -385,13 +385,17 @@ struct Test {
     gone: BTreeSet<String>,
     /// Whether the command gives it an empty environment.
     is_cleared: bool,
+    /// The names that the command gives a value.
+    given: BTreeSet<String>,
 }
 
 impl Run {
     /// Whether the step runs this test file with the value: the file lies in the folder of a command that keeps the value,
     /// and a command that names spec files names it.
     fn allows(&self, name: &str, file: &Path) -> bool {
-        let holds = |test: &Test| !test.is_cleared && !test.gone.contains(name);
+        let holds = |test: &Test| {
+            (!test.is_cleared || test.given.contains(name)) && !test.gone.contains(name)
+        };
         self.set.contains(name)
             && self
                 .tests
@@ -660,7 +664,13 @@ fn starts_playwright(top: &Path, folder: &Path, text: &str, depth: usize) -> Vec
                 .map(|at| command_starts(top, &folder, words.get(at..).unwrap_or_default(), depth))
                 .find(|tests| !tests.is_empty());
             found.extend(tests.into_iter().flatten().map(|mut test| {
-                test.gone.extend(command.gone.iter().cloned());
+                // What the command drops holds for its scripts, unless a script sets it again.
+                let dropped = command.gone.iter();
+                let dropped = dropped.filter(|name| !test.given.contains(*name));
+                test.gone.extend(dropped.cloned().collect::<Vec<_>>());
+                if !test.is_cleared {
+                    test.given.extend(command.given.iter().cloned());
+                }
                 test.is_cleared |= command.is_cleared;
                 test
             }));
@@ -703,6 +713,7 @@ fn is_test_run(folder: &Path, words: &[String]) -> Option<Test> {
         words: behind.to_vec(),
         gone: BTreeSet::new(),
         is_cleared: false,
+        given: BTreeSet::new(),
     })
 }
 
