@@ -665,6 +665,24 @@ fn a_clean_first_reply_names_a_line_that_the_change_added_or_removed() -> Tested
     Ok(())
 }
 
+/// A deleted file or a file with only removed lines is walked at a line that the change took out.
+#[test]
+fn a_clean_first_reply_names_no_line_that_the_change_did_not_take_out() -> Tested {
+    let lab = Lab::new("review-checked-cut")?;
+    lab.rebase_on("gone.txt", "one\ntwo\n")?;
+    lab.rebase_on("kept.txt", "one\ntwo\nthree\n")?;
+    lab.git(&["rm", "-q", "gone.txt"])?;
+    lab.commit("kept.txt", "one\nthree\n")?;
+    let key = lab.whole_key("main")?;
+    let clean = |at: &str| with_key(&key, &format!("{{\"findings\":[],\"checked\":[\"{at}\"]}}"));
+    for never in ["gone.txt:999", "gone.txt:3", "kept.txt:1", "kept.txt:3"] {
+        lab.hand_in("main", &clean(never))?
+            .refuses("which is no changed line");
+    }
+    lab.hand_in("main", &clean("kept.txt:2"))?.is(0, "clean");
+    Ok(())
+}
+
 #[test]
 fn a_clean_first_reply_walks_a_submodule_at_its_line_one_and_hears_of_each_wrong_line() -> Tested {
     let lab = Lab::new("review-checked-module")?;
