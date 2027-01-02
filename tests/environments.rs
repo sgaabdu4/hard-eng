@@ -600,6 +600,26 @@ fn a_live_value_typed_into_code_is_named() -> Tested {
             "const d = \"https://dev.example.net\";\n".to_owned(),
             None,
         ),
+        (
+            "src/bad.py",
+            format!("a = \"\"\"{url}\"\"\"\n"),
+            Some("src/bad.py:1 live-value".to_owned()),
+        ),
+        (
+            "src/bad.py",
+            format!("a = '''\n{url}\n'''\n"),
+            Some("src/bad.py:2 live-value".to_owned()),
+        ),
+        (
+            "src/bad.ts",
+            format!("const a = `\n  {url}\n`;\n"),
+            Some("src/bad.ts:2 live-value".to_owned()),
+        ),
+        (
+            "src/bad.py",
+            format!("a = \"\"\"\nSee {url} for more.\n\"\"\"\n"),
+            None,
+        ),
         // A local settings file holds it too, so it is no live value.
         (
             "src/bad.ts",

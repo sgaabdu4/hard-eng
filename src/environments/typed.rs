@@ -43,14 +43,14 @@ fn live(root: &Path) -> BTreeMap<String, (String, String)> {
     all
 }
 
-/// The text of a string literal with no prefix and no quotes.
+/// The text of a string literal with no prefix, no quotes and no blanks or line breaks around it.
 fn inside(literal: &str) -> Option<&str> {
     let literal = literal.trim_start_matches(['r', 'R', 'b', 'B', 'u', 'U', 'f', 'F']);
-    let quote = literal
-        .chars()
-        .next()
-        .filter(|sign| "\"'`".contains(*sign))?;
-    literal.strip_prefix(quote)?.strip_suffix(quote)
+    let quote = ["\"\"\"", "'''", "\"", "'", "`"]
+        .into_iter()
+        .find(|quote| literal.starts_with(quote))?;
+    let text = literal.strip_prefix(quote)?.strip_suffix(quote)?;
+    Some(text.trim())
 }
 
 pub(crate) fn typed(
@@ -84,12 +84,21 @@ pub(crate) fn typed(
             if !node.kind().contains("string") {
                 continue;
             }
-            let number = u32::try_from(node.start_pos().line() + 1).unwrap_or(u32::MAX);
-            if !lines.contains(&number) {
+            let line_of = |line: usize| u32::try_from(line + 1).unwrap_or(u32::MAX);
+            let first = line_of(node.start_pos().line());
+            let last = line_of(node.end_pos().line());
+            if lines.range(first..=last).next().is_none() {
                 continue;
             }
             let literal = node.text();
-            if let Some((key, file)) = inside(&literal).and_then(|value| values.get(value)) {
+            let Some(value) = inside(&literal) else {
+                continue;
+            };
+            // The added line of the literal that holds the value.
+            let number = (first..)
+                .zip(literal.lines())
+                .find(|(number, line)| lines.contains(number) && line.contains(value));
+            if let Some(((number, _), (key, file))) = number.zip(values.get(value)) {
                 found.push(Finding {
                     file: path.clone(),
                     line: number,
