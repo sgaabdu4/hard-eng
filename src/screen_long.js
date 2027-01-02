@@ -1,9 +1,10 @@
 () => {
-  // What the project writes keeps its words: controls, links, headings, labels, bars, drawings and icons. The rest is where data stands, such as a name in a row.
+  // What the project writes keeps its words: controls, links, headings, labels, bars, code, drawings and icons. The rest is where data stands, such as a name in a row.
   const KEPT =
-    "button, a, nav, label, legend, caption, dt, summary, h1, h2, h3, h4, h5, h6, th, option, select, textarea, header, footer, script, style, svg, [aria-hidden=true], [role=heading], [role=banner], [role=navigation], [role=contentinfo], [role=button], [role=tab], [role=link], [role=option], [role=switch], [role=checkbox], [role=radio], [role=combobox], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]";
+    "button, a, nav, pre, code, kbd, samp, math, label, legend, caption, dt, summary, h1, h2, h3, h4, h5, h6, th, option, select, textarea, header, footer, script, style, svg, [aria-hidden=true], [role=heading], [role=banner], [role=navigation], [role=contentinfo], [role=button], [role=tab], [role=link], [role=option], [role=switch], [role=checkbox], [role=radio], [role=combobox], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]";
   // A font of icons draws a word as one sign. Only the first font counts: many plain stacks end in "Segoe UI Symbol".
   const ICONS = /icons?\b|symbols?\b|awesome/i;
+  if (!document.body) return () => {};
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const texts = [];
   while (walk.nextNode()) texts.push(walk.currentNode);

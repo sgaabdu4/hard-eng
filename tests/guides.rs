@@ -583,7 +583,7 @@ fn a_guide_of_each_maker_is_found_by_words_and_printed() -> Tested {
     Ok(())
 }
 
-/// Two lessons of a rebuilt photo app: a new message must not move what a second person reads, and a lower time is luck until it beats the spread of the base.
+/// Two lessons of an app rebuilt by agents: a new message must not move what a second person reads, and a lower time is luck until it beats the spread of the base.
 #[test]
 fn the_guides_ask_for_a_kept_place_and_a_speed_gain_past_the_spread() -> Tested {
     for (guide, words) in [
