@@ -323,6 +323,53 @@ fn write_attaches_each_picture_once_when_two_screens_look_alike() -> Tested {
     Ok(())
 }
 
+/// The reader of the added plans and of the pictures asks Git once for all files, however many the branch changes.
+#[test]
+fn a_request_of_many_files_starts_git_a_fixed_few_times() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let many: Vec<String> = (0..60)
+        .map(|n| format!("src/parts/{n}.txt"))
+        .chain((0..30).map(|n| format!("web/icons/{n}.png")))
+        .chain((0..30).map(|n| format!("data/{n}.json")))
+        .collect();
+    let files: Vec<(&str, &str)> = many.iter().map(|path| (path.as_str(), "{}\n")).collect();
+    let root = project("request-many-files", "Parts", &files)?;
+    // A `git` that writes a line counts each start.
+    let bin = root.with_file_name("request-many-files-git");
+    let log = root.with_file_name("request-many-files.log");
+    std::fs::create_dir_all(&bin)?;
+    let old = std::env::var("PATH")?;
+    let wrapper = bin.join("git");
+    let log_path = hard_eng::git::path_text(&log)?;
+    std::fs::write(
+        &wrapper,
+        format!("#!/bin/sh\necho \"$*\" >> '{log_path}'\nPATH='{old}' exec git \"$@\"\n"),
+    )?;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:{old}", hard_eng::git::path_text(&bin)?);
+    support::write(&root, "body.md", GOOD)?;
+    let asked: [&[&str]; 2] = [
+        &["check", "--base", "main", "--file", "body.md"],
+        &["write", "--base", "main"],
+    ];
+    for args in asked {
+        std::fs::write(&log, "")?;
+        let out = command::program()?
+            .arg("request")
+            .args(args)
+            .arg("--root")
+            .arg(&root)
+            .current_dir(&root)
+            .env("PATH", &path)
+            .output()?;
+        assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+        let started = std::fs::read_to_string(&log)?;
+        let count = started.lines().count();
+        assert!((1..=40).contains(&count), "{args:?}: {count}\n{started}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_request_carries_the_drawing_of_its_new_plan() -> Tested {
     let drawn = format!("{GOOD}\nHow it works:\n\n```mermaid\nflowchart TD\n  a --> b\n```\n");

@@ -650,23 +650,39 @@ pub(crate) fn drawing_owed(root: &Path, base: &str, head: &str) -> Option<String
     let head = git::resolve(root, head).ok()?;
     let from = git::merge_base(root, &start, &head).ok()?;
     let changed = crate::regression_run::changed(root, &from, &head).ok()?;
-    changed.into_iter().find(|file| {
-        let read = |rev: &str| {
-            let name = git::name_of(file)?;
-            git::file_at(root, rev, &name).ok().flatten()
-        };
-        let (Some(body), None) = (read(&head), read(&from)) else {
-            return false;
-        };
-        let text = String::from_utf8(body.clone()).ok();
-        let reading = text
-            .filter(|_| crate::stored_proof::is_criteria(file, &body))
-            .map(|text| criteria::judge(&text, Moment::Plan, &Facts::default()));
-        let flow = reading
-            .as_ref()
-            .and_then(|one| one.header()?.flow().cloned());
-        matches!(flow, Some(Flow::Drawn { .. }))
+    let plans = plans_at(root, &head, &changed).ok()?;
+    let names: Vec<String> = plans.iter().map(|(_, name, _)| name.clone()).collect();
+    let before = git::texts_at(root, &from, &names).ok()?;
+    plans.into_iter().find_map(|(file, name, body)| {
+        let is_old = before.iter().any(|(old, _)| *old == name);
+        let text = String::from_utf8(body).ok().filter(|_| !is_old)?;
+        let reading = criteria::judge(&text, Moment::Plan, &Facts::default());
+        let flow = reading.header().and_then(|one| one.flow().cloned());
+        matches!(flow, Some(Flow::Drawn { .. })).then_some(file)
     })
+}
+
+/// The criteria files among the `changed` files that `rev` holds, each with its name and its bytes. One batch reads all.
+fn plans_at(
+    root: &Path,
+    rev: &str,
+    changed: &BTreeSet<String>,
+) -> Result<Vec<(String, String, Vec<u8>)>, git::GitError> {
+    let named: Vec<(&String, String)> = changed
+        .iter()
+        .filter(|file| file.ends_with(".json"))
+        .filter_map(|file| Some((file, git::name_of(file)?)))
+        .collect();
+    let names: Vec<String> = named.iter().map(|(_, name)| name.clone()).collect();
+    let mut texts: BTreeMap<String, Vec<u8>> =
+        git::texts_at(root, rev, &names)?.into_iter().collect();
+    Ok(named
+        .into_iter()
+        .filter_map(|(file, name)| {
+            let body = texts.remove(&name)?;
+            crate::stored_proof::is_criteria(file, &body).then(|| (file.clone(), name, body))
+        })
+        .collect())
 }
 
 /// The fault of a body that leaves out the drawing of the plan `file`.
@@ -894,14 +910,7 @@ fn criteria_texts(root: &Path, from: &str) -> Result<[Vec<String>; 4], String> {
     let head = git::resolve(root, "HEAD").map_err(told)?;
     let changed =
         crate::regression_run::changed(root, from, &head).map_err(|error| error.to_string())?;
-    for file in changed.iter().filter(|file| file.ends_with(".json")) {
-        let name = git::name_of(file).unwrap_or_default();
-        let Some(body) = git::file_at(root, &head, &name).map_err(told)? else {
-            continue;
-        };
-        if !crate::stored_proof::is_criteria(file, &body) {
-            continue;
-        }
+    for (file, _, body) in plans_at(root, &head, &changed).map_err(told)? {
         let text = std::str::from_utf8(&body).map_err(|_| format!("{file}: it is not UTF-8"))?;
         let reading = criteria::judge(text, Moment::Plan, &facts);
         let Some(header) = reading.header() else {
