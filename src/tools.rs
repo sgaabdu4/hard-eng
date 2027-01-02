@@ -704,19 +704,36 @@ fn list_files(
 
 /// A step of CI calls `bunx`, which the archive of bun does not hold as a file. It goes into a folder
 /// beside the version folder, because each program judges that folder by its content hash.
+/// The folder goes on PATH and may come back from a cache, so it holds that script and no more.
 pub(crate) fn bunx_beside(version: &Path) -> Result<Option<PathBuf>, ToolsError> {
     let named = version.file_name().and_then(|name| name.to_str());
     let named = named.filter(|name| name.starts_with(|first: char| first.is_ascii_digit()));
+    use std::os::unix::fs::PermissionsExt;
     let (Some(tool), Some(named)) = (version.parent(), named) else {
         return Ok(None);
     };
     let folder = tool.join(format!("bin-{named}"));
     let script = folder.join("bunx");
     let text = format!("#!/bin/sh\nexec \"$(dirname \"$0\")/../{named}/bun\" x \"$@\"\n");
-    if fs::read(&script).is_ok_and(|held| held == text.as_bytes()) {
-        return Ok(Some(folder));
+    if fs::symlink_metadata(&folder).is_ok_and(|found| !found.is_dir()) {
+        fs::remove_file(&folder).map_err(io_error)?;
     }
     fs::create_dir_all(&folder).map_err(io_error)?;
+    for entry in fs::read_dir(&folder).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        let is_folder = entry.file_type().map_err(io_error)?.is_dir();
+        if is_folder {
+            fs::remove_dir_all(entry.path()).map_err(io_error)?;
+        } else if entry.file_name() != "bunx" {
+            fs::remove_file(entry.path()).map_err(io_error)?;
+        }
+    }
+    let is_written = fs::symlink_metadata(&script)
+        .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o7777 == 0o755)
+        && fs::read(&script).is_ok_and(|held| held == text.as_bytes());
+    if is_written {
+        return Ok(Some(folder));
+    }
     // Made beside the folder, so that no other job reads half of it.
     let name = format!("writing-{}-{}", std::process::id(), crate::work::unique());
     let made = tool.join(name);

@@ -22,6 +22,14 @@ fn tools_install_leaves_a_bunx_beside_bun_that_runs_bun_x() -> Result<(), Box<dy
         let mut program = command::program()?;
         program.args(words).env("XDG_DATA_HOME", &data).output()
     };
+    // A restored cache can bring other files into the folder that goes on PATH.
+    let pin = hard_eng::tools::embedded_lock()?;
+    let pin = &pin.tools.get("bun").ok_or("no pin")?.version;
+    let beside = tools.join(format!("bin-{pin}"));
+    fs::create_dir_all(beside.join("deeper"))?;
+    fs::write(beside.join("git"), "#!/bin/sh\n")?;
+    fs::write(beside.join("deeper/node"), "#!/bin/sh\n")?;
+    fs::write(beside.join("bunx"), "#!/bin/sh\n")?;
     let installed = ask(&["tools", "install", "bun"])?;
     assert!(installed.status.success(), "{installed:?}");
     let bun = String::from_utf8(ask(&["tools", "path", "bun"])?.stdout)?;
@@ -34,7 +42,12 @@ fn tools_install_leaves_a_bunx_beside_bun_that_runs_bun_x() -> Result<(), Box<dy
     assert!(!version.join("bunx").exists());
     let bunx = version.with_file_name(format!("bin-{name}")).join("bunx");
     assert!(bunx.is_file(), "there is no {bunx:?}");
-    assert_ne!(fs::metadata(&bunx)?.permissions().mode() & 0o111, 0);
+    assert_eq!(fs::metadata(&bunx)?.permissions().mode() & 0o777, 0o755);
+    let mut held = Vec::new();
+    for entry in fs::read_dir(&beside)? {
+        held.push(entry?.file_name());
+    }
+    assert_eq!(held, ["bunx"]);
 
     let program = top.join("project/node_modules/.bin/hello");
     fs::create_dir_all(top.join("project/node_modules/.bin"))?;

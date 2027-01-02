@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -272,6 +273,36 @@ fn bun_gets_a_bunx_beside_its_folder_and_a_changed_one_is_written_again()
     fs::write(&bunx, "#!/bin/sh\necho other\n")?;
     install(&case.lock, "bun", PLATFORM, &case.data, &case.fetch)?;
     assert_eq!(fs::read_to_string(&bunx)?, script);
+
+    // The folder goes on PATH, and a restored cache can have filled it.
+    let folder = bunx.parent().ok_or("no folder")?;
+    let names = |folder: &Path| -> Result<Vec<String>, Box<dyn Error>> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(folder)? {
+            let name = entry?.file_name().into_string();
+            names.push(name.map_err(|_| "a name is not text")?);
+        }
+        names.sort();
+        Ok(names)
+    };
+    for planted in ["git", "deeper/node"] {
+        let planted = folder.join(planted);
+        fs::create_dir_all(planted.parent().ok_or("no folder")?)?;
+        fs::write(&planted, "#!/bin/sh\n")?;
+    }
+    fs::set_permissions(&bunx, fs::Permissions::from_mode(0o644))?;
+    install(&case.lock, "bun", PLATFORM, &case.data, &case.fetch)?;
+    assert_eq!(names(folder)?, ["bunx"], "a restored file goes");
+    assert_eq!(fs::metadata(&bunx)?.permissions().mode() & 0o777, 0o755);
+
+    let outside = case.data.join("outside");
+    fs::rename(folder, &outside)?;
+    fs::write(outside.join("git"), "#!/bin/sh\n")?;
+    symlink(&outside, folder)?;
+    install(&case.lock, "bun", PLATFORM, &case.data, &case.fetch)?;
+    assert!(!fs::symlink_metadata(folder)?.is_symlink());
+    assert_eq!(names(folder)?, ["bunx"]);
+    assert_eq!(names(&outside)?, ["bunx", "git"], "the link goes alone");
     Ok(())
 }
 
