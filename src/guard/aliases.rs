@@ -371,7 +371,6 @@ pub(super) fn carry(reading: &mut super::shell::Reading, text: &str, alone: bool
 }
 
 /// What the rest of a command can do to the settings that a git call in it reads.
-#[derive(Clone)]
 pub(super) struct Beside {
     /// Nothing else in the command can write a file before or while Git reads its settings.
     pub(super) alone: bool,
@@ -578,6 +577,24 @@ fn reads_only(command: &str) -> bool {
 /// settings: beside it stand only `git config`, moves of the folder, `export`, `echo`, `mktemp` and readers that start
 /// no program, with no text that runs.
 pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
+    alone_beside(command, reading, None)
+}
+
+/// Whether one git call that the words of `carrier` start is alone by the same rule, the carrier standing in the
+/// place of its git call.
+pub(super) fn alone_carried(
+    command: &str,
+    reading: &super::shell::Reading,
+    (carrier, tail): (&Call, usize),
+) -> bool {
+    alone_beside(command, reading, Some((carrier, tail)))
+}
+
+fn alone_beside(
+    command: &str,
+    reading: &super::shell::Reading,
+    carrier: Option<(&Call, usize)>,
+) -> bool {
     // A read and write redirect writes a file too, a work tree moves where Git reads, and xargs adds words at run time.
     if ["<>", "GIT_WORK_TREE", "xargs"]
         .iter()
@@ -598,6 +615,29 @@ pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
     let moved = command.contains("PATH") || command.contains("env");
     let mut gits = 0;
     let all = reading.calls.iter().all(|call| {
+        if let Some((carrier, tail)) = carrier.filter(|(carrier, _)| std::ptr::eq(*carrier, call)) {
+            gits += 1;
+            // The git call ends the carrier's words, and the words before it start or write nothing else.
+            let before = carrier.words.len().checked_sub(tail);
+            let before = before
+                .and_then(|at| carrier.words.get(..at))
+                .unwrap_or_default();
+            let writes = |word: &Word| {
+                let text = &*word.text;
+                [";", "+", "-delete"].contains(&text)
+                    || ["-fprint", "-fls", "-ok"]
+                        .iter()
+                        .any(|flag| text.starts_with(flag))
+                    || word.source.contains(['*', '?', '[', '{'])
+            };
+            return carrier.words.len() > tail
+                && !before.iter().any(writes)
+                && carrier
+                    .words
+                    .iter()
+                    .chain(&carrier.assignments)
+                    .all(runs_nothing);
+        }
         let mut call = call.clone();
         let mut texts = Vec::new();
         super::unwrap(&mut call, &mut texts);

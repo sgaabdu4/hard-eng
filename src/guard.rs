@@ -111,12 +111,6 @@ pub(crate) fn refusal_in(
     // Settings that one git call reads from another folder are read there, when nothing else in the command can write
     // them first or at the same time. An alias is never judged beside a write to a file of settings.
     let beside = aliases::Beside::of(command);
-    // A call that the words of another program may start is a guess, so its alias is not refused for the programs
-    // beside it.
-    let beside_carried = aliases::Beside {
-        others_read: true.into(),
-        ..beside.clone()
-    };
     let mut moved_before = false;
     while let Some((text, is_temporary, starter, before)) = texts.pop() {
         if !seen.insert((text.clone(), is_temporary, starter, before.clone())) {
@@ -252,8 +246,20 @@ pub(crate) fn refusal_in(
                     base,
                     around.as_ref(),
                     &mut inner,
-                    (&set, &aliased, &beside),
+                    (&set, &aliased, &beside, &|| beside.others_read()),
                 );
+                // A call that the words of another program start stands alone when that program is the only other
+                // one and starts nothing else.
+                let tail = carried.iter().map(|call| call.words.len()).max();
+                let tail = tail.filter(|_| one_tail(&carried));
+                let carried_alone = OnceCell::new();
+                let carried_alone = || {
+                    *carried_alone.get_or_init(|| {
+                        tail.is_some_and(|tail| {
+                            aliases::alone_carried(&text, &reading, (call, tail))
+                        })
+                    })
+                };
                 let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
                 for carried in carried {
                     found = found.or_else(|| {
@@ -262,7 +268,7 @@ pub(crate) fn refusal_in(
                             base,
                             around.as_ref(),
                             &mut inner_carried,
-                            (&set, &aliased, &beside_carried),
+                            (&set, &aliased, &beside, &carried_alone),
                         )
                         .filter(is_read)
                     });
@@ -493,6 +499,19 @@ fn starts_elsewhere(call: &Call) -> bool {
 }
 
 /// The commands that the text on the input of a program in another language starts.
+/// Whether the calls that a program's words start are one git call, with the shorter guesses that its own last
+/// words make.
+fn one_tail(carried: &[Call]) -> bool {
+    let texts =
+        |call: &Call| -> Vec<String> { call.words.iter().map(|word| word.text.clone()).collect() };
+    let all: Vec<Vec<String>> = carried.iter().map(texts).collect();
+    let longest = all.iter().max_by_key(|words| words.len());
+    longest.is_some_and(|longest| {
+        longest.first().is_some_and(|first| program(first) == "git")
+            && all.iter().all(|words| longest.ends_with(words))
+    })
+}
+
 fn started_by(call: &Call) -> Vec<String> {
     let mut call = call.clone();
     unwrap(&mut call, &mut Vec::new());
@@ -503,12 +522,21 @@ fn started_by(call: &Call) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The aliases a command sets, those already expanded, what stands beside the call, and whether its other programs
+/// only read.
+type Judged<'a> = (
+    &'a [(String, Word)],
+    &'a installed::Expanded,
+    &'a aliases::Beside,
+    &'a dyn Fn() -> bool,
+);
+
 fn judge(
     mut call: Call,
     base: &dyn Fn() -> Vec<String>,
     around: Option<&request::Surroundings<'_>>,
     texts: &mut Vec<String>,
-    (set, aliased, beside): (&[(String, Word)], &installed::Expanded, &aliases::Beside),
+    (set, aliased, beside, others_read): Judged,
 ) -> Option<Refusal> {
     let of_env = unwrap(&mut call, texts);
     let path_moved = call.assignments.iter().any(|assignment| {
@@ -562,7 +590,7 @@ fn judge(
             let folder = around.and_then(request::Surroundings::folder);
             // A call without an alias gives no text of one.
             match uses_alias.then(|| git::alias_texts(words, folder, set, (aliased, &home))) {
-                Some(Ok(_)) if !beside.others_read() => {
+                Some(Ok(_)) if !others_read() => {
                     return Some(Refusal::Named(ALONE.to_owned()));
                 }
                 Some(Ok(aliased)) => texts.extend(aliased),

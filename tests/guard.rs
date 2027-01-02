@@ -908,7 +908,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         cp x {far}/.git/inc.cfg && git -C {far} st\necho x | tee {far}/.git/inc.cfg && git -C {far} st\ngit wz && git st\n\
         git hook run x && git st\nGIT_EDITOR=true git config edit; git st\ngit push origin x && git st\n\
         env -S 'true x' && git st\nflock l -c 'true' && git st\nrg --pre ./x.sh a f.txt && git st\n\
-        LESSOPEN='|./x.sh %s' less f.txt; git st\ngit -p log && git st\nGIT_EDITOR=true git config --edi; git st\ngit config -ze; git st\nprintf x >> .git/conf[i]g && git st\ngit cw && git cw\ngit log -1 -- .gitconfig && HOME={other} git lg -3"
+        LESSOPEN='|./x.sh %s' less f.txt; git st\ngit -p log && git st\nGIT_EDITOR=true git config --edi; git st\ngit config -ze; git st\nprintf x >> .git/conf[i]g && git st\nprintf x >> .git/conf[i]g; find . -maxdepth 0 -exec git st \\;\ncp x y && find . -exec git st \\;\nfind . -exec cp x y \\; -exec git st \\;\ngit cw && git cw\ngit log -1 -- .gitconfig && HOME={other} git lg -3"
     );
     // Writes beside an alias that Git can read its aliases from.
     let placed = [
