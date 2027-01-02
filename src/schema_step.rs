@@ -454,7 +454,7 @@ pub(crate) fn judge(
     // One read holds the lists of all config files, so that none of them starts Git again.
     let parts = files::parts_at(root, &ids, &befores)?;
     let mut seen = Seen {
-        moved: files::configs_before(changes, &befores, &parts),
+        moved: files::configs_before(&befores, &parts),
         ..Seen::default()
     };
     let mut judging = Judging {

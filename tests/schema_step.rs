@@ -312,6 +312,38 @@ fn base_id(repo: &ws::Repo, path: &str) -> Result<String, Box<dyn std::error::Er
 }
 
 #[test]
+fn a_table_that_moves_out_of_the_list_of_an_unchanged_config_file_keeps_its_secret_old() -> Fine {
+    let mut repo = ready("schema-secret-emptied")?;
+    put(&repo, "shop/appwrite.json", SPLIT)?;
+    put(&repo, "shop/tables.json", KEYS)?;
+    commit(&mut repo)?;
+    put(&repo, "shop/tables.json", "[]")?;
+    let keys = format!(r#"{{ "projectId": "shop", "tables": {KEYS} }}"#);
+    put(&repo, "app/appwrite.json", &keys)?;
+    assert_found(&repo, &[])?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_config_file_that_cannot_be_read_now_has_no_list_of_the_base_read_for_it() -> Fine {
+    let mut repo = ready("schema-secret-head")?;
+    put(&repo, CONFIG, SPLIT)?;
+    put(&repo, "tables.json", KEYS)?;
+    commit(&mut repo)?;
+    // A first run links the tools.
+    put(&repo, CONFIG, &format!("{SPLIT}\n"))?;
+    assert_found(&repo, &[])?;
+    fs::write(repo.root.join(CONFIG), b"{ \"x\": \"\xff\" }")?;
+    let (bytes, _) = base_reads(&repo)?;
+    fs::remove_file(repo.root.join(CONFIG))?;
+    std::os::unix::fs::symlink("tables.json", repo.root.join(CONFIG))?;
+    let (link, _) = base_reads(&repo)?;
+    assert_eq!((bytes, link), (3, 2));
+    Ok(())
+}
+
+#[test]
 fn a_secret_added_while_an_included_file_moves_or_goes_inline_is_new() -> Fine {
     let mut repo = ready("schema-secret-include")?;
     let old = KEYS.replace("apiKey", "email");
