@@ -479,7 +479,7 @@ fn the_board_skill_that_setup_links_takes_a_client_picture_as_a_wireframe() -> F
     let skill = repo
         .xdg
         .join("hard-eng/home/.agents/skills/trello-coordinator");
-    let mockups = fs::read_to_string(skill.join("references/mockups.md"))?;
+    let mockups = fs::read_to_string(skill.join("references/mockups.md")).unwrap_or_default();
     assert_eq!(
         mockups,
         include_str!("../addons/board/references/mockups.md")
