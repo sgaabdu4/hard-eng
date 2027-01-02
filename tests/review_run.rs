@@ -724,7 +724,8 @@ fn round_one_asks_whether_each_new_thing_a_person_sees_was_asked_for() -> Tested
     let brief = Lab::new("review-asked-for")?.review(&[])?;
     brief.is_brief(1);
     let question = "\n- Asked for: does each new thing a person can see or choose";
-    let (_, line) = brief.out.split_once(question).ok_or("no question")?;
+    assert!(brief.out.contains(question), "{brief:?}");
+    let line = brief.out.split_once(question).map_or("", |(_, rest)| rest);
     let line = line.split('\n').next().unwrap_or_default();
     assert_eq!(question.len() - 1 + line.len(), 324, "{brief:?}");
     Ok(())
