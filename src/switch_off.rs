@@ -565,14 +565,14 @@ fn script_starts(folder: &Path, manager: &str, words: &[String], depth: usize) -
 }
 
 /// The names that hold a value in the environment of a step: a later level replaces the value of an earlier one, and an
-/// empty or missing value leaves the name unset.
+/// value that can be empty, or a missing one, leaves the name unset.
 fn set_for_step(levels: [&yaml_serde::Value; 3]) -> BTreeSet<String> {
     let mut environment = BTreeMap::new();
     for level in levels {
         let map = level.get("env").and_then(yaml_serde::Value::as_mapping);
         for (key, value) in map.into_iter().flatten() {
             let is_set = match value {
-                yaml_serde::Value::String(text) => !text.is_empty(),
+                yaml_serde::Value::String(text) => filled_in(text).1,
                 yaml_serde::Value::Number(_) | yaml_serde::Value::Bool(_) => true,
                 _ => false,
             };

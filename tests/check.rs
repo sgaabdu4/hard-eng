@@ -1279,6 +1279,37 @@ fn a_skip_counts_only_a_step_whose_command_starts_playwright() -> Result<(), Box
 }
 
 #[test]
+fn an_expression_that_can_be_empty_allows_no_skip() -> Result<(), Box<dyn Error>> {
+    let workflow = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bunx playwright test\n        env:\n          SECRET_FAKE: ${{ secrets.SECRET_FAKE }}\n          VARS_FAKE: ${{ vars.VARS_FAKE }}\n          EMPTY_FAKE: ${{ '' }}\n          BOTH_FAKE: ${{ secrets.A }}${{ vars.B }}\n          MATRIX_FAKE: ${{ matrix.fake }}\n          TEXT_FAKE: ${{ 'on' }}\n          ELSE_FAKE: ${{ vars.ELSE_FAKE || 'on' }}\n          MIXED_FAKE: http://${{ vars.HOST }}\n          PLAIN_FAKE: \"1\"\n";
+    let refused = refused_skips(
+        "check-expression-skip",
+        &[(".github/workflows/e2e.yml", workflow)],
+        &[
+            "SECRET_FAKE",
+            "VARS_FAKE",
+            "EMPTY_FAKE",
+            "BOTH_FAKE",
+            "MATRIX_FAKE",
+            "TEXT_FAKE",
+            "ELSE_FAKE",
+            "MIXED_FAKE",
+            "PLAIN_FAKE",
+        ],
+    )?;
+    assert_eq!(
+        refused,
+        [
+            "SECRET_FAKE",
+            "VARS_FAKE",
+            "EMPTY_FAKE",
+            "BOTH_FAKE",
+            "MATRIX_FAKE"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn only_a_call_on_a_test_function_switches_a_test_off() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-product-words")?;
     let folder = repo.root.join("packages/shared/src");
