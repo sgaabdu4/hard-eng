@@ -91,15 +91,27 @@ fn another_machine_refuses_what_the_files_alone_show_without_a_whole_run() -> Fi
 
     work(&repo)?;
     let said = check(&repo, &base, here)?;
-    assert_eq!(said.code, Some(1), "not counted: {}", said.text);
-    assert!(said.has(REFUSED), "{}", said.text);
+    assert_eq!(said.code, Some(0), "unchanged: {}", said.text);
+    assert!(said.holds("Unless none is left"), "{}", said.text);
     let step = format!("Next step: hard-eng old count --base {base}");
-    assert!(said.has(&step), "{}", said.text);
+    assert!(said.holds(&step), "{}", said.text);
+
+    put(&repo, "tests/pages.py", &waits([]))?;
+    let said = check(&repo, &base, here)?;
+    assert_eq!(said.code, Some(0), "no finding is left: {}", said.text);
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
 
     assert_eq!(old(&repo, &["count", "--base", &base])?.code, Some(0));
     let said = check(&repo, &base, here)?;
     assert_eq!(said.code, Some(0), "counted: {}", said.text);
     assert!(said.holds("it is not known here"), "{}", said.text);
+    assert!(!said.holds("Unless none is left"), "{}", said.text);
+
+    let counted = commit(&repo)?;
+    put(&repo, FILE, &entries(&[(WAITS, 20, 0)]))?;
+    let said = check(&repo, counted.trim(), here)?;
+    assert_eq!(said.code, Some(1), "a count taken back: {}", said.text);
+    assert!(said.has(REFUSED), "{}", said.text);
 
     put(&repo, FILE, &entries(&[(WAITS, 21, 1)]))?;
     let said = check(&repo, &base, here)?;

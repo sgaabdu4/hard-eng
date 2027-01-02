@@ -226,11 +226,13 @@ pub(crate) fn checked(
             continue;
         }
         if !is_host {
-            let lines = from_files(&root, (&from, &present), &needs, of_base, &asked)?;
-            if !lines.is_empty() {
-                return Ok(refused(OLD, lines));
+            let said = from_files(&root, &needs, of_base, &asked)?;
+            if !said.refused.is_empty() {
+                return Ok(refused(OLD, said.refused));
             }
-            return Ok(with(summary, vec![not_known(&asked)]));
+            let mut lines = vec![not_known(&asked)];
+            lines.extend(said.told);
+            return Ok(with(summary, lines));
         }
         let is_moved = of_base && !needs.is_first;
         let stopped = if of_base {
@@ -283,61 +285,68 @@ pub(crate) fn checked(
     ))
 }
 
-/// The refusals of the host that the committed files alone show, so no run of the whole project is needed.
-/// `of_base`: the findings of the base commit are needed and not stored. It starts no Git that the check
-/// has not started, except to ask if a change with a lowered first count owes.
+/// What the committed files alone show of the answer of the host.
+#[derive(Default)]
+struct FromFiles {
+    refused: Vec<String>,
+    told: Option<String>,
+}
+
+/// Refuses only what the host refuses whatever it finds: a changed file that does not count, and a moved
+/// program with the file of the base commit. An unchanged file can be right, because no finding can be
+/// left, so it is only told. `of_base`: the findings of the base commit are needed and not stored. It
+/// starts no Git.
 fn from_files(
     root: &Path,
-    (from, tree): (&str, &str),
     needs: &Needs,
     of_base: bool,
     asked: &Asked,
-) -> Result<Vec<String>, CheckError> {
+) -> Result<FromFiles, CheckError> {
+    let mut said = FromFiles::default();
     let Some(held) = &needs.held else {
-        return Ok(Vec::new());
+        return Ok(said);
     };
     let Some(present) = here(root)? else {
-        return Ok(Vec::new());
+        return Ok(said);
     };
     // Only a moved program needs the findings of the base commit here.
     if needs.of_base {
-        let step = pin::step(&asked.base, &git::root_flag(&asked.root));
-        let is_as_base = held.is_here && present == held.cohorts;
-        let lines = (of_base && is_as_base).then(|| moved_and_not_known(&step));
-        return Ok(lines.unwrap_or_default());
+        if of_base && held.is_here && present == held.cohorts {
+            let step = pin::step(&asked.base, &git::root_flag(&asked.root));
+            said.refused = moved_and_not_known(&step);
+        }
+        return Ok(said);
+    }
+    // A file with no entry can go when no finding is left, which only a run shows.
+    if present.is_empty() {
+        return Ok(said);
     }
     let (kept, _) = set_aside(&held.cohorts, &present);
-    let raised = kept.iter().filter_map(|now| {
-        let of_base = held.cohorts.iter().find(|one| one.rule == now.rule);
-        let first = of_base.map_or(0, |one| one.first);
-        let rule = crate::plain::one_line(&now.rule);
-        (now.first > first).then(|| {
-            format!(
-                "{rule}: the first count is {}, and that of the base commit is {first}",
-                now.first
-            )
+    said.refused = kept
+        .iter()
+        .filter_map(|now| {
+            let of_base = held.cohorts.iter().find(|one| one.rule == now.rule);
+            let first = of_base.map_or(0, |one| one.first);
+            let rule = crate::plain::one_line(&now.rule);
+            (now.first > first).then(|| {
+                format!(
+                    "{rule}: the first count is {}, and that of the base commit is {first}",
+                    now.first
+                )
+            })
         })
-    });
-    let mut lines: Vec<String> = raised.collect();
-    if !lines.is_empty() {
-        lines.push(not_of_base(&asked.count_step()));
-        return Ok(lines);
-    }
+        .collect();
     let lowered = lowered(held.cohorts.clone(), Some(&present));
-    if before_last(&lowered, &kept, false).is_some() {
-        return Ok(Vec::new());
+    let is_counted = before_last(&lowered, &kept, false).is_some();
+    if !said.refused.is_empty() || !is_counted && kept != lowered {
+        said.refused.push(not_of_base(&asked.count_step()));
+    } else if !is_counted && held.owes == Some(true) {
+        said.told = Some(format!(
+            "old findings: this request owes, and {FILE} does not count it. Unless none is left, the check of the host refuses that. Next step: {}",
+            asked.count_step()
+        ));
     }
-    let owes = match held.owes {
-        Some(owes) => owes,
-        None => asked_kind_owes(root, asked, from, tree)?,
-    };
-    if !owes {
-        return Ok(Vec::new());
-    }
-    Ok(vec![
-        format!("This request owes old findings, and {FILE} does not count it"),
-        format!("Next step: {}", asked.count_step()),
-    ])
+    Ok(said)
 }
 
 fn not_known(asked: &Asked) -> String {
