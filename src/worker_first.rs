@@ -5,7 +5,6 @@ use crate::git::{self, Change};
 use crate::work::CheckError;
 use jsonc_parser::ast;
 use jsonc_parser::common::Ranged;
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use toml::de::{DeTable, DeValue};
 
@@ -75,7 +74,6 @@ fn is_settings(path: &str) -> bool {
 #[derive(Default)]
 struct Read {
     found: Vec<Found>,
-    envs: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// What the Worker settings of the change send through code that those of the base did not.
@@ -110,13 +108,9 @@ pub(crate) fn weigh(
         }
     }
     let is_old = |found: &Found| {
-        let had = before.envs.get(&found.worker);
-        let is_renamed = had.is_none_or(|envs| !envs.contains(&found.env));
         before.found.iter().any(|one| {
-            let is_same_place = (&one.file, &one.env) == (&found.file, &found.env);
-            one.kind == found.kind
-                && (is_same_place
-                    || one.worker == found.worker && (one.env == found.env || is_renamed))
+            (one.kind, &one.env) == (found.kind, &found.env)
+                && (one.file == found.file || one.worker == found.worker)
         })
     };
     for found in now.found {
@@ -166,8 +160,6 @@ fn judged(path: &str, text: &str, read: &mut Read) -> bool {
     if let Some((_, Value::Table(envs))) = top.get("env") {
         places.extend(envs.iter().map(|(env, _, table)| (env.clone(), table)));
     }
-    let envs = read.envs.entry(worker.clone()).or_default();
-    envs.extend(places.iter().map(|(env, _)| env.clone()));
     for (env, table) in places {
         for (line, kind) in kinds(table) {
             read.found.push(Found {
