@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A project that moves to a new version loses the tools that nothing starts, and every tool that something starts stays.",
-  "scope": "pin move, the plan owed, version-only and the review brief. JavaScript tools and the settings of Fallow and Dart Decimate. Assumed: a tool is dead only when no file, script, package or peer in the repository names it; a start from outside the repository is not seen.",
+  "scope": "pin move, the plan owed, version-only and the review brief. JavaScript tools and the settings of Fallow and Dart Decimate. Assumed: a tool is dead only when no file, script, package or peer in the repository names it; a start from outside the repository is not seen. No test holds the lists COMMON and OF_CHECKS to a subset of the table: they are separate lists, so such a test would only restate them.",
   "undo": "Revert the commits of this request. No stored format changes.",
   "criteria": [
     {

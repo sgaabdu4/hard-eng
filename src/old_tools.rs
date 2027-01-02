@@ -7,7 +7,7 @@ mod lock;
 use crate::git::{self, Edit};
 use crate::install;
 use crate::old;
-use crate::review_run::written_by_install;
+use crate::review_run::written_among;
 use crate::work::CheckError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -240,7 +240,7 @@ pub(crate) fn exact(
     }
     let plain = |path: &String| git::plain_path(path.as_bytes());
     let paths: BTreeSet<String> = removal.paths().iter().map(plain).collect();
-    let written = written_by_install(&top, root, (start, head))?;
+    let written = written_among(&top, root, (start, head), edits)?;
     let own = git::plain_path(folder.as_bytes());
     let is_own = |edit: &Edit| {
         let name = edit.path.strip_prefix(&own);
@@ -260,17 +260,4 @@ pub(crate) fn exact(
     let key = ((top.clone(), folder, start.to_owned()), head.to_owned());
     let is_held = kept(&HELD, key, || is_held(&top, head, &removal))?;
     Ok(is_held.then_some(removal))
-}
-
-/// The same for the files between two commits or trees, when a name of them shows that one can be deleted.
-pub(crate) fn exact_between<'a>(
-    root: &Path,
-    (start, head): (&str, &str),
-    names: impl IntoIterator<Item = &'a String>,
-) -> Result<Option<Arc<Removal>>, CheckError> {
-    if !names.into_iter().any(|name| is_named_by_table(name)) {
-        return Ok(None);
-    }
-    let edits = git::edits_between(root, start, head)?;
-    exact(root, (start, head), &edits)
 }

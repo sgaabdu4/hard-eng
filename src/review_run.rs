@@ -16,7 +16,7 @@ use cases::{Case, ShownBy, told_case};
 use part::{MOST_SHOWN, Part, part};
 use renamed::Other;
 use stored::{Elsewhere, Held};
-pub(crate) use written::between as written_by_install;
+pub(crate) use written::{among as written_among, between as written_by_install};
 use written::{without, written};
 
 use crate::approval::shows_nothing;
@@ -1559,7 +1559,7 @@ fn brief(
     life: Option<&Life>,
     before: &str,
     left_out: &str,
-    own: &[String],
+    written: &written::Written,
 ) -> Result<String, Refusal> {
     let Change {
         root,
@@ -1569,6 +1569,7 @@ fn brief(
         again,
         ..
     } = change;
+    let own = written.files.as_slice();
     let binaries = objects.binaries(start, head)?;
     let diff = change.diff();
     let part = part(change, objects, life)?;
@@ -1640,7 +1641,7 @@ Write a file name from the top folder as in the list of changed files. In a name
     let changed = git::paths_between(top, start, head)?;
     // The whole diff of the lock goes only when the change is the removal of old tools exactly.
     let removal =
-        old_tools::exact_between(root, (start, head), &changed).map_err(|why| GitError(why.0))?;
+        old_tools::exact(root, (start, head), &written.edits).map_err(|why| GitError(why.0))?;
     let proven: Vec<String> = removal
         .iter()
         .flat_map(|all| all.locks().cloned())

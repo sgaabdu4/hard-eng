@@ -76,7 +76,6 @@ const RUNNERS: [&str; 9] = [
     "concurrently",
 ];
 /// A document tells a person and starts no dead-code reader by itself.
-const DOCUMENTS: [&str; 5] = [".md", ".mdx", ".mdc", ".txt", ".rst"];
 const IGNORES: [&str; 3] = [".gitignore", ".dockerignore", ".npmignore"];
 /// Keys of Fallow and Dart Decimate settings that state a rule of the project.
 const RULE_KEYS: [&str; 7] = [
@@ -950,9 +949,8 @@ impl Starts {
                 workflows.insert(hit.path.as_str());
                 continue;
             }
-            let lower = name.to_ascii_lowercase();
-            let is_apart = DOCUMENTS.iter().any(|kind| lower.ends_with(kind))
-                || IGNORES.contains(&name)
+            // A document counts as for a tool: in doubt the settings stay.
+            let is_apart = IGNORES.contains(&name)
                 || LOCKS.contains(&name)
                 || name == MANIFEST
                 || layers::is_settings(&hit.path)

@@ -452,6 +452,17 @@ fn settings_of_fallow_and_dart_decimate_go_only_when_they_state_nothing_and_noth
     let rule =
         "Kept, and no check runs this rule now: banned/.fallowrc.json holds bannedDependencies";
     assert!(said.contains(rule), "{said}");
+    // A document that names the program keeps the settings, as it keeps a tool.
+    let documented = tool_shop(
+        "{\"name\": \"shop-site\"}\n",
+        &[
+            ("README.md", "Run `bunx fallow` before a release.\n"),
+            (".fallowrc.json", entry),
+        ],
+    );
+    let world = World::new("documented", &documented)?;
+    let said = world.moved()?;
+    assert!(world.held(".fallowrc.json").is_some(), "{said}");
     Ok(())
 }
 
@@ -488,6 +499,48 @@ fn the_exact_removal_owes_no_plan_and_one_byte_more_owes_one() -> Fine {
     write(&folder, "package.json", &format!("{manifest} "))?;
     let checked = world.run(&folder, &["check", "--base", "origin/main"])?;
     assert!(checked.contains(owed), "{checked}");
+    Ok(())
+}
+
+#[test]
+fn an_edit_of_a_settings_file_of_a_tool_costs_the_brief_no_further_git_start() -> Fine {
+    let starts = |name: &str| -> Result<usize, Box<dyn Error>> {
+        let dir = scratch::scratch("starts")?;
+        let world = World {
+            root: dir.join("app"),
+            dir,
+        };
+        let root = world.root.clone();
+        fs::create_dir_all(&root)?;
+        world.git(&root, &["init", "-q", "-b", "main"])?;
+        write(&root, name, "export default [];\n")?;
+        world.commit(&root, "base")?;
+        world.git(&root, &["switch", "-q", "-c", "work"])?;
+        write(&root, name, "export default [{}];\n")?;
+        world.commit(&root, "edit")?;
+        // A `git` that notes each start stands first on the PATH of the review.
+        let log = world.dir.join("starts");
+        let counted = format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            hard_eng::git::path_text(&log)?,
+            hard_eng::git::path_text(&git_of_path()?)?,
+        );
+        fs::create_dir_all(world.dir.join("bin"))?;
+        program_file::program_file(&world.dir.join("bin/git"), &counted)?;
+        let path = std::env::var_os("PATH").ok_or("no PATH")?;
+        let folders = [world.dir.join("bin")]
+            .into_iter()
+            .chain(std::env::split_paths(&path));
+        let out = world
+            .command(env!("CARGO_BIN_EXE_hard-eng"), &root)
+            .env("PATH", std::env::join_paths(folders)?)
+            .args(["review", "--base", "main"])
+            .output()?;
+        let brief = String::from_utf8(out.stdout)?;
+        assert!(brief.contains(name), "{brief}");
+        Ok(fs::read_to_string(log)?.lines().count())
+    };
+    assert_eq!(starts("eslint.config.mjs")?, starts("paint.config.mjs")?);
     Ok(())
 }
 
