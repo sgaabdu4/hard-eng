@@ -26,6 +26,7 @@ use pieces::Dialect;
 const REMOVES: &str = "schema-removes-data";
 const TYPE: &str = "schema-changes-type";
 const BREAKS: &str = "schema-breaks-old-code";
+const SHOWN: &str = "schema-shows-secret";
 const UNREAD: &str = "schema-unread";
 const CHANGED: &str = "migration-changed";
 const KEEP: &str = "add the new shape beside the old one, under a name that does not hold the old name, and move the code and the data; a later change may remove the old one when no file names it";
@@ -102,6 +103,8 @@ pub(crate) struct Source {
 pub(crate) struct Seen {
     tables: migration::Tables,
     held: Vec<Source>,
+    /// The changed JSON files at the base, when a config file of the change shows a secret.
+    moved: Vec<Source>,
     removals: Vec<uses::Held>,
     /// What the migrations of each folder with a removal define.
     definitions: BTreeMap<String, definitions::Definitions>,
@@ -118,7 +121,7 @@ pub(crate) fn step(
 ) -> Told {
     let mut told = Told::default();
     match kind(path) {
-        Some(Kind::Appwrite) => appwrite::step(base, head, &seen.held, &mut told),
+        Some(Kind::Appwrite) => appwrite::step(base, head, &seen.held, &seen.moved, &mut told),
         // Each other schema file is SQL, also one that only a `wrangler` file makes known.
         _ => match base {
             Some(before) if head.is_none_or(|head| head.text != before.text) => {
@@ -446,13 +449,29 @@ pub(crate) fn judge(
         return Ok(());
     }
     let ids = git::blob_ids(root, base)?;
+    let is_history = base == git::EMPTY_TREE || base == crate::packages::EMPTY_TREE_SHA256;
+    // A secret that a changed file held at the base can only have moved.
+    let reads_moved = !is_history && files::may_show_secret(root, &paths);
+    let moved = changes.iter().map(|change| &change.path);
+    let moved = moved.filter(|path| reads_moved && files::may_hold_tables(root, path));
+    let moved: BTreeSet<&String> = moved.collect();
+    let wanted: BTreeSet<&String> = paths.iter().chain(moved.iter().copied()).collect();
+    let mut befores = texts_at(root, &ids, wanted.into_iter().cloned())?;
+    let sources = moved
+        .iter()
+        .filter_map(|path| files::source_moved(root, &ids, changes, &befores, path));
+    let mut seen = Seen {
+        moved: sources.collect(),
+        ..Seen::default()
+    };
+    befores.retain(|path, _| paths.contains(path));
     let mut judging = Judging {
         root,
         ids: &ids,
-        befores: texts_at(root, &ids, paths.iter().cloned())?,
+        befores,
         d1: d1.clone(),
         arrived: BTreeMap::new(),
-        is_history: base == git::EMPTY_TREE || base == crate::packages::EMPTY_TREE_SHA256,
+        is_history,
     };
     judging.skip_moved(&mut paths)?;
     let mut folders: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -473,7 +492,6 @@ pub(crate) fn judge(
             _ => configs.push(path),
         }
     }
-    let mut seen = Seen::default();
     if configs.iter().any(|path| !root.join(path).exists()) {
         seen.held = files::configs_now(root)?;
     }
