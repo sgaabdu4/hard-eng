@@ -183,7 +183,7 @@ pub(crate) fn is_ruled(root: &Path, path: &str) -> bool {
         && !foreign::is_foreign(root, path)
         && (rules::reading(path).is_some()
             || server_lists::is_list(path)
-            || style::holds_only_colours(path)
+            || (style::holds_only_colours(path) && style::names_colours(root))
             || pin_files::is_one(path)
             || schema_step::is_schema(path))
 }

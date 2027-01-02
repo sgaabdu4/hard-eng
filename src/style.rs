@@ -8,6 +8,7 @@ use crate::report::Location;
 use reader::{Kind, Reader};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 pub(crate) const DESIGN: &str = "DESIGN.md";
 pub(crate) const FAINT: &str = "ui-faint-text";
@@ -369,6 +370,12 @@ fn contrast(ink: Rgb, ground: Rgb, alpha: f64) -> f64 {
 
 pub(crate) fn reads(path: &str) -> bool {
     Kind::of(path).is_some() || holds_only_colours(path)
+}
+
+/// Whether DESIGN.md names colours that the colour rule can compare with.
+pub(crate) fn names_colours(root: &Path) -> bool {
+    let design = crate::git::project_text(root, DESIGN).and_then(|text| Design::of(&text));
+    design.is_some_and(|design| !design.named.is_empty() && !design.unread_colour)
 }
 
 /// The findings of a file, and the line of its first page that is not read.
