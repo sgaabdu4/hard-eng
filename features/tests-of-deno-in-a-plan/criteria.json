@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "outcome": "A row of a plan can name a test of Deno.",
-  "scope": "The names of tests in the files of a plan. A regression row still needs a test that bun test runs.",
+  "scope": "The names of tests in the files of a plan. A regression row may name a test of Deno only where a deno.json stands nearer to it than a package.json (see features/deno-replay-and-test-row-fixes).",
   "undo": "Revert the commit of this request.",
   "criteria": [
-    { "id": "row", "text": "A test of Deno proves a row, and it proves no regression row.",
-      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_test_of_deno_proves_a_row_and_no_regression" } }
+    { "id": "row", "text": "A test of Deno proves a row.",
+      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_test_of_deno_proves_a_row" } }
   ]
 }
