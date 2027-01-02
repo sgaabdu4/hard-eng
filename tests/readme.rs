@@ -186,41 +186,66 @@ fn number_before(words: &str) -> Result<usize, Box<dyn Error>> {
     }
 }
 
+/// A figure of the README, or a fault that it cannot be read, so that the other figures are still judged.
+fn told(words: &str, faults: &mut Vec<String>) -> Option<usize> {
+    number_before(words)
+        .map_err(|why| faults.push(format!("{words}: {why}")))
+        .ok()
+}
+
+/// The figures of the row at the top, each standing between two stars.
+fn top_figures() -> Vec<&'static str> {
+    let row = README
+        .lines()
+        .find(|line| line.starts_with("| **"))
+        .unwrap_or_default();
+    row.split("**").skip(1).step_by(2).collect()
+}
+
 #[test]
 fn the_numbers_of_the_readme_follow_the_code() -> Tested {
-    let first = README
-        .split_once("| **")
-        .and_then(|(_, after)| after.split_once("**"))
-        .ok_or("no figures at the top")?
-        .0;
     let mut faults = Vec::new();
-    let mut same = |what: &str, told: usize, count: usize| {
-        if told != count {
+    let same = |what: &str, told: Option<usize>, count: usize, faults: &mut Vec<String>| {
+        if told.is_some_and(|told| told != count) {
             faults.push(format!(
-                "{what}: the README says {told}, the code has {count}"
+                "{what}: the README says {told:?}, the code has {count}"
             ));
         }
     };
-    same("the first figure", first.parse()?, jobs::ALL.len());
+    let top = top_figures();
+    let first = top.first().and_then(|figure| figure.parse().ok());
+    if first.is_none() {
+        faults.push(format!(
+            "the first figure of the top row is no number: {top:?}"
+        ));
+    }
+    same("the first figure", first, jobs::ALL.len(), &mut faults);
     let parts = part("Checks")?
         .lines()
         .filter(|line| line.starts_with("| **"))
         .count();
-    same(
-        "parts of the work",
-        number_before(" parts of the work")?,
-        parts,
-    );
+    let told_parts = told(" parts of the work", &mut faults);
+    same("parts of the work", told_parts, parts, &mut faults);
     let languages = CARGO.matches("\"tree-sitter-").count();
-    same(
-        "languages",
-        number_before(" languages, not on text")?,
-        languages,
-    );
+    let told_languages = told(" languages, not on text", &mut faults);
+    same("languages", told_languages, languages, &mut faults);
+    // The rules that an agent reads at its start, told in the words of the page and in the last figure at the top.
     let words = include_str!("../text/block.md").split_whitespace().count();
-    let told = number_before(" words of rules")?;
-    if words.abs_diff(told) * 10 > told {
-        faults.push(format!("about {told} words, but text/block.md has {words}"));
+    let last = top.last().and_then(|figure| figure.parse().ok());
+    if last.is_none() {
+        faults.push(format!(
+            "the last figure of the top row is no number: {top:?}"
+        ));
+    }
+    for about in [told(" words of rules", &mut faults), last]
+        .into_iter()
+        .flatten()
+    {
+        if words.abs_diff(about) * 10 > about {
+            faults.push(format!(
+                "about {about} words, but text/block.md has {words}"
+            ));
+        }
     }
     assert!(faults.is_empty(), "{faults:#?}");
     Ok(())
@@ -259,12 +284,9 @@ fn the_size_told_is_that_of_the_code() -> Tested {
         .trim()
         .parse()?;
     let mut faults = Vec::new();
-    holds(
-        number_before(" lines of Rust in the program")?,
-        lines,
-        "lines",
-        &mut faults,
-    );
+    if let Some(told) = told(" lines of Rust in the program", &mut faults) {
+        holds(told, lines, "lines", &mut faults);
+    }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     rust_files(&root.join("src"), &mut files)?;
@@ -274,12 +296,9 @@ fn the_size_told_is_that_of_the_code() -> Tested {
         let text = std::fs::read_to_string(file)?;
         tests += text.lines().filter(|line| line.trim() == "#[test]").count();
     }
-    holds(
-        number_before(" tests that hold it")?,
-        tests,
-        "tests",
-        &mut faults,
-    );
+    if let Some(told) = told(" tests that hold it", &mut faults) {
+        holds(told, tests, "tests", &mut faults);
+    }
     assert!(faults.is_empty(), "{faults:#?}");
     Ok(())
 }
@@ -349,6 +368,13 @@ fn each_tool_of_the_readme_is_pinned_or_the_persons_own() -> Tested {
     Ok(())
 }
 
+/// How the README tells the builds that there are not, in its sentence "There is no build for".
+const MISSING: [(&str, &str); 3] = [
+    ("windows-x64", "Windows"),
+    ("darwin-x64", "an Intel Mac"),
+    ("linux-arm64", "Linux on ARM"),
+];
+
 /// How the README tells each build of the program.
 const PLATFORMS: [(&str, &str); 2] = [
     ("darwin-arm64", "Macs with Apple silicon"),
@@ -387,15 +413,16 @@ fn the_limits_name_each_build_and_each_tool_that_misses_one() -> Tested {
     {
         faults.push(format!("## Limits does not say {words}"));
     }
-    for line in limits.lines() {
-        let Some((_, lacking)) = line.split_once("no build for") else {
-            continue;
-        };
-        for (_, words) in PLATFORMS
-            .iter()
-            .filter(|(_, words)| lacking.contains(words))
-        {
-            faults.push(format!("## Limits says there is no build for {words}"));
+    let lacking = limits
+        .split_once("no build for")
+        .map_or("", |(_, after)| after.lines().next().unwrap_or_default());
+    for (name, words) in PLATFORMS.iter().chain(&MISSING) {
+        if told.contains(name) == lacking.contains(words) {
+            faults.push(format!(
+                "{name} is built: {}, and ## Limits says there is no build for {words}: {}",
+                told.contains(name),
+                lacking.contains(words)
+            ));
         }
     }
     let lock: Value = serde_json::from_str(include_str!("../tools.lock.json"))?;
