@@ -110,14 +110,12 @@ pub(crate) fn loading(page: &Flow<'_>) -> Result<Vec<Found>, Why> {
         }
         is_all_reads &= after.reads > 0;
         if views == VIEWS {
+            found.push(Found::screen(Rule::ChainLeft, VIEWS));
             // Without a loading sign nobody waits for the data.
             let is_waited_for = !after.signs.is_empty();
-            let rule = if is_all_reads && is_waited_for && after.failures == 0 {
-                Rule::DataInLine
-            } else {
-                Rule::ChainLeft
-            };
-            found.push(Found::screen(rule, VIEWS));
+            if is_all_reads && is_waited_for && after.failures == 0 {
+                found.push(Found::screen(Rule::DataInLine, VIEWS));
+            }
             break after;
         }
         held = ask(page, "held", None)?;
