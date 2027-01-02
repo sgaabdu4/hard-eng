@@ -39,5 +39,5 @@ If the product already has a real brand, like a logo file, a color or a typeface
 ## Last
 
 - Template check. If you swapped the product name for another product's, would the screen still fit? If yes, push the direction harder in the copy, the visual and the signature detail
-- Write the five lines in DESIGN.md right under its opening YAML block, so each later page follows them without this guide. A new colour or font goes into that block first.
+- Write the five lines in DESIGN.md right under its opening YAML block, so each later page follows them without this guide. A new colour goes under `colors` and a new font under `fontFamily` in that block first.
 - A moment never pushes what the person came for below the first screen, and never outweighs the main action.

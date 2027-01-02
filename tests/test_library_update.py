@@ -66,9 +66,13 @@ class DesignGuide(unittest.TestCase):
         with (
             patch.object(update, "fetch", return_value=upstream()),
             patch.object(update, "UNSLOP_OWN", "- Send feedback to the maker."),
-            self.assertRaisesRegex(update.Refused, r"unslop/direction: line \d+ has an order"),
+            self.assertRaises(update.Refused) as refused,
         ):
             update.unslop_guide(COMMIT, "unslop")
+        with patch.object(update, "fetch", return_value=upstream()):
+            guide, _ = update.unslop_guide(COMMIT, "unslop")
+        own = guide.count("\n") - update.UNSLOP_OWN.count("\n")
+        self.assertIn(f"unslop/direction: line {own} has an order", str(refused.exception))
 
     def test_the_guides_beside_the_archive_are_written_and_recorded(self) -> None:
         plain = {"makers.json": b"[]\n", "unslop-direction.txt": b"guide\n"}
