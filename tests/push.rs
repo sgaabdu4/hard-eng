@@ -2,6 +2,7 @@
 mod counted;
 mod dart_sdk;
 mod named;
+mod program_file;
 mod reviewed;
 mod scratch;
 mod support;
@@ -636,6 +637,48 @@ fn the_local_verify_tells_of_a_pin_whose_test_the_base_lacks() -> Fine {
     let out = verify()?;
     has(&out, true, &[]);
     assert!(!said(&out).contains("proof-failed"), "{}", said(&out));
+    Ok(())
+}
+
+/// #2008: a JSON file that is no criteria file costs the local verify no start of Git.
+#[test]
+fn the_local_verify_starts_git_no_more_often_for_a_changed_package_file() -> Fine {
+    let starts = |name: &str, file: &str, text: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let mut project = plain(name)?;
+        project.compiled_rules()?;
+        project.commit("package.json", "{\"name\":\"shop\"}\n")?;
+        project.publish_main()?;
+        project.commit(file, text)?;
+        let bin = project.root.with_file_name("bin");
+        fs::create_dir(&bin)?;
+        let log = bin.join("starts");
+        let git = Command::new("sh").args(["-c", "command -v git"]).output()?;
+        program_file::program_file(
+            &bin.join("git"),
+            &format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+                hard_eng::git::shown(&log),
+                String::from_utf8(git.stdout)?.trim()
+            ),
+        )?;
+        let path = format!("{}:{}", hard_eng::git::shown(&bin), std::env::var("PATH")?);
+        let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        program
+            .args(["verify", "--base", "origin/main"])
+            .env("PATH", path)
+            .output()?;
+        Ok(fs::read_to_string(log)?
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    };
+    let readme = starts("push-starts-readme", "README.md", "# Shop two\n")?;
+    let package = starts(
+        "push-starts-package",
+        "package.json",
+        "{\"name\":\"store\"}\n",
+    )?;
+    assert_eq!(package.len(), readme.len(), "{package:#?}\n{readme:#?}");
     Ok(())
 }
 

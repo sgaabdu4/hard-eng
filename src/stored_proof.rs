@@ -242,7 +242,7 @@ pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckEr
     let Ok(id) = git::resolve(root, base) else {
         return Ok(Vec::new());
     };
-    let Some((start, head)) = plan_owed::before_commit(root, &id)? else {
+    let Some((start, head, is_head)) = plan_owed::before_commit(root, &id)? else {
         return Ok(Vec::new());
     };
     let changed = regression_run::changed(root, &start, &head)?;
@@ -253,13 +253,18 @@ pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckEr
         )
     };
     let mut lines: Vec<String> = gone.into_iter().map(line).collect();
-    if changed.iter().any(|file| file.ends_with(".json")) && git::resolve(root, "HEAD")? == head {
+    let is_plan = |file: &String| {
+        let name = git::name_of(file).unwrap_or_default();
+        file.ends_with(".json") && is_criteria(file, &fs::read(root.join(name)).unwrap_or_default())
+    };
+    let plans: BTreeSet<String> = changed.into_iter().filter(is_plan).collect();
+    if is_head && !plans.is_empty() {
         let judged = judge_changed(
             root,
             Some(root),
             None,
             (base, &start, &head),
-            changed,
+            plans,
             (&mut Vec::new(), true),
         )?;
         for (file, fault) in judged {
