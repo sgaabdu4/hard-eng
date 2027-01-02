@@ -1,20 +1,10 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.47
+## New in 0.1.48
 
 - **Client pictures:** the board add-on takes a picture that a client proposes as a wireframe: its content goes into our own design, which is shown for a yes before it is built, and no worker is asked to match it.
 - **Plain revert:** a change whose files are those of a recent commit of the base branch is judged by the rules on lost tests and on covered lines against that commit, and the commits it undoes are named; every other job still judges it against the base, and one more line brings all rules back.
 - **Clean parts after a picked repair:** when a part's repair comes to the branch after a commit of the branch alone, the next list asks only what no clean round read; the read parts do not come back with that commit.
-- **GitLab login token:** `decide` and `merge` on GitLab send the token as a Bearer token, so the login token of glab works as well as a personal, project or group token.
-- **Plan verify count:** `plan --moment verify` says how many rows a run backs and how many only name a test or a rule, and names a test that stands for several rows.
-- **Look reply:** a look reply refused for the mark of an older brief prints its points, so they go into the next reply.
-- **Detached reader:** a reader in a detached checkout of the tip of only one branch reads and hands in to that branch, where this repository printed that branch's brief for the commit or its last round read the commit; a reader in another clone hands its reply as a file to the writer.
-- **Rebased reviews:** after a rebase or a join of the base, round 1's change is replayed on the new base, so the review still tells repair lines from lines of the first change; where Git cannot replay it, it says the origin is unknown.
-- **Same fault again:** a review finding that is the fault of a repaired must-fix point again names that point with `again_of`; the files of both then stop a further patch, and the change of approach names which points of which rounds share each file. A history that uses `again_of` needs this version on every machine that runs `decide`.
-- **Paths of round one:** the first review round also asks about late answers, data changed underneath and old callers, and a clean first reply names in "checked" a changed line where it looked, or it is not recorded.
-- **Deno replay:** a Deno test with a deno.json above it, or below a supabase/functions folder, runs on the old code with the rights the head gives it, so it can prove a repaired fault; only its own assertion failing counts, any other error is a test that did not start.
-- **Fixes on test rows:** a test, journey or pin row may keep `fixes` and `same_cause`, checked as on a regression row; they never prove the row.
-- **Reason of a case:** the step for `--reason` asks for the command that showed the fault and what it gave before and after the repair.
 - **Pins of a release:** a pin row that its own request into the base branch holds is judged in a release by that landing, so a release into main no longer refuses it because main lacks its test; a pin added later still needs its test at the base.
 - **Plan refusals in verify:** the local `verify` prints the `proof-failed` line of a changed criteria file that the run of the host would refuse with no test run, such as a pin whose test the base lacks, once every change is committed.
 - **Old Git:** review, tidy and the checks that carry a read change onto another base need Git 2.45 or newer; with an older Git the change is read again and Hard Eng says why once, instead of calling it a conflict or taking a line of the base as read.
@@ -27,7 +17,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Open rounds beside:** open review rounds of other branches no longer use up the search for the parts that were read; when the search still stops at its limit, the list of parts says so.
 - **Wrapped badges:** the measures of a screen name a drawn, rounded badge of a few words, such as a state under a date in a table cell, whose words break onto two lines.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.47/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.48/text/pages/update.md).
 
 ## What it does
 
@@ -66,7 +56,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.47-linux-x64.gz` and `hard-eng-0.1.47-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.48-linux-x64.gz` and `hard-eng-0.1.48-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
