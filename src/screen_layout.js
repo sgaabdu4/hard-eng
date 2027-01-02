@@ -584,6 +584,30 @@
     if (width <= 480) add(null, "narrow", pageWidth - width);
   };
 
+  /** A box of the screen's height, set by a style and not stretched past that by its content. */
+  const isScreenHigh = (element) => {
+    const { height } = box(element);
+    if (height < innerHeight - 0.5 || element.scrollHeight > element.clientHeight + 1)
+      return false;
+    const own = style(element);
+    if (own.position === "sticky" && box(element).bottom + scrollY < document.documentElement.scrollHeight - 0.5)
+      return false;
+    const edges = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"];
+    const inner =
+      own.boxSizing === "border-box"
+        ? height
+        : edges.reduce((left, name) => left - parseFloat(own[name]), height);
+    const map = element.computedStyleMap();
+    // Its height is the one that is set, and no content has stretched it past that.
+    return ["height", "min-height"]
+      .map((name) => String(map.get(name)))
+      .some(
+        (set) =>
+          !["auto", "0px"].includes(set) &&
+          inner <= (set.endsWith("px") ? parseFloat(set) : innerHeight) + 1,
+      );
+  };
+
   const deadScroll = () => {
     const root = document.documentElement;
     const extra = root.scrollHeight - innerHeight;
@@ -591,28 +615,6 @@
     if (extra < 1 || extra > 64 || isHeld) return;
     // A page of its own height can end below the fold by its end padding. The fault is a box of the screen's height with more above or below it.
     // A sticky side bar of that height pushes nothing down when the content beside it ends lower.
-    const isScreenHigh = (element) => {
-      const { height } = box(element);
-      if (height < innerHeight - 0.5 || element.scrollHeight > element.clientHeight + 1)
-        return false;
-      const own = style(element);
-      if (own.position === "sticky" && box(element).bottom + scrollY < root.scrollHeight - 0.5)
-        return false;
-      const edges = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"];
-      const inner =
-        own.boxSizing === "border-box"
-          ? height
-          : edges.reduce((left, name) => left - parseFloat(own[name]), height);
-      const map = element.computedStyleMap();
-      // Its height is the one that is set, and no content has stretched it past that.
-      return ["height", "min-height"]
-        .map((name) => String(map.get(name)))
-        .some(
-          (set) =>
-            !["auto", "0px"].includes(set) &&
-            inner <= (set.endsWith("px") ? parseFloat(set) : innerHeight) + 1,
-        );
-    };
     const isBarRoom = (element) => {
       const rect = box(element);
       return (
@@ -1199,11 +1201,20 @@
     }
   };
 
-  /** A bar that belongs on the screen, at its edge, and stands past it: fixed, or the last part of a page that scrolls by no more than it. */
+  /** A bar that belongs on the screen, at its edge, and stands past it: fixed, or the last part of a page that scrolls by no more than it. One that does not stay on the screen is such a bar only as the navigation of a shell sized to the screen. */
   const barCut = () => {
-    const BARS =
-      "nav, [role=navigation], [role=tablist], [role=toolbar], footer, [role=contentinfo]";
+    // The breakpoint from which a page is no phone page.
+    if (pageWidth >= 768) return;
+    const NAVIGATION = "nav, [role=navigation], [role=tablist], [role=toolbar]";
+    const BARS = `${NAVIGATION}, footer, [role=contentinfo]`;
     const scrolls = document.documentElement.scrollHeight - innerHeight;
+    const isOfShell = (element) => {
+      if (!element.matches(NAVIGATION)) return false;
+      const most = innerHeight + box(element).height;
+      for (let at = above(element); at && at !== document.documentElement; at = above(at))
+        if (box(at).height <= most && isScreenHigh(at)) return true;
+      return false;
+    };
     for (const element of shown) {
       const rect = box(element);
       const own = style(element);
@@ -1218,7 +1229,8 @@
       const over = Math.round(rect.bottom + (isFixed ? 0 : scrollY) - innerHeight);
       const isEnd =
         isFixed || (over >= scrolls - 1 && rect.bottom + scrollY >= innerHeight + scrolls - 1);
-      if (over > 4 && over < rect.height && isEnd) add(element, "barCut", over);
+      const stays = isFixed || own.position === "sticky" || isOfShell(element);
+      if (over > 4 && over < rect.height && isEnd && stays) add(element, "barCut", over);
     }
   };
 
