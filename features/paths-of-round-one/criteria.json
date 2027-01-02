@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "The first review round also asks about late answers, data changed underneath and old callers, and a clean first reply shows a changed line where it looked.",
-  "scope": "The brief of review round one and the reading of a first reply with no finding. A reply with findings and later rounds are unchanged. Assumed: one changed line may stand for several questions, because no cheap check can tie a line to a question. In a deleted text file, or one the change only shortened, a line counts as walked only where the change took it out, by its number at the start; these files are read from Git once more, only for such a reply. Assumed: in a file Git shows no text lines of (binary, link, submodule, a change of mode or line endings only), any line from 1 up counts as walked.",
+  "scope": "The brief of review round one and the reading of a first reply with no finding. A reply with findings and later rounds are unchanged. Assumed: one changed line may stand for several questions, because no cheap check can tie a line to a question. In a deleted text file, or one the change only shortened, a line counts as walked only where the change took it out, by its number at the start; for such a reply only, Git starts twice more to read them. Assumed: in a file with no text lines to compare (binary, link, submodule, not UTF-8, a change of mode or line endings only), any line from 1 up counts as walked.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     {
