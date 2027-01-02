@@ -285,3 +285,351 @@ pub(crate) fn end_mark(key: &str) -> String {
     let mark = sha256_hex(format!("end of {key}").as_bytes());
     mark.chars().take(12).collect()
 }
+
+/// The stored text with one part changed and a true digest for it.
+pub(crate) fn sealed_again(whole: &str, from: &str, to: &str) -> Result<String, Box<dyn Error>> {
+    let changed = whole.replace(from, to);
+    let (_, record) = changed.split_once(",\"record\":").ok_or("no record")?;
+    let record = record.strip_suffix('}').ok_or("no end")?;
+    let digest = sha256_hex(record.as_bytes());
+    Ok(format!("{{\"digest\":\"{digest}\",\"record\":{record}}}"))
+}
+
+pub(crate) fn finding(file: &str, kind: &str, line: Option<u32>) -> String {
+    let line = line.map_or_else(String::new, |line| format!(",\"line\":{line}"));
+    format!(
+        "{{\"findings\":[{{\"place\":{{\"file\":\"{file}\"{line}}},\"kind\":\"{kind}\",\"claim\":\"It is wrong.\",\"trigger\":\"A start.\",\"remedy\":\"Turn it.\"}}]}}"
+    )
+}
+
+pub(crate) fn must_fix(file: &str) -> String {
+    finding(file, "must_fix", Some(1))
+}
+
+/// A branch with a long file that round 1 read, and one open point in `file`.
+pub(crate) fn read_once(name: &str, file: &str) -> Result<Lab, Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    lab.commit("long.txt", &"a long line of the first round\n".repeat(40))?;
+    lab.commit(file, "wrong\n")?;
+    lab.reply(&must_fix(file))?.is(1, "repair");
+    Ok(lab)
+}
+
+pub(crate) fn is_whole(brief: &Said) {
+    assert!(brief.out.contains("\nThe whole diff, "), "{brief:?}");
+    assert!(brief.out.contains("\n+a long line"), "{brief:?}");
+}
+
+/// Round 1 reads a branch that renames `base.txt`; then `main` adds a line to the old name.
+pub(crate) fn renamed(name: &str) -> Result<Lab, Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("base.txt", &"a line of the base\n".repeat(30))?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.git(&["mv", "base.txt", "moved.txt"])?;
+    lab.git(&["commit", "-q", "-m", "moved"])?;
+    lab.reply(NONE)?.is(0, "clean");
+    let more = format!("{}carried\n", "a line of the base\n".repeat(30));
+    lab.rebase_on("base.txt", &more)?;
+    assert!(lab.git(&["show", "HEAD:moved.txt"])?.ends_with("carried"));
+    Ok(lab)
+}
+
+/// Runs each Git command of a brief, from a folder of the project.
+pub(crate) fn read_by_commands(
+    lab: &Lab,
+    brief: &Said,
+    folder: &str,
+) -> Result<String, Box<dyn Error>> {
+    let steps = brief.out.lines().filter_map(|line| {
+        let step = line.trim().strip_prefix('`')?.strip_suffix('`')?;
+        step.starts_with("git diff ").then(|| step.to_owned())
+    });
+    let mut read = String::new();
+    for step in steps {
+        let ran = std::process::Command::new("bash")
+            .args(["-c", &step])
+            .current_dir(lab.root.join(folder))
+            .output()?;
+        assert!(ran.status.success(), "{step}");
+        read.push_str(&String::from_utf8(ran.stdout)?);
+    }
+    Ok(read)
+}
+
+pub(crate) const GONE: &str = "  note: its file is no longer in the change: report it again only when the fault now stands in another file\n";
+
+/// Point `number` as a brief lists it, up to the line of its remedy.
+pub(crate) fn listed(number: u32, place: &str) -> String {
+    format!(
+        "\nPoint {number} (must fix) {place}\n  claim: It is wrong.\n  trigger: A start.\n  remedy: Turn it.\n"
+    )
+}
+
+/// As many lines of code, each with a word of its own.
+pub(crate) fn code(name: &str, count: u32) -> String {
+    (0..count)
+        .map(|line| format!("export const {name}{line} = {line};\n"))
+        .collect()
+}
+
+/// The commands that a refusal prints for one part.
+pub(crate) struct Printed {
+    pub(crate) told: String,
+    pub(crate) folder: PathBuf,
+    pub(crate) base: String,
+}
+
+/// Makes the folder of each part with the printed command.
+pub(crate) fn parts(said: &Said) -> Result<Vec<Printed>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    let (_, steps) = said.err.split_once("Next step: ").ok_or("no step")?;
+    for part in steps.split("\nPart ").skip(1) {
+        let mut commands = part.split('`').skip(1).step_by(2);
+        let mut command = commands.next().ok_or("no command")?;
+        if command.starts_with("git ") {
+            let ran = std::process::Command::new("bash")
+                .args(["-c", command])
+                .status()?;
+            assert!(ran.success(), "{command}");
+            command = commands.next().ok_or("no review command")?;
+        }
+        let words: Vec<&str> = command.split(' ').collect();
+        let after = |flag: &str| {
+            let at = words.iter().position(|word| *word == flag)?;
+            words.get(at + 1).map(|word| (*word).to_owned())
+        };
+        found.push(Printed {
+            told: part.lines().next().unwrap_or_default().to_owned(),
+            base: after("--base").ok_or("no base")?,
+            folder: after("--root").ok_or("no folder")?.into(),
+        });
+    }
+    Ok(found)
+}
+
+impl Lab {
+    pub(crate) fn on_part(&self, part: &Printed, more: &[&str]) -> Result<Said, Box<dyn Error>> {
+        let folder = hard_eng::git::path_text(&part.folder)?;
+        let args = ["review", "--base", &part.base, "--root", folder];
+        self.start(&[&args[..], more].concat())
+    }
+
+    pub(crate) fn reply_on_part(&self, part: &Printed, json: &str) -> Result<Said, Box<dyn Error>> {
+        let brief = self.on_part(part, &[])?;
+        assert_eq!(brief.code, Some(0), "{brief:?}");
+        let (_, rest) = brief
+            .out
+            .split_once("in this form:\n{\"diff\":\"")
+            .ok_or("no form")?;
+        let key = rest.split('"').next().unwrap_or_default();
+        write(
+            &self.replies,
+            "part.json",
+            &with_key(key, &walked(&brief.out, json)),
+        )?;
+        let file = self.replies.join("part.json");
+        self.on_part(part, &["--reply", hard_eng::git::path_text(&file)?])
+    }
+}
+
+/// A branch with four commits of 150 new lines, and a test beside the first one.
+pub(crate) fn large(name: &str) -> Result<Lab, Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    for file in ["one", "two", "three", "four"] {
+        write(&lab.root, &format!("src/{file}/a.ts"), &code(file, 150))?;
+        if file == "one" {
+            write(&lab.root, "src/one/a.test.ts", &code("tested", 900))?;
+        }
+        lab.git(&["add", "-A"])?;
+        lab.git(&["commit", "-q", "-m", file])?;
+    }
+    Ok(lab)
+}
+
+/// A branch with one part for each file of 300 new lines, where only the first one is not read.
+pub(crate) fn three_parts(name: &str) -> Result<(Lab, Printed), Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    for (file, row) in [("src/a.ts", "first"), ("b.ts", "second"), ("c.ts", "third")] {
+        lab.commit(file, &code(row, 300))?;
+    }
+    let found = parts(&lab.review(&[])?)?;
+    assert_eq!(found.len(), 3, "{name}");
+    for part in found.iter().skip(1) {
+        lab.reply_on_part(part, NONE)?.is(0, "clean");
+    }
+    let first = found.into_iter().next().ok_or("no part")?;
+    Ok((lab, first))
+}
+
+/// Five files of one commit, so that each open round beside them asks five joins of Git.
+pub(crate) const FIVE: [&str; 5] = [
+    "src/a/one.ts",
+    "src/a/two.ts",
+    "src/a/three.ts",
+    "src/a/four.ts",
+    "src/a/five.ts",
+];
+
+pub(crate) fn commit_five(lab: &Lab) -> Tested {
+    for file in FIVE {
+        let name = file.replace(['/', '.'], "_");
+        write(
+            &lab.root,
+            file,
+            &format!("{}{}", code("base", 80), code(&name, 60)),
+        )?;
+    }
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "five"])?;
+    Ok(())
+}
+
+/// Open rounds of another branch that change the same files in as many ways, as a project with a long history has.
+pub(crate) fn open_rounds_beside(lab: &Lab, files: &[&str], count: usize) -> Tested {
+    let base = code("base", 80);
+    lab.git(&["switch", "-q", "main"])?;
+    for file in files {
+        write(&lab.root, file, &base)?;
+    }
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "base"])?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.git(&["switch", "-q", "-c", "others", "main"])?;
+    let theirs = |round: &str| {
+        base.replacen(
+            "export const base0 = 0;",
+            &format!("export const theirs{round} = 0;"),
+            1,
+        )
+    };
+    for file in files {
+        write(&lab.root, file, &theirs(""))?;
+    }
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "others"])?;
+    lab.reply(&must_fix(files.first().ok_or("no file")?))?
+        .is(1, "repair");
+    let head = lab.head()?;
+    let main = lab.git(&["rev-parse", "main"])?;
+    let mut stream = String::new();
+    for round in 0..count {
+        stream.push_str(
+            "commit refs/heads/others-many\ncommitter f <f@example.invalid> 0 +0000\ndata 0\n",
+        );
+        if round == 0 {
+            stream.push_str(&format!("from {main}\n"));
+        }
+        for file in files {
+            let text = theirs(&round.to_string());
+            stream.push_str(&format!(
+                "M 100644 inline {file}\ndata {}\n{text}\n",
+                text.len()
+            ));
+        }
+    }
+    let mut import = own_git(&lab.root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    std::io::Write::write_all(
+        &mut import.stdin.take().ok_or("no input")?,
+        stream.as_bytes(),
+    )?;
+    assert!(import.wait()?.success());
+    let heads = lab.git(&["rev-list", "others-many"])?;
+    lab.git(&["switch", "-q", "work"])?;
+    for file in lab.stored()? {
+        let whole = fs::read_to_string(&file)?;
+        let Some((_, record)) = whole.trim_end().split_once(",\"record\":") else {
+            continue;
+        };
+        let record = record.strip_suffix('}').ok_or("no end")?;
+        let (start, life) = record.split_once("\"lives\":[").ok_or("no lives")?;
+        if !start.contains("\"branch\":\"others\"") {
+            continue;
+        }
+        let life = life.strip_suffix("]}").ok_or("no end of the lives")?;
+        let lives: Vec<String> = heads.lines().map(|one| life.replace(&head, one)).collect();
+        let record = format!("{start}\"lives\":[{}]}}", lives.join(","));
+        let digest = sha256_hex(record.as_bytes());
+        fs::write(
+            &file,
+            format!("{{\"digest\":\"{digest}\",\"record\":{record}}}"),
+        )?;
+        return Ok(());
+    }
+    Err("no record of the other branch".into())
+}
+
+pub(crate) const SUM: &str = "packages/sum/sum.ts";
+
+pub(crate) const SUM_TEST: &str = "packages/sum/sum.test.ts";
+
+pub(crate) const TITLE: &str = "adds two numbers";
+
+pub(crate) fn sum(sign: &str) -> String {
+    format!("export const sum = (a: number, b: number): number => a {sign} b;\n")
+}
+
+pub(crate) fn sum_test(title: &str, wanted: u32) -> String {
+    format!(
+        "import {{ expect, test }} from \"bun:test\";\nimport {{ sum }} from \"./sum\";\n\ntest(\"{title}\", () => {{\n  expect(sum(2, 3)).toBe({wanted});\n}});\n"
+    )
+}
+
+/// A project with one package, whose change has a must-fix point.
+pub(crate) fn project_with_point(name: &str) -> Result<Lab, Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    lab.git(&["switch", "-q", "main"])?;
+    write(&lab.root, ".gitignore", "node_modules\n")?;
+    write(
+        &lab.root,
+        "bun.lock",
+        r#"{"lockfileVersion": 2, "configVersion": 1, "workspaces": {"": {"name": "t"}, "packages/sum": {"name": "@t/sum", "version": "1.0.0"}}, "packages": {"@t/sum": ["@t/sum@workspace:packages/sum"]}}"#,
+    )?;
+    write(
+        &lab.root,
+        "packages/sum/package.json",
+        r#"{"name":"@t/sum","version":"1.0.0"}"#,
+    )?;
+    lab.commit(
+        "package.json",
+        r#"{"name":"t","private":true,"workspaces":["packages/*"]}"#,
+    )?;
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    lab.commit(SUM, &sum("-"))?;
+    command::link_tools(&lab.data.join("hard-eng/tools"))?;
+    lab.reply(&must_fix(SUM))?.is(1, "repair");
+    Ok(lab)
+}
+
+impl Lab {
+    pub(crate) fn show(&self) -> Result<Said, Box<dyn Error>> {
+        self.start_once(&["review", "--base", "main"])
+    }
+
+    pub(crate) fn case(&self, point: &str, title: &str) -> Result<Said, Box<dyn Error>> {
+        self.start_once(&[
+            "review", "--base", "main", "--case", point, "--test", SUM_TEST, "--title", title,
+        ])
+    }
+}
+
+pub(crate) const TOTAL: &str = "functions/total.ts";
+
+pub(crate) const TOTAL_TEST: &str = "functions/total.test.ts";
+
+pub(crate) fn total(sign: &str) -> String {
+    format!("export const total = (a: number, b: number): number => a {sign} b;\n")
+}
+
+/// A test of Deno that throws `fault` when the sum is wrong.
+pub(crate) fn total_test(fault: &str) -> String {
+    format!(
+        "import {{ total }} from \"./total.ts\";\n\nclass AssertionError extends Error {{\n  constructor(message: string) {{\n    super(message);\n    this.name = \"AssertionError\";\n  }}\n}}\n\nDeno.test(\"adds\", () => {{\n  if (total(2, 3) !== 5) {{\n    throw new {fault}(\"expected 5\");\n  }}\n}});\n"
+    )
+}
