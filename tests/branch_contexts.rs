@@ -546,15 +546,22 @@ fn a_name_of_two_workflows_is_asked_when_one_starts_on_every_request() -> Tested
     };
     for head in &mut world.heads {
         head.checks.push((NAME, "completed", SITE));
+        head.checks.push((NAME, "completed", CI));
     }
     let host = host("contexts-two", world)?;
-    host.ask()?.passes();
-
-    // An older head got the name from a workflow that starts on every request.
-    host.set(|world| {
-        world.heads[2].checks.push((NAME, "completed", CI));
-    })?;
     host.ask()?.fails(ASKED);
+
+    // Only an older head got the name from the workflow that starts on every request.
+    host.set(|world| {
+        for head in &mut world.heads[..2] {
+            head.checks
+                .retain(|check| check.0 != NAME || check.2 == SITE);
+        }
+    })?;
+    let answer = host.ask()?;
+    answer.passes();
+    let note = "note: main: the check \"site quality\" is not required, because it runs only for some requests (paths).";
+    assert!(answer.has(note), "{}", answer.out);
     Ok(())
 }
 

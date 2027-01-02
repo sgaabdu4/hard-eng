@@ -24,8 +24,8 @@ struct Name {
     heads: BTreeSet<usize>,
     speaks: bool,
     waits: bool,
-    /// The workflows that made it, the one of the newest head first.
-    paths: Vec<String>,
+    /// The heads on which each workflow made it.
+    paths: BTreeMap<String, BTreeSet<usize>>,
 }
 
 pub(super) fn seen(host: &Host, repo: &str, branch: &str) -> Result<Seen, String> {
@@ -58,9 +58,8 @@ fn read(host: &Host, repo: &str, branch: &str) -> Result<Seen, HostError> {
                 continue;
             };
             let name = names.entry(check.name).or_default();
-            if !name.paths.iter().any(|kept| kept == path) {
-                name.paths.push((*path).to_owned());
-            }
+            let made = name.paths.entry((*path).to_owned()).or_default();
+            made.insert(usable.len());
             name.heads.insert(usable.len());
             let ended = check.conclusion.as_deref();
             name.speaks |= !matches!(ended, Some("skipped" | "neutral"));
@@ -94,10 +93,14 @@ fn read(host: &Host, repo: &str, branch: &str) -> Result<Seen, HostError> {
         if name.waits {
             continue;
         }
-        // A name of two workflows is on every request when one of them starts on every request.
-        let mut first = None;
+        // Only a workflow that made the name on every head of the span vouches for the next request.
+        let mut first = Some("no one workflow made it on each of those heads".to_owned());
         let mut every = false;
-        for path in name.paths {
+        let steady = name
+            .paths
+            .into_iter()
+            .filter(|(_, made)| made.len() == span);
+        for (path, _) in steady {
             let why = match workflows.get(&path) {
                 Some(why) => why.clone(),
                 None => {
@@ -108,9 +111,7 @@ fn read(host: &Host, repo: &str, branch: &str) -> Result<Seen, HostError> {
                 }
             };
             match why {
-                Some(why) => {
-                    first.get_or_insert(why);
-                }
+                Some(why) => first = Some(why),
                 None => {
                     every = true;
                     break;
