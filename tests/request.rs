@@ -426,6 +426,69 @@ fn a_request_of_many_files_starts_git_a_fixed_few_times() -> Tested {
     Ok(())
 }
 
+/// The names of many files go to Git in parts, so no start outgrows the limit of the system.
+#[test]
+fn a_request_of_more_names_than_one_start_takes_is_written() -> Tested {
+    let long = "x".repeat(200);
+    let many: Vec<String> = (0..3000).map(|n| format!("data/{long}-{n}.json")).collect();
+    let files: Vec<(&str, &str)> = many.iter().map(|path| (path.as_str(), "{}\n")).collect();
+    let root = project("request-long-names", "Data", &files)?;
+    support::write(&root, "body.md", GOOD)?;
+    let program = command::program()?;
+    // A low stack limit is a low limit for the arguments of a start, here 512 kB.
+    let out = std::process::Command::new("sh")
+        .args(["-c", "ulimit -s 2048 && exec \"$0\" \"$@\""])
+        .arg(program.get_program())
+        .args(["request", "write", "--base", "main", "--root"])
+        .arg(&root)
+        .current_dir(&root)
+        .envs(
+            program
+                .get_envs()
+                .filter_map(|(name, value)| Some((name, value?))),
+        )
+        .output()?;
+    let told = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    Ok(())
+}
+
+/// A plan that cannot be read stops with the reason; it does not count as a plan that draws nothing.
+#[test]
+fn a_plan_that_git_cannot_read_is_named() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let root = project(
+        "request-unread-plan",
+        "Totals",
+        &[("features/total/criteria.json", CRITERIA)],
+    )?;
+    let bin = root.with_file_name("request-unread-plan-git");
+    std::fs::create_dir_all(&bin)?;
+    let old = std::env::var("PATH")?;
+    let wrapper = bin.join("git");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *cat-file*) echo broken store >&2; exit 128;; esac\nPATH='{old}' exec git \"$@\"\n"
+        ),
+    )?;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:{old}", hard_eng::git::path_text(&bin)?);
+    support::write(&root, "body.md", GOOD)?;
+    let out = command::program()?
+        .args([
+            "request", "check", "--base", "main", "--file", "body.md", "--root",
+        ])
+        .arg(&root)
+        .current_dir(&root)
+        .env("PATH", &path)
+        .output()?;
+    let told = String::from_utf8(out.stderr)?;
+    assert!(!out.status.success(), "{told}");
+    assert!(told.contains("broken store"), "{told}");
+    Ok(())
+}
+
 #[test]
 fn a_request_carries_the_drawing_of_its_new_plan() -> Tested {
     let drawn = format!("{GOOD}\nHow it works:\n\n```mermaid\nflowchart TD\n  a --> b\n```\n");
