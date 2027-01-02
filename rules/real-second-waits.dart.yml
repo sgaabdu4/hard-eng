@@ -19,9 +19,12 @@ rule:
       # Only a fake zone makes Future.delayed instant; dart:io's sleep stops the thread, and withClock sets only the date.
       - regex: '^Future'
         inside:
-          kind: source_file
           stopBy: end
-          regex: '\b(?:testWidgets|fakeAsync|FakeAsync)\b'
+          any:
+            - kind: call_expression
+              has: {field: function, regex: '^(?:testWidgets|fakeAsync)$|\bFakeAsync\b.*\.run$'}
+            - any: [{kind: source_file}, {kind: block}]
+              has: {regex: '^(?:final|var|late|FakeAsync)\b[^{]*=\s*FakeAsync\s*\('}
 when:
   WAIT: noUiTest
 ---
@@ -43,6 +46,15 @@ bad:
       }
     path: test/sample_test.dart
     lines: [3]
+  - source: |-
+      void main() {
+        testWidgets('fakes', (tester) async {});
+        test('waits', () async {
+          await Future.delayed(const Duration(seconds: 2));
+        });
+      }
+    path: test/sample_test.dart
+    lines: [4]
 good:
   - source: |-
       void main() {
@@ -70,6 +82,16 @@ near:
       void main() {
         fakeAsync((async) {
           Future.delayed(const Duration(seconds: 2));
+        });
+      }
+    path: test/sample_test.dart
+  - source: |-
+      void main() {
+        test('ends', () {
+          final fake = FakeAsync();
+          fake.run((async) {
+            Future.delayed(const Duration(seconds: 2));
+          });
         });
       }
     path: test/sample_test.dart
