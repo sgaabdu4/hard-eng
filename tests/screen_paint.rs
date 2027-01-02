@@ -240,3 +240,36 @@ fn a_page_that_answers_too_late_ends_only_its_own_load() -> Fine {
     );
     Ok(())
 }
+
+/// Both routes are one document, which the browser does not load again for another hash.
+#[test]
+fn each_route_of_a_hash_router_gets_its_own_first_paint() -> Fine {
+    let reply = |head: bool| {
+        serve(move |path| {
+            match path {
+            "/" if head => Reply::ok(&QUICK.replace(
+                "<title>",
+                "<script>if (location.hash === '#/b') document.write('<script src=/late.js><\\/script>')</script><title>",
+            )),
+            "/" => Reply::ok(QUICK),
+            "/late.js" => {
+                std::thread::sleep(Duration::from_millis(1600));
+                Reply::ok("document.title = 'Beds';")
+            }
+            _ => Reply::none(),
+        }
+        })
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+    command
+        .args(["screen", "--base", &reply(false)?, "--head", &reply(true)?])
+        .args(["--route", "/#/a", "--route", "/#/b", "--width", "390"])
+        .env("XDG_DATA_HOME", data("paint-hash")?)
+        .args(screen_app::browser()?);
+    let out = lines(&mut command)?;
+    assert!(
+        out.contains("/#/b at 390 px: the page stays white for 1."),
+        "{out}"
+    );
+    Ok(())
+}
