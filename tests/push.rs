@@ -3745,24 +3745,139 @@ fn the_local_verify_says_of_a_linked_test_file_what_the_host_says() -> Fine {
     Ok(())
 }
 
+const AS_HELD: &str = "def test_price():\n    assert True\n";
+const AS_SHOWN: &str = "def test_shown():\n    assert True\n";
+
+/// A filter that a checkout of this clone runs: the disk holds `test_shown` where the commit holds `test_price`.
+fn shown_filter(project: &Project) -> Fine {
+    let clean = "sed s/test_shown/test_price/";
+    let smudge = "sed s/test_price/test_shown/";
+    git(&project.root, &["config", "filter.shown.clean", clean])?;
+    git(&project.root, &["config", "filter.shown.smudge", smudge])?;
+    Ok(())
+}
+
+/// The base holds no `test_shown` in `test`, whatever the disk holds.
+fn refused_as_unpinned(told: &str, test: &str) {
+    let refused = format!(
+        "proof-failed: the criteria file features/price/criteria.json does not hold at the head commit: row 1 (price): the base holds no test of this name in {test}"
+    );
+    assert!(told.contains(&refused), "{told}");
+}
+
+const PLAN: &str = "features/price/criteria.json";
+
 /// #2008: the local verify reads what the base commit holds, not what a filter made of it on the disk.
 #[test]
 fn the_local_verify_reads_a_filtered_test_file_as_the_base_holds_it() -> Fine {
     let mut project = plain("push-pin-filtered")?;
     project.compiled_rules()?;
-    let clean = "sed s/test_shown/test_price/";
-    let smudge = "sed s/test_price/test_shown/";
-    git(&project.root, &["config", "filter.shown.clean", clean])?;
-    git(&project.root, &["config", "filter.shown.smudge", smudge])?;
+    shown_filter(&project)?;
     project.commit(".gitattributes", "tests/*.py filter=shown\n")?;
-    project.commit("tests/test_app.py", "def test_shown():\n    assert True\n")?;
+    project.commit("tests/test_app.py", AS_SHOWN)?;
     project.publish_main()?;
-    let file = "features/price/criteria.json";
-    project.commit(file, &pin("tests/test_app.py", "test_shown"))?;
-    let told = verify_said(&project)?;
-    let refused = format!(
-        "proof-failed: the criteria file {file} does not hold at the head commit: row 1 (price): the base holds no test of this name in tests/test_app.py"
-    );
-    assert!(told.contains(&refused), "{told}");
+    project.commit(PLAN, &pin("tests/test_app.py", "test_shown"))?;
+    refused_as_unpinned(&verify_said(&project)?, "tests/test_app.py");
+    Ok(())
+}
+
+/// #2008: the `.gitattributes` of a folder above the file counts too.
+#[test]
+fn the_local_verify_reads_the_attributes_of_a_folder() -> Fine {
+    let mut project = plain("push-pin-nested")?;
+    project.compiled_rules()?;
+    shown_filter(&project)?;
+    project.commit("tests/.gitattributes", "*.py filter=shown\n")?;
+    project.commit("tests/test_app.py", AS_SHOWN)?;
+    project.publish_main()?;
+    project.commit(PLAN, &pin("tests/test_app.py", "test_shown"))?;
+    refused_as_unpinned(&verify_said(&project)?, "tests/test_app.py");
+    Ok(())
+}
+
+/// #2008: a linked worktree has its `info/attributes` in the folder that all worktrees share.
+#[test]
+fn the_local_verify_reads_the_attributes_of_a_linked_worktree() -> Fine {
+    let mut project = plain("push-pin-linked-tree")?;
+    project.compiled_rules()?;
+    project.commit("tests/test_app.py", AS_HELD)?;
+    project.publish_main()?;
+    shown_filter(&project)?;
+    write(
+        &project.root,
+        ".git/info/attributes",
+        "tests/*.py filter=shown\n",
+    )?;
+    let beside = project.root.with_file_name("beside");
+    let to = hard_eng::git::path_text(&beside)?;
+    git(&project.root, &["worktree", "add", "-q", "-b", "other", to])?;
+    project.0.root = beside;
+    project.commit(PLAN, &pin("tests/test_app.py", "test_shown"))?;
+    refused_as_unpinned(&verify_said(&project)?, "tests/test_app.py");
+    Ok(())
+}
+
+/// Gives a file a time in the past and lets the index note it, so that Git does not read its bytes again.
+fn held_by_the_index(project: &Project, file: &str) -> Fine {
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    fs::File::options()
+        .write(true)
+        .open(project.root.join(file))?
+        .set_modified(past)?;
+    git(&project.root, &["add", "--", file])?;
+    Ok(())
+}
+
+/// #2008: a branch that takes the line of a filter away leaves the file on the disk as the filter made it.
+#[test]
+fn the_local_verify_reads_a_file_whose_filter_the_branch_removes() -> Fine {
+    let mut project = plain("push-pin-unfiltered")?;
+    project.compiled_rules()?;
+    shown_filter(&project)?;
+    project.commit(".gitattributes", "tests/*.py filter=shown\n")?;
+    project.commit("tests/test_app.py", AS_SHOWN)?;
+    held_by_the_index(&project, "tests/test_app.py")?;
+    project.publish_main()?;
+    project.commit(".gitattributes", "*.md text\n")?;
+    project.commit(PLAN, &pin("tests/test_app.py", "test_shown"))?;
+    refused_as_unpinned(&verify_said(&project)?, "tests/test_app.py");
+    Ok(())
+}
+
+/// A base that holds `test_price` without a filter, a branch with a plan that names `test_shown`, and the file on
+/// the disk as a filter of the person makes it.
+fn filtered_by_the_person(name: &str) -> Result<Project, Box<dyn Error>> {
+    let mut project = plain(name)?;
+    project.compiled_rules()?;
+    project.commit("tests/test_app.py", AS_HELD)?;
+    project.publish_main()?;
+    project.commit(PLAN, &pin("tests/test_app.py", "test_shown"))?;
+    shown_filter(&project)?;
+    write(&project.root, "tests/test_app.py", AS_SHOWN)?;
+    Ok(project)
+}
+
+/// #2008: the file that `core.attributesFile` names gives filters too.
+#[test]
+fn the_local_verify_reads_the_attributes_file_that_a_setting_names() -> Fine {
+    let project = filtered_by_the_person("push-pin-named-attributes")?;
+    let named = project.root.with_file_name("attributes");
+    fs::write(&named, "*.py filter=shown\n")?;
+    let to = hard_eng::git::path_text(&named)?;
+    git(&project.root, &["config", "core.attributesFile", to])?;
+    refused_as_unpinned(&verify_said(&project)?, "tests/test_app.py");
+    Ok(())
+}
+
+/// #2008: the attributes file of the person in the settings folder gives filters too.
+#[test]
+fn the_local_verify_reads_the_attributes_file_of_the_person() -> Fine {
+    let project = filtered_by_the_person("push-pin-own-attributes")?;
+    let settings = project.root.with_file_name("settings");
+    write(&settings, "git/attributes", "*.py filter=shown\n")?;
+    let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+    program.env("XDG_CONFIG_HOME", &settings);
+    let out = program.args(["verify", "--base", "origin/main"]).output()?;
+    refused_as_unpinned(&said(&out), "tests/test_app.py");
     Ok(())
 }

@@ -278,3 +278,62 @@ fn an_untouched_link_is_read_as_the_text_that_it_names() -> Result<(), Box<dyn s
     assert_eq!(here.at_start("link.rb")?, Some(b"price.rb".to_vec()));
     Ok(())
 }
+
+#[test]
+fn only_an_attribute_that_changes_bytes_sends_the_read_to_git()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder =
+        crate::private::PrivateFolder::create(&std::env::temp_dir(), "hard-eng-here-words")?;
+    let root = folder.path().canonicalize()?;
+    let git = crate::work::tool_command(std::path::Path::new("git"), &root)
+        .args(["init", "-q"])
+        .status()?;
+    assert!(git.success());
+    let is_converted = |line: &str| -> Result<bool, Box<dyn std::error::Error>> {
+        fs::write(root.join(".gitattributes"), line)?;
+        Ok(may_be_converted(&root, "a.py")?)
+    };
+    for line in [
+        "# ident filter=x\n",
+        "identity.py text\n",
+        "*.py -ident -filter\n",
+        "*.py !ident merge=identity\n",
+    ] {
+        assert!(!is_converted(line)?, "{line}");
+    }
+    for line in [
+        "*.py ident\n",
+        "\"a b.py\" filter=x\n",
+        "[attr]big filter=lfs\n",
+        "*.py working-tree-encoding=UTF-16\n",
+    ] {
+        assert!(is_converted(line)?, "{line}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_untouched_file_with_carriage_returns_is_read_as_it_is_committed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = crate::private::PrivateFolder::create(&std::env::temp_dir(), "hard-eng-here-cr")?;
+    let root = folder.path();
+    let git = |args: &[&str]| -> Result<String, Box<dyn std::error::Error>> {
+        let out = crate::work::tool_command(std::path::Path::new("git"), root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .output()?;
+        assert!(out.status.success(), "{args:?}");
+        Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+    };
+    git(&["init", "-q"])?;
+    fs::write(root.join("a.py"), "one\ntwo\n")?;
+    git(&["add", "-A"])?;
+    git(&["commit", "-q", "-m", "one"])?;
+    fs::write(root.join("a.py"), "one\r\ntwo\r\n")?;
+    let head = git(&["rev-parse", "HEAD"])?;
+    let tree = git(&["rev-parse", "HEAD^{tree}"])?;
+    let changed = BTreeSet::new();
+    let here = Here::new(root, (&head, &head, &head, &tree), &changed)?;
+    assert_eq!(here.at_start("a.py")?, Some(b"one\ntwo\n".to_vec()));
+    Ok(())
+}
