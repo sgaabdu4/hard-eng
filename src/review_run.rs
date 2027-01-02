@@ -25,6 +25,7 @@ use crate::blocked_write::{
     shelf::{seal, unseal},
 };
 use crate::careful_questions;
+use crate::documents;
 use crate::find_first;
 use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
@@ -1579,7 +1580,9 @@ const MOST_OF_A_GOAL: usize = 500;
 /// What the criteria files of the change say that it is for, and what it leaves out on purpose.
 fn goals(top: &Path, start: &str, head: &str) -> Result<String, Refusal> {
     let mut out = String::new();
-    let is_plan = |path: &str| path.rsplit('/').next() == Some("criteria.json");
+    // A listed path is a plain one, and the file has its own name.
+    let is_plan =
+        |path: &str| git::name_of(path).is_some_and(|name| documents::is_plan(top, &name));
     let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
     let text_of = |plan: &serde_json::Value, field| {
         let said = plan.get(field).and_then(serde_json::Value::as_str);

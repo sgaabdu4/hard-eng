@@ -1133,7 +1133,7 @@ fn each_round_knows_the_goal_and_a_later_one_what_was_read() -> Tested {
     let read = "Earlier rounds read the lines that did not change since.";
     lab.commit(
         "features/büro/criteria.json",
-        r#"{"outcome":"The total has the tax.","scope":"Old carts stay.","criteria":[]}"#,
+        r#"{"schema_version":1,"outcome":"The total has the tax.","scope":"Old carts stay.","criteria":[]}"#,
     )?;
     let first = lab.review(&[])?;
     assert!(first.out.contains(goal), "{first:?}");
@@ -1301,9 +1301,31 @@ fn a_status_behind_a_date_with_a_month_name_is_read() -> Tested {
 }
 
 #[test]
+fn a_file_named_like_a_plan_that_is_none_is_not_told_as_the_goal() -> Tested {
+    let lab = Lab::new("review-goal-fixtures")?;
+    let fixture = r#"{"outcome":"A fixture.","criteria":[]}"#;
+    for app in ["one", "two", "three"] {
+        lab.commit(&format!("apps/fixtures/{app}/criteria.json"), fixture)?;
+    }
+    lab.commit(
+        "features/real/criteria.json",
+        r#"{"schema_version":1,"outcome":"The real goal.","criteria":[]}"#,
+    )?;
+    let brief = lab.review(&[])?;
+    let goal =
+        "The goal of the change, from features/real/criteria.json:\n  outcome: The real goal.\n";
+    assert!(brief.out.contains(goal), "{brief:?}");
+    assert!(!brief.out.contains("from apps/fixtures"), "{brief:?}");
+    assert!(!brief.out.contains("more criteria files"), "{brief:?}");
+    Ok(())
+}
+
+#[test]
 fn a_plan_that_is_older_than_the_change_is_not_told_as_its_goal() -> Tested {
     let lab = Lab::new("review-old-goal")?;
-    let plan = |row: &str| format!(r#"{{"outcome":"Small faults are gone.","criteria":[{row}]}}"#);
+    let plan = |row: &str| {
+        format!(r#"{{"schema_version":1,"outcome":"Small faults are gone.","criteria":[{row}]}}"#)
+    };
     lab.commit("features/small/criteria.json", &plan(""))?;
     lab.git(&["branch", "-f", "main"])?;
     lab.commit("features/small/criteria.json", &plan("1"))?;
@@ -5089,18 +5111,18 @@ fn a_brief_reads_the_files_of_a_range_once() -> Tested {
 #[test]
 fn a_plan_with_no_outcome_takes_no_place_among_the_goals() -> Tested {
     let lab = Lab::new("review-goal-places")?;
-    let with = r#"{"outcome":"Small faults are gone.","criteria":[]}"#;
+    let with = r#"{"schema_version":1,"outcome":"Small faults are gone.","criteria":[]}"#;
     let old = ["a", "b", "c"].map(|name| format!("features/{name}/criteria.json"));
     for plan in &old {
         lab.commit(plan, with)?;
     }
     lab.git(&["branch", "-f", "main"])?;
     for plan in &old {
-        lab.commit(plan, r#"{"criteria":[]}"#)?;
+        lab.commit(plan, r#"{"schema_version":1,"criteria":[]}"#)?;
     }
     lab.commit(
         "features/new/criteria.json",
-        r#"{"outcome":"The total has the tax.","criteria":[]}"#,
+        r#"{"schema_version":1,"outcome":"The total has the tax.","criteria":[]}"#,
     )?;
     let brief = lab.review(&[])?;
     let told = "The goal of the change, from features/new/criteria.json:\n  outcome: The total has the tax.\n";
