@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "Claude Code sessions in this repository start on Opus 5.5, and a helper that asks for the alias opus, sonnet or haiku gets Opus 5.5, Sonnet 5.6 or Haiku 5.5 instead of the newest model of that name.",
+  "scope": "Only .claude/settings.json of this repository and one test. The program, its hooks and the settings it writes into projects stay as they are. Assumed: a session started with its own model (a flag or a project's thread setting) keeps that model; only the default and the aliases change.",
+  "undo": "Revert the commits of this request. Nothing outside Git.",
+  "criteria": [
+    { "id": "pins", "text": "The settings of this repository start sessions on claude-opus-5-5 and map the aliases opus, sonnet and haiku to claude-opus-5-5, claude-sonnet-5-6 and claude-haiku-5-5.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "sessions_in_this_repository_pin_opus_5_5_and_sonnet_5_6_also_behind_the_aliases" } }
+  ]
+}
