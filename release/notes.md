@@ -3,6 +3,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.48
 
 - **jscpd 5.5.0:** copied Python code is found with this release. On this project's own Python code it names the same copy as 5.4.4.
+- **zizmor 1.34.0:** a workflow step that makes a weak key is now a finding. On this project's own workflows it names the same findings as 1.33.1.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.48/text/pages/update.md).
 

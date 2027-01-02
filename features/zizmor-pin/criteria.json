@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "outcome": "Hard Eng installs and runs zizmor 1.34.0, the release that is due, in place of 1.33.1.",
+  "scope": "The zizmor entry of tools.lock.json. On this project's workflows, with the flags of the job, 1.33.1 and 1.34.0 report the same findings. Assumed: a finding is what zizmor 1.34.0 calls one. It adds the audit weak-keygen, so a project with a step that makes a weak key gets a new High finding.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    {
+      "id": "pin-newest",
+      "text": "A project without the tool is told that zizmor 1.34.0 is not installed, with the command that installs it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/tools.rs",
+        "test": "the_program_asks_for_zizmor_1_34_0"
+      }
+    },
+    {
+      "id": "fault-named",
+      "text": "A fault of a workflow file is a finding of the program that knows it.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/languages.rs",
+        "test": "a_workflow_fault_is_a_finding_of_the_program_that_knows_it"
+      }
+    },
+    {
+      "id": "action-judged",
+      "text": "An action is judged, and a workflow that breaks with it too.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/languages.rs",
+        "test": "an_action_is_judged_and_a_workflow_that_breaks_with_it_too"
+      }
+    }
+  ],
+  "flow": [
+    "flowchart TD\n  A[\"A project job\"] --> B[\"zizmor 1.33.1\"]",
+    "flowchart TD\n  A[\"A project job\"] --> B[\"zizmor 1.34.0\"]"
+  ]
+}

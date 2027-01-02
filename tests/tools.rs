@@ -1475,3 +1475,16 @@ fn the_program_asks_for_jscpd_5_5_0() -> Result<(), Box<dyn Error>> {
     assert!(said.contains("jscpd 5.5.0 is not installed"), "{said}");
     Ok(())
 }
+
+/// The program asks for the pinned zizmor by its version, so a store without it names the one to install.
+#[test]
+fn the_program_asks_for_zizmor_1_34_0() -> Result<(), Box<dyn Error>> {
+    let data = scratch("tools-zizmor-pin")?;
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["tools", "path", "zizmor"])
+        .env("XDG_DATA_HOME", &data)
+        .output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert!(said.contains("zizmor 1.34.0 is not installed"), "{said}");
+    Ok(())
+}
