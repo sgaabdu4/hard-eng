@@ -20,8 +20,9 @@ const SENDS: &str = "This change touches code that sends messages, or code that 
 
 const ENDS: &str = "ts tsx js jsx mjs cjs mts cts py dart swift kt go php rb rs java cs sql rules prisma vue svelte";
 /// Words of uploads and personal data that `delicate` does not hold.
-const MORE_WORDS: &str = "address addresses birth birthdate birthday diagnoses diagnosis dob email emails health impersonate multipart otp passcode passport patient patients phone phones ssn upload uploads";
-const RIGHT_PAIRS: [&str; 27] = [
+const MORE_WORDS: &str = "birth birthdate birthday diagnoses diagnosis dob email emails impersonate medical multipart otp passcode passport patient patients phone phones postcode postcodes ssn street upload uploads zipcode";
+// A bare address or health stands for a server or a health check, so each counts only with the word that makes it personal.
+const RIGHT_PAIRS: [&str; 35] = [
     "access token",
     "allow create",
     "allow get",
@@ -30,10 +31,15 @@ const RIGHT_PAIRS: [&str; 27] = [
     "allow write",
     "alter policy",
     "api key",
+    "billing address",
     "create policy",
     "current user",
     "date of birth",
     "get session",
+    "health data",
+    "health record",
+    "health records",
+    "home address",
     "is admin",
     "is owner",
     "is staff",
@@ -41,14 +47,17 @@ const RIGHT_PAIRS: [&str; 27] = [
     "log out",
     "national id",
     "personal data",
+    "postal address",
     "require auth",
     "reset token",
     "row level",
     "security definer",
     "service role",
+    "shipping address",
     "sign in",
     "signed url",
     "verify token",
+    "zip code",
 ];
 const SEND_VERBS: &str = "send notify deliver";
 const MESSAGES: &str = "email emails mail mails sms whatsapp push notification notifications multicast newsletter reminder reminders";

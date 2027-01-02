@@ -1154,6 +1154,42 @@ fn a_rights_file_moved_to_a_path_that_no_question_reads_is_named_as_removed() ->
 }
 
 #[test]
+fn a_server_address_and_a_health_check_ask_nothing_about_rights_and_personal_data_does() -> Tested {
+    let lab = Lab::new("review-rights-words")?;
+    let asked = "Lines of this change touch sign-in, rights";
+    lab.commit(
+        "src/serve.ts",
+        "export const at = server.address();\nexport function health() { return \"ok\"; }\nexport const all = addresses;\n",
+    )?;
+    let plain = lab.review(&[])?;
+    assert!(!plain.out.contains(asked), "{plain:?}");
+    let personal = [
+        "user.email_address",
+        "user.homeAddress",
+        "order.shipping_address",
+        "order.street",
+        "order.postcode",
+        "order.zipCode",
+        "visit.health_record",
+        "visit.medical",
+    ];
+    for (at, value) in personal.iter().enumerate() {
+        lab.commit(
+            &format!("src/data{at}.ts"),
+            &format!("export const value = {value};\n"),
+        )?;
+    }
+    let brief = lab.review(&[])?;
+    assert!(brief.out.contains(asked), "{brief:?}");
+    for at in 0..5 {
+        let told = format!("  src/data{at}.ts:1\n");
+        assert!(brief.out.contains(&told), "{brief:?}");
+    }
+    assert!(brief.out.contains("3 more"), "{brief:?}");
+    Ok(())
+}
+
+#[test]
 fn each_round_knows_the_goal_and_a_later_one_what_was_read() -> Tested {
     let lab = Lab::new("review-goal")?;
     let goal = "The goal of the change, from features/b%C3%BCro/criteria.json:\n  outcome: The total has the tax.\n  scope: Old carts stay.\n";
