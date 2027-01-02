@@ -1297,7 +1297,15 @@ fn tarred(members: &Entries<'_>, header: fn() -> tar::Header) -> Result<Vec<u8>,
         let mut header = header();
         header.set_size(content.len() as u64);
         header.set_mode(0o644);
-        tar.append_data(&mut header, name, *content)?;
+        if name.starts_with("./") {
+            let held = header.as_old_mut().name.get_mut(..name.len());
+            held.ok_or("the name is too long")?
+                .copy_from_slice(name.as_bytes());
+            header.set_cksum();
+            tar.append(&header, *content)?;
+        } else {
+            tar.append_data(&mut header, name, *content)?;
+        }
     }
     Ok(tar.into_inner()?)
 }
@@ -1421,6 +1429,9 @@ fn a_member_path_is_judged_as_the_path_of_a_file() -> Fine {
         has(&out, true, &[]);
         let stops = format!("{name}:1 hard-eng.password (secrets)");
         has(&judged(name, "x/notes.txt")?, false, &[&stops]);
+        // A tar file of a folder names each member this way.
+        has(&judged(name, "./x/skills/guide.md")?, true, &[]);
+        has(&judged(name, "./x/notes.txt")?, false, &[&stops]);
         if is_zip {
             has(&judged(name, "x/skills/../notes.md")?, false, &[&stops]);
         }
@@ -1462,6 +1473,44 @@ fn a_member_that_is_a_sum_file_holds_the_hashes_of_packages() -> Fine {
     has(&judged("x/go.sum")?, true, &[]);
     let stops = "mod.zip:1 betterleaks.generic-api-key (secrets)";
     has(&judged("x/notes.txt")?, false, &[stops]);
+    Ok(())
+}
+
+fn gzipped(text: &str, time: u32) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut gzip = flate2::GzBuilder::new()
+        .mtime(time)
+        .write(Vec::new(), flate2::Compression::default());
+    gzip.write_all(text.as_bytes())?;
+    Ok(gzip.finish()?)
+}
+
+#[test]
+fn a_gzip_file_that_is_packed_again_with_the_same_text_is_no_finding() -> Fine {
+    let mut repo = project("supply-archive-gzip")?;
+    let old = format!("{PLANTED}\n");
+    let more = format!("{old}more = PLANTED-another-value\n");
+    let start = repo.base.clone();
+    // The same file on its own and as a member.
+    let file = |text: &str, time| gzipped(text, time);
+    let member = |text: &str, time| -> Result<Vec<u8>, Box<dyn Error>> {
+        let notes = gzipped(text, time)?;
+        zipped(
+            &[("notes.txt.gz", &notes)],
+            zip::CompressionMethod::Deflated,
+        )
+    };
+    type Packed<'a> = &'a dyn Fn(&str, u32) -> Result<Vec<u8>, Box<dyn Error>>;
+    let forms: [(&str, Packed<'_>); 2] = [("notes.txt.gz", &file), ("notes.zip", &member)];
+    for (name, packed) in forms {
+        git(&repo.root, &["reset", "-q", "--hard", &start])?;
+        repo.base = put(&repo, name, &packed(&old, 1)?)?;
+        fs::write(repo.root.join(name), packed(&old, 2)?)?;
+        has(&check(&repo)?, true, &[]);
+
+        fs::write(repo.root.join(name), packed(&more, 2)?)?;
+        let stops = format!("{name}:1 test.planted (secrets)");
+        has(&check(&repo)?, false, &[&stops]);
+    }
     Ok(())
 }
 
