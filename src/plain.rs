@@ -71,9 +71,14 @@ pub(crate) fn object(text: &str) -> Result<Object, String> {
     }
 }
 
+/// The text after a byte order mark of UTF-8, which editors on Windows write first.
+pub(crate) fn without_mark(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// The one value of `text`, with the same limits as for an object. `None` stands for no value.
 pub(crate) fn value(text: &str) -> Result<Option<Value>, String> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = without_mark(text);
     if text.contains(['\u{2028}', '\u{2029}']) {
         return Err("it holds the character U+2028 or U+2029".into());
     }

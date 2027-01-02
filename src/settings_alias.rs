@@ -98,6 +98,7 @@ fn line_at(text: &str, at: usize) -> u32 {
 
 /// `None`: the file does not parse.
 fn aliases(path: &str, text: &str) -> Option<Vec<Found>> {
+    let text = crate::plain::without_mark(text);
     let parsed = jsonc_parser::parse_to_ast(text, &Default::default(), &Default::default()).ok()?;
     let Some(ast::Value::Object(top)) = parsed.value else {
         return None;

@@ -144,6 +144,7 @@ impl Value {
 
 /// `false`: the file does not parse.
 fn judged(path: &str, text: &str, read: &mut Read) -> bool {
+    let text = crate::plain::without_mark(text);
     let top = if path.ends_with(".toml") {
         of_toml(text)
     } else {
