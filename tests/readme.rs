@@ -193,20 +193,36 @@ fn the_numbers_of_the_readme_follow_the_code() -> Tested {
         .and_then(|(_, after)| after.split_once("**"))
         .ok_or("no figures at the top")?
         .0;
-    assert_eq!(first.parse::<usize>()?, jobs::ALL.len(), "the first figure");
+    let mut faults = Vec::new();
+    let mut same = |what: &str, told: usize, count: usize| {
+        if told != count {
+            faults.push(format!(
+                "{what}: the README says {told}, the code has {count}"
+            ));
+        }
+    };
+    same("the first figure", first.parse()?, jobs::ALL.len());
     let parts = part("Checks")?
         .lines()
         .filter(|line| line.starts_with("| **"))
         .count();
-    assert_eq!(number_before(" parts of the work")?, parts);
+    same(
+        "parts of the work",
+        number_before(" parts of the work")?,
+        parts,
+    );
     let languages = CARGO.matches("\"tree-sitter-").count();
-    assert_eq!(number_before(" languages, not on text")?, languages);
+    same(
+        "languages",
+        number_before(" languages, not on text")?,
+        languages,
+    );
     let words = include_str!("../text/block.md").split_whitespace().count();
     let told = number_before(" words of rules")?;
-    assert!(
-        words.abs_diff(told) * 10 <= told,
-        "about {told} words, but text/block.md has {words}"
-    );
+    if words.abs_diff(told) * 10 > told {
+        faults.push(format!("about {told} words, but text/block.md has {words}"));
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
     Ok(())
 }
 
@@ -223,11 +239,12 @@ fn rust_files(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) -> 
 }
 
 /// A figure "more than N" may lag the count by a quarter, so it lasts as the code grows.
-fn holds(told: usize, count: usize, what: &str) {
-    assert!(
-        told <= count && count * 4 < told * 5,
-        "the README says more than {told} {what}, and there are {count}: give the figure again"
-    );
+fn holds(told: usize, count: usize, what: &str, faults: &mut Vec<String>) {
+    if told > count || count * 4 >= told * 5 {
+        faults.push(format!(
+            "the README says more than {told} {what}, and there are {count}: give the figure again"
+        ));
+    }
 }
 
 #[test]
@@ -241,10 +258,12 @@ fn the_size_told_is_that_of_the_code() -> Tested {
         .ok_or("release/column.txt has no program_lines")?
         .trim()
         .parse()?;
+    let mut faults = Vec::new();
     holds(
         number_before(" lines of Rust in the program")?,
         lines,
         "lines",
+        &mut faults,
     );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
@@ -255,7 +274,13 @@ fn the_size_told_is_that_of_the_code() -> Tested {
         let text = std::fs::read_to_string(file)?;
         tests += text.lines().filter(|line| line.trim() == "#[test]").count();
     }
-    holds(number_before(" tests that hold it")?, tests, "tests");
+    holds(
+        number_before(" tests that hold it")?,
+        tests,
+        "tests",
+        &mut faults,
+    );
+    assert!(faults.is_empty(), "{faults:#?}");
     Ok(())
 }
 
@@ -333,11 +358,11 @@ const PLATFORMS: [(&str, &str); 2] = [
 fn the_limits_name_each_build_and_each_tool_that_misses_one() -> Tested {
     let limits = part("Limits")?;
     let told: Vec<&str> = PLATFORMS.iter().map(|(name, _)| *name).collect();
-    let mut built = Vec::new();
-    for script in [
-        include_str!("../release/fetch.sh"),
-        include_str!("../release/launch.sh"),
-        include_str!("../release/pack.sh"),
+    let mut faults = Vec::new();
+    for (file, script) in [
+        ("fetch.sh", include_str!("../release/fetch.sh")),
+        ("launch.sh", include_str!("../release/launch.sh")),
+        ("pack.sh", include_str!("../release/pack.sh")),
     ] {
         let mut names: Vec<&str> = script
             .split(|sign: char| !sign.is_ascii_alphanumeric() && sign != '-')
@@ -349,36 +374,40 @@ fn the_limits_name_each_build_and_each_tool_that_misses_one() -> Tested {
             .collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(
-            names, told,
-            "the release scripts build these: tell each in ## Limits of the README"
-        );
-        built = names;
+        if names != told {
+            faults.push(format!(
+                "release/{file} builds {names:?}: tell each in ## Limits"
+            ));
+        }
     }
-    let untold: Vec<&str> = PLATFORMS
+    for (_, words) in PLATFORMS
         .iter()
-        .map(|(_, words)| *words)
-        .filter(|words| !limits.contains(words))
-        .collect();
-    assert!(untold.is_empty(), "{untold:?}");
+        .filter(|(_, words)| !limits.contains(words))
+    {
+        faults.push(format!("## Limits does not say {words}"));
+    }
     let lock: Value = serde_json::from_str(include_str!("../tools.lock.json"))?;
     let tools = lock["tools"].as_object().ok_or("no tools")?;
     let limits = limits.to_lowercase();
-    let missing: Vec<&String> = tools
-        .iter()
-        .filter(|(_, tool)| {
-            tool["platforms"]
-                .as_object()
-                .filter(|has| built.iter().any(|name| has.contains_key(*name)))
-                .is_some_and(|has| built.iter().any(|name| !has.contains_key(*name)))
-        })
-        .map(|(name, _)| name)
-        .filter(|name| !limits.contains(name.as_str()))
+    let said: Vec<&str> = limits
+        .split(|sign: char| !sign.is_ascii_alphanumeric() && sign != '-' && sign != '_')
         .collect();
-    assert!(
-        missing.is_empty(),
-        "these tools miss a build, and ## Limits does not say so: {missing:?}"
-    );
+    for (name, tool) in tools {
+        let Some(has) = tool["platforms"].as_object() else {
+            continue;
+        };
+        if !told.iter().any(|build| has.contains_key(*build)) {
+            continue;
+        }
+        let misses = told.iter().any(|build| !has.contains_key(*build));
+        if misses != said.contains(&name.as_str()) {
+            faults.push(format!(
+                "{name} misses a build: {misses}, and ## Limits names it: {}",
+                !misses
+            ));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
     Ok(())
 }
 
@@ -426,6 +455,7 @@ fn each_drawing_names_real_commands_and_keeps_room_for_the_buttons() -> Tested {
     let commands = commands()?;
     let drawings = drawings();
     assert!(!drawings.is_empty());
+    let mut faults = Vec::new();
     for drawing in drawings {
         for bold in drawing
             .split("<b>")
@@ -433,10 +463,9 @@ fn each_drawing_names_real_commands_and_keeps_room_for_the_buttons() -> Tested {
             .filter_map(|after| after.split_once("</b>"))
         {
             for word in bold.0.split(", ").map(str::to_lowercase) {
-                assert!(
-                    NOT_COMMANDS.contains(&word.as_str()) || commands.contains(&word),
-                    "a drawing names {word}, which is no command"
-                );
+                if !NOT_COMMANDS.contains(&word.as_str()) && !commands.contains(&word) {
+                    faults.push(format!("a drawing names {word}, which is no command"));
+                }
             }
         }
         let defined: Vec<&str> = drawing
@@ -448,25 +477,31 @@ fn each_drawing_names_real_commands_and_keeps_room_for_the_buttons() -> Tested {
             .lines()
             .filter_map(|line| line.trim().strip_prefix("class "))
         {
-            let (ids, class) = line.split_once(' ').ok_or("a class line with no class")?;
-            assert!(defined.contains(&class), "the class {class} is not defined");
+            let Some((ids, class)) = line.split_once(' ') else {
+                faults.push(format!("the class line {line} names no class"));
+                continue;
+            };
+            if !defined.contains(&class) {
+                faults.push(format!("the class {class} is not defined"));
+            }
             for id in ids.split(',') {
                 let shown = ["[", "(", "{"]
                     .iter()
                     .any(|open| drawing.contains(&format!("{id}{open}")));
-                assert!(
-                    shown || drawing.contains(&format!("subgraph {id}")),
-                    "the class line names {id}, which is drawn nowhere"
-                );
+                if !shown && !drawing.contains(&format!("subgraph {id}")) {
+                    faults.push(format!("the class line names {id}, which is drawn nowhere"));
+                }
             }
         }
         // GitHub's zoom buttons cover the right end of a wide drawing.
-        if drawing.contains("flowchart LR") {
-            assert!(
-                drawing.contains("~~~ room[") && drawing.contains("class room room"),
-                "{drawing}"
-            );
+        if drawing.contains("flowchart LR")
+            && !(drawing.contains("~~~ room[") && drawing.contains("class room room"))
+        {
+            faults.push(format!(
+                "a wide drawing keeps no room for the buttons: {drawing}"
+            ));
         }
     }
+    assert!(faults.is_empty(), "{faults:#?}");
     Ok(())
 }
