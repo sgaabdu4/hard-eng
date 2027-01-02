@@ -194,7 +194,10 @@ fn clone_files(folder: &Path, git_dir: Option<&str>) -> Vec<PathBuf> {
         add(&folder.join(dir));
         return files;
     }
-    for above in folder.ancestors() {
+    // Git finds its clone from the real folder, past links.
+    let real = real_folder(folder);
+    let starts = std::iter::once(folder).chain(real.as_deref().filter(|real| *real != folder));
+    for above in starts.flat_map(Path::ancestors) {
         let mark = above.join(".git");
         if mark.is_dir() {
             add(&mark);
@@ -208,6 +211,16 @@ fn clone_files(folder: &Path, git_dir: Option<&str>) -> Vec<PathBuf> {
         }
     }
     files
+}
+
+/// The folder with each link resolved, as far as it exists, and the rest of its name after that.
+fn real_folder(folder: &Path) -> Option<PathBuf> {
+    folder.ancestors().find_map(|above| {
+        let rest = folder.strip_prefix(above).ok()?;
+        std::fs::canonicalize(above)
+            .ok()
+            .map(|real| real.join(rest))
+    })
 }
 
 /// The aliases as Git itself lists them, with the files that they come from.
@@ -396,7 +409,9 @@ impl Beside {
     /// Whether the git call of the alias is the only git call of the command, beside nothing but `cd` and plain
     /// readers.
     pub(super) fn others_read(&self) -> bool {
-        *self.others_read.get_or_init(|| alone(&self.command))
+        *self.others_read.get_or_init(|| {
+            super::shell::read(&self.command).is_ok_and(|reading| alone(&self.command, &reading))
+        })
     }
 
     /// Whether a redirect of the command can write a file that the aliases of `folder` come from, or one in a folder
@@ -500,9 +515,10 @@ fn writes_settings(command: &str) -> bool {
         || reading.calls.iter().any(|call| {
             call.words.split_first().is_some_and(|(first, words)| {
                 let program = super::program(&first.text);
-                let reads = super::READERS.contains(&program)
-                    || program == "git" && only_reads_files(words);
-                !reads && words.iter().any(names)
+                let reads = || {
+                    super::READERS.contains(&program) || program == "git" && only_reads_files(words)
+                };
+                words.iter().any(names) && !reads()
             })
         })
 }
@@ -561,7 +577,7 @@ fn reads_only(command: &str) -> bool {
 /// Whether one git call with an alias is the only program of the command that can change a file before Git reads its
 /// settings: beside it stand only `git config`, moves of the folder, `export`, `echo`, `mktemp` and readers that start
 /// no program, with no text that runs.
-pub(super) fn alone(command: &str) -> bool {
+pub(super) fn alone(command: &str, reading: &super::shell::Reading) -> bool {
     // A read and write redirect writes a file too, a work tree moves where Git reads, and xargs adds words at run time.
     if ["<>", "GIT_WORK_TREE", "xargs"]
         .iter()
@@ -569,9 +585,16 @@ pub(super) fn alone(command: &str) -> bool {
     {
         return false;
     }
-    let Ok(reading) = super::shell::read(command) else {
-        return false;
+    // The shell picks the file of a name with a pattern as it runs.
+    let patterned = |write: &Call| {
+        write
+            .words
+            .get(1)
+            .is_some_and(|target| target.source.contains(['*', '?', '[', '{']))
     };
+    if reading.writes.iter().any(patterned) {
+        return false;
+    }
     let moved = command.contains("PATH") || command.contains("env");
     let mut gits = 0;
     let all = reading.calls.iter().all(|call| {
@@ -593,7 +616,15 @@ pub(super) fn alone(command: &str) -> bool {
                 // A setting that names a program runs only in a later git, after the alias is read.
                 "git" => {
                     let at = scan(words, super::git::GLOBAL, true).1;
-                    let edits = |word: &Word| matches!(&*word.text, "edit" | "-e" | "--edit");
+                    // Git takes a shortened long option, and short options run together.
+                    let edits = |word: &Word| {
+                        let text = &*word.text;
+                        text == "edit"
+                            || text.len() > 3 && "--edit".starts_with(text)
+                            || !text.starts_with("--")
+                                && text.starts_with('-')
+                                && text.contains('e')
+                    };
                     words.get(at).is_some_and(|name| name.text == "config")
                         && !words.get(at..).unwrap_or_default().iter().any(edits)
                 }
@@ -709,6 +740,7 @@ pub(super) fn shell_start(options: &[Argument], folder: Option<&Path>) -> Option
             _ => {}
         }
     }
+    let here = real_folder(&here).unwrap_or(here);
     // A bare repository or a Git folder found first has no work tree above it that Git uses.
     let is_git_folder =
         |above: &Path| above.join("HEAD").is_file() && above.join("objects").is_dir();

@@ -811,6 +811,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     }
     // Git runs a shell alias from the top of the work tree, also from a folder below it.
     fs::create_dir_all(far.join("docs"))?;
+    std::os::unix::fs::symlink(far.join("docs"), root.join("lk"))?;
     git(&far, &["init", "-q", "inner"])?;
     let inner = far.join("inner");
     git(&inner, &["config", "alias.fz", "push -f origin main"])?;
@@ -907,7 +908,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         cp x {far}/.git/inc.cfg && git -C {far} st\necho x | tee {far}/.git/inc.cfg && git -C {far} st\ngit wz && git st\n\
         git hook run x && git st\nGIT_EDITOR=true git config edit; git st\ngit push origin x && git st\n\
         env -S 'true x' && git st\nflock l -c 'true' && git st\nrg --pre ./x.sh a f.txt && git st\n\
-        LESSOPEN='|./x.sh %s' less f.txt; git st\ngit -p log && git st\ngit cw && git cw\ngit log -1 -- .gitconfig && HOME={other} git lg -3"
+        LESSOPEN='|./x.sh %s' less f.txt; git st\ngit -p log && git st\nGIT_EDITOR=true git config --edi; git st\ngit config -ze; git st\nprintf x >> .git/conf[i]g && git st\ngit cw && git cw\ngit log -1 -- .gitconfig && HOME={other} git lg -3"
     );
     // Writes beside an alias that Git can read its aliases from.
     let placed = [
@@ -947,8 +948,6 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         "git submodule foreach 'git zq'",
         "git for-each-repo --config=r.p zq",
     ];
-    let reads: Vec<String> = (1..=80).map(|at| format!("git st -- f{at}")).collect();
-    let reads = reads.join("; ");
     let mut rows: Vec<(&str, Option<&str>)> = moved
         .iter()
         .enumerate()
@@ -977,7 +976,8 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
             .map(|command| (command.as_str(), Some(WRITES_READ))),
     );
     rows.extend([
-        (reads.as_str(), Some(ALONE)),
+        ("git -C lk fy", Some(BASE)),
+        ("cd lk && git fy", Some(BASE)),
         ("git m", Some(MERGE)),
         ("git p", Some(BASE)),
         ("git pp", Some(BASE)),

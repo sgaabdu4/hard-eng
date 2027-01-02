@@ -145,16 +145,20 @@ pub(crate) fn refusal_in(
             .clone()
             .any(|call| git::alias_used(call.words.get(1..).unwrap_or_default()).is_some());
         let adds = gits.any(|call| git::adds_settings(call.words.get(1..).unwrap_or_default()));
+        // A text that an alias or another program starts holds its own programs beside the alias.
+        if uses_alias && text == command {
+            beside
+                .others_read
+                .get_or_init(|| aliases::alone(&text, &reading));
+        } else if uses_alias && !aliases::alone(&text, &reading) {
+            return Some(ALONE.to_owned());
+        }
         // Folders of settings exported before every call count as if they stood in front of each git.
         let carried = aliases::carry(&mut reading, &text, beside.alone && !adds && !moved_before);
         let exported = reading.kept.iter().any(git::moves_settings);
         let moves = exported || adds;
         if uses_alias && !carried && (moves || moved_before) {
             return Some(git::alias_refusal().text());
-        }
-        // A text that an alias or another program starts holds its own programs beside the alias.
-        if uses_alias && text != command && !aliases::alone(&text) {
-            return Some(ALONE.to_owned());
         }
         // Settings moved by a part of the command, or for a shell that it starts, count in its inner shells too.
         moved_before |= moves
@@ -364,6 +368,20 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
 /// Why a push is refused when the command holds more shell texts than the guard reads.
 pub(crate) const UNREAD_PUSH: &str = "The guard reads 1000 shell texts of a command, and a text past them can push. Next step: split the command into shorter ones.";
 
+/// Whether a text names Git or a push. Quotes and backslashes can split a name, so they are taken out first; a disk
+/// can read any capitals.
+pub(crate) fn may_push(text: &str) -> bool {
+    // The last four letters read, as one number, with quotes and backslashes left out.
+    let mut last = 0_u32;
+    text.bytes()
+        .filter(|byte| !matches!(byte, b'"' | b'\'' | b'\\'))
+        .any(|byte| {
+            last = last << 8 | u32::from(byte.to_ascii_lowercase());
+            last & 0x00ff_ffff == u32::from_be_bytes([0, b'g', b'i', b't'])
+                || last == u32::from_be_bytes(*b"push")
+        })
+}
+
 /// The folder of each `git push` in the command that sends something, as far as plain words name it. Nothing when
 /// the command holds more texts than the guard reads, because one left unread can push from any folder.
 pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Option<Vec<PathBuf>> {
@@ -375,7 +393,8 @@ pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Option<Vec<PathBuf>> {
     let aliased = installed::Expanded::default();
     let mut seen = HashSet::new();
     while let Some((text, mut here)) = texts.pop() {
-        if !seen.insert((text.clone(), here.clone())) {
+        // An inner text that names no Git starts no push; the caller looked at the whole command.
+        if left < values::MOST && !may_push(&text) || !seen.insert((text.clone(), here.clone())) {
             continue;
         }
         let less = left.checked_sub(1)?;
@@ -541,12 +560,14 @@ fn judge(
             };
             let home = aliases::Home { path_moved, ..home };
             let folder = around.and_then(request::Surroundings::folder);
-            match git::alias_texts(words, folder, set, (aliased, &home)) {
-                Ok(_) if uses_alias && !beside.others_read() => {
+            // A call without an alias gives no text of one.
+            match uses_alias.then(|| git::alias_texts(words, folder, set, (aliased, &home))) {
+                Some(Ok(_)) if !beside.others_read() => {
                     return Some(Refusal::Named(ALONE.to_owned()));
                 }
-                Ok(aliased) => texts.extend(aliased),
-                Err(refusal) => return Some(refusal),
+                Some(Ok(aliased)) => texts.extend(aliased),
+                Some(Err(refusal)) => return Some(refusal),
+                None => {}
             }
             let git_folder =
                 || aliases::call_folder(&options::scan(words, git::GLOBAL, true).0, folder);
